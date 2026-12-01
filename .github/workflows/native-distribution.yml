@@ -1,0 +1,96 @@
+name: ChainChat Native distribution
+
+on:
+  push:
+    branches: [native-distribution]
+
+permissions:
+  contents: read
+
+jobs:
+  native-acceptance:
+    name: Native acceptance (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the verified fork
+        run: python -B distribution/native-distribution/reconstruct.py openclaw
+      - name: Install locked source dependencies
+        working-directory: openclaw
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the exact native runtime and Control UI
+        working-directory: openclaw
+        run: pnpm build:runtime
+      - name: Verify Timechain copy and preservation
+        working-directory: openclaw
+        run: python -B scripts/chainchat-import-timechain.test.py
+      - name: Exercise native Gateway features via fixture providers
+        working-directory: openclaw
+        run: node scripts/chainchat-native-smoke.mjs --features
+      - name: Build release installers
+        if: runner.os == 'Windows'
+        working-directory: openclaw
+        run: python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version 2.0.0
+      - name: Upload installer candidates
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chainchat-native-installers
+          path: ${{ runner.temp }}/chainchat-release/
+          if-no-files-found: error
+
+  installer-acceptance:
+    name: Installer acceptance (${{ matrix.os }})
+    needs: native-acceptance
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: chainchat-native-installers
+          path: candidate
+      - name: Reconstruct the verified fork and installer harness
+        run: python -B distribution/native-distribution/reconstruct.py openclaw
+      - name: Install, start the native Gateway and verify preservation after reinstall
+        run: python -B openclaw/chainchat-installer/verify-install.py candidate
