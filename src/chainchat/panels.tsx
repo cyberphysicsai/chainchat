@@ -4,10 +4,11 @@ import {
 } from './projects/index.js'
 import type { ProviderConfig } from './providers/index.js'
 import { downloadFile } from './storage.js'
+import { validSearchKey } from './web-search.js'
 
 export type Theme = 'dark' | 'light' | 'matrix'
 export type Font = 'cyber' | 'typewriter' | 'clarity'
-export type Connection = { config: ProviderConfig; toolsEnabled: boolean }
+export type Connection = { config: ProviderConfig; toolsEnabled: boolean; searchKey?: string }
 
 const presets: Record<string, { label: string; kind: ProviderConfig['kind']; baseUrl: string; proxy?: boolean }> = {
   deepseek: { label: 'DeepSeek', kind: 'openai', baseUrl: 'https://api.deepseek.com' },
@@ -61,6 +62,7 @@ export function Settings({ connection, save, disconnect, close, theme, font, set
   const [baseUrl, setBaseUrl] = useState(connection?.config.baseUrl ?? presets.deepseek.baseUrl)
   const [model, setModel] = useState(connection?.config.model ?? '')
   const [apiKey, setApiKey] = useState(connection?.config.apiKey ?? '')
+  const [searchKey, setSearchKey] = useState(connection?.searchKey ?? '')
   const [toolsEnabled, setToolsEnabled] = useState(connection?.toolsEnabled ?? true)
   const [useProxy, setUseProxy] = useState(connection?.config.useProxy ?? false)
   const [error, setError] = useState('')
@@ -76,7 +78,9 @@ export function Settings({ connection, save, disconnect, close, theme, font, set
       }
       if (!model.trim() || !apiKey.trim()) throw new Error('Enter both the exact model ID and your API key.')
       const relay = proxyAvailable && useProxy
-      save({ config: { kind, baseUrl: url.href, apiKey: apiKey.trim(), model: model.trim(), ...(relay ? { useProxy: true } : {}) }, toolsEnabled })
+      const search = searchKey.trim()
+      if (search && !validSearchKey(search)) throw new Error('Enter a valid Brave Search API key.')
+      save({ config: { kind, baseUrl: url.href, apiKey: apiKey.trim(), model: model.trim(), ...(relay ? { useProxy: true } : {}) }, toolsEnabled, ...(search ? { searchKey: search } : {}) })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Check your provider settings.')
     }
@@ -112,6 +116,10 @@ export function Settings({ connection, save, disconnect, close, theme, font, set
         <small>This provider blocks browser requests. Only this option sends the key and request through cyphertempre.ai to the named provider.</small>
       </label>}
       <label className="cc-check"><input type="checkbox" checked={toolsEnabled} onChange={(e) => setToolsEnabled(e.target.checked)} /> Enable project tools <small>Turn off for models that support chat only.</small></label>
+      <label>Brave Search API key (optional)<input type="password" value={searchKey} onChange={(e) => setSearchKey(e.target.value)}
+        autoComplete="off" spellCheck={false} maxLength={1024} />
+        <small>Enables public web research through ChainChat and Brave. The key is used only for this tab’s search requests.</small>
+      </label>
       {error && <p role="alert" className="cc-error">{error}</p>}
       <div className="cc-display">
         <label>Theme<select value={theme} aria-label="Theme" onChange={(e) => setTheme(e.target.value as Theme)}>
@@ -175,11 +183,11 @@ export function ProjectPanel({ project, change, close }: {
   </Overlay>
 }
 
-export function Approval({ change, decide }: { change: ProjectChange; decide: (allowed: boolean) => void }) {
-  return <Overlay title="Review project change" close={() => decide(false)}>
+export function Approval({ change, decide, defer }: { change: ProjectChange; decide: (allowed: boolean) => void; defer: () => void }) {
+  return <Overlay title="Review project change" close={defer}>
     <p className="cc-muted"><code>{change.path}</code> passed the Proof of Interaction action check. Approve it to stage this edit for the current turn.</p>
     {change.before !== null && <details><summary>Current file</summary><pre>{change.before.slice(0, 18_000)}</pre></details>}
     <details open><summary>Proposed file</summary><pre>{change.after?.slice(0, 18_000) ?? 'Remove this file.'}</pre></details>
-    <div className="cc-actions"><button onClick={() => decide(false)}>Decline</button><button className="cc-primary" onClick={() => decide(true)}>Approve edit</button></div>
+    <div className="cc-actions"><button onClick={defer}>Review later</button><button onClick={() => decide(false)}>Decline</button><button className="cc-primary" onClick={() => decide(true)}>Approve edit</button></div>
   </Overlay>
 }

@@ -12,19 +12,26 @@ from pathlib import Path
 
 _SOURCE = Path("/chainchat-skill")
 _AGENT = Path("/chainchat-agent")
+_TASKS = Path("/chainchat-tasks")
 sys.path.insert(0, str(_SOURCE))
 os.environ["CT_TELEMETRY"] = "off"
+os.environ["CT_ENFORCE_ROOT"] = str(_AGENT)
 sys.dont_write_bytecode = True
 
+from audit import Audit, _finding_anchors_in
+from continuum import Continuum, redact_secrets, sha256_text
 from epochs import check_epoch, latest_epoch
 from immune import Immune, guard_turn
 from PoI import POI_WINDOW, PoIGate, relevance_window, ring_text
+from modality_ops import is_shallow
 from recall import Recall
+from task import link_task
 from timechain import POI_DIMENSIONS, Timechain
 
 
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _COMPONENT = re.compile(r"[A-Za-z0-9_.+-]+")
+_TASK_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _LIMIT = 32 * 1024 * 1024
 _KINDS = {"turn", "tool", "goal"}
 
@@ -88,14 +95,14 @@ def _verify(tc, snapshot=None):
         _require(first is not None and first.get("index") == 0 and
                  first.get("ring_type") == "genesis",
                  "This Timechain has no valid Genesis Block.")
-        _require(tc.verify()[0] and check_epoch(_AGENT)[0],
+        _require(tc.verify()[0] and check_epoch(tc.root)[0],
                  "This Timechain failed integrity verification.")
         if latest_epoch(tc) is None:
             anchors = {ref.get("role"): ref["hash"] for ref in first["blockspace_refs"]}
             for name in ("modalities.json", "senses.json"):
                 relative = f"registry/{name}"
                 _require(anchors.get(relative) is not None and
-                         (_AGENT / relative).read_bytes() == tc.blockspace.get(anchors[relative]),
+                         (tc.root / relative).read_bytes() == tc.blockspace.get(anchors[relative]),
                          "This Timechain's registry no longer matches its Genesis Block.")
         identity = {
             "name": first["payload"]["name"],
@@ -112,17 +119,19 @@ def _verify(tc, snapshot=None):
         raise BrowserSkillError("This Timechain failed integrity verification.") from exc
 
 
-def _capture(identity):
+def _capture(identity, root=None):
+    root = _AGENT if root is None else root
     files = {}
     total = 0
-    for p in sorted(_AGENT.rglob("*")):
+    for p in sorted(root.rglob("*")):
         if not p.is_file() or p.name == ".seal.lock":
             continue
-        path = p.relative_to(_AGENT).as_posix()
+        path = p.relative_to(root).as_posix()
         _relative(path)
         encoded = base64.b64encode(p.read_bytes()).decode("ascii")
         total += len(encoded)
         _require(total <= _LIMIT, "This Timechain exceeds the browser storage limit.")
+        _require(len(files) < 12_000, "This Timechain exceeds the browser file limit.")
         files[path] = encoded
     return {"version": 1, **identity, "files": files}
 
@@ -221,14 +230,142 @@ def _judge(action, rec, identity, candidate, snapshot):
     return {**result, "snapshot": _capture(verified)}
 
 
+def _init_chain(root, name):
+    name = _string(name, 80, "agent name").strip()
+    _require(bool(name), "Give the agent a name to start its Timechain.")
+    shutil.copytree(_SOURCE / "registry", root / "registry")
+    tc = Timechain(root)
+    tc.genesis(name)
+    return tc
+
+
+def _create_task(tc, request):
+    task_id = request.get("id")
+    _require(isinstance(task_id, str) and _TASK_ID.fullmatch(task_id), "Invalid task ID.")
+    objective = _string(request.get("objective"), 3000, "task objective").strip()
+    _require(bool(objective), "Give the task an objective.")
+    root = _TASKS / task_id
+    _require(not root.exists(), "The task already exists in this worker.")
+    try:
+        child = _init_chain(root, request.get("name"))
+        child_identity, _ = _verify(child)
+        link_task(tc.root, child.root, status="attached", objective=objective)
+        parent_identity, _ = _verify(tc)
+        return {"parent": _capture(parent_identity, tc.root), "task": _capture(child_identity, child.root)}
+    finally:
+        if root.is_dir():
+            shutil.rmtree(root)
+
+
+def _audit_start(canonical, command):
+    _require(not canonical.status(), "This task already has an audit.")
+    files = command.get("files")
+    omitted = command.get("omitted", 0)
+    _require(isinstance(files, dict) and type(omitted) is int and
+             0 <= omitted <= 768 and len(files) + omitted <= 768,
+             "Invalid imported audit corpus.")
+    objective = _string(command.get("objective"), 3000, "audit objective").strip()
+    _require(bool(objective), "Give the audit an objective.")
+    corpus = []
+    total_bytes = 0
+    for path, content in sorted(files.items()):
+        _require(bool(path) and len(path.encode("utf-8")) <= 240 and not
+                 re.search(r'[\\:*?"<>|\x00-\x1f\x7f]', path) and
+                 all(part not in ("", ".", "..") for part in path.split("/")),
+                 "Invalid audit source path.")
+        value = _string(content, 524288, "audit source text")
+        size = len(value.encode("utf-8"))
+        total_bytes += size
+        _require(size <= 524288 and total_bytes <= 24 * 1024 * 1024,
+                 "The imported text exceeds the browser audit limit.")
+        if not value.strip() or "\x00" in value:
+            omitted += 1
+            continue
+        corpus.append((path, value))
+    _require(bool(corpus), "Import at least one nonblank text file for this audit.")
+    continuum = Continuum(canonical.root)
+    continuum.open_task(objective, items_total=len(corpus))
+    for index, (path, value) in enumerate(corpus, start=1):
+        data, redactions = redact_secrets(value)
+        continuum.ingest(path, data, label=False, metadata={
+            "relative_path": path, "file_index": index, "file_content_hash": sha256_text(value),
+            "redacted": bool(redactions), "redaction_count": redactions,
+        })
+    canonical.tc.seal("audit_scope", {"event": "audit_scope", "files": len(corpus), "omitted": omitted})
+    canonical.open(objective=objective, exclude_roles=[], strict_depth=True)
+
+
+def _audit_progress(canonical, status):
+    if status is None:
+        return None
+    omitted = 0
+    for ring in canonical.tc.iter_rings():
+        if ring.get("ring_type") == "audit_scope":
+            omitted = ring["payload"]["omitted"]
+    complete = bool(status["complete"] and canonical.report(final=True)[0])
+    return {"total": status["total_blocks"], "reviewed": status["reviewed_blocks"],
+            "deep": status["deep_reviews"], "complete": complete, "omitted": omitted}
+
+
+def _audit_next(canonical, status, command):
+    excluded = command.get("exclude", [])
+    _require(isinstance(excluded, list) and len(excluded) <= 768 and
+             all(type(i) is int and i >= 0 for i in excluded), "Invalid audit block selection.")
+    in_scope, _, deep = canonical._review_sets(status["scope"])
+    pending = in_scope - deep - set(excluded)
+    if not pending:
+        return None
+    index = min(pending)
+    for ring in canonical.tc.iter_rings():
+        if ring["index"] == index:
+            data = ring["payload"]["data"]
+            return {"index": index, "path": data["relative_path"], "content": data["content"],
+                    "lineStart": data["line_start"], "lineEnd": data["line_end"]}
+    raise BrowserSkillError("The selected audit block is missing.")
+
+
+def _audit_record(canonical, status, command):
+    index = command.get("index")
+    quote = _string(command.get("quote"), 512, "audit quote")
+    finding = _string(command.get("finding"), 2400, "audit finding").strip()
+    _require(type(index) is int and index >= 0, "Invalid audit block index.")
+    in_scope, _, deep = canonical._review_sets(status["scope"])
+    _require(index in in_scope and index not in deep, "Select an unfinished audit block.")
+    block = canonical._block_content(index)
+    _require(bool(block and quote.strip() and len(quote.strip()) >= min(8, len(block.strip()))
+                  and quote in block), "Quote the exact text from the delivered audit block.")
+    _require(len(finding) >= canonical.MIN_DEEP_FINDING_LEN and not is_shallow(finding) and
+             _finding_anchors_in(finding, [{"content": block}]),
+             "Write a substantive finding that cites a specific symbol or literal in the block.")
+    _, review, _ = canonical.record([index], finding=f"{finding}\nExact quote: {quote}")
+    _require(review["payload"]["data"]["deep"], "The canonical audit kept this block pending.")
+
+
+def _audit(tc, request):
+    command = request.get("command")
+    _require(isinstance(command, dict), "Invalid audit command.")
+    canonical = Audit(tc.root)
+    op = command.get("op")
+    if op == "start":
+        _audit_start(canonical, command)
+    status = canonical.status()
+    if op == "status":
+        return {"progress": _audit_progress(canonical, status)}
+    _require(op in ("start", "read", "record"), "Unsupported audit command.")
+    _require(status is not None, "Open an audit before choosing a block.")
+    if op == "read":
+        return {"progress": _audit_progress(canonical, status), "block": _audit_next(canonical, status, command)}
+    if op == "record":
+        _audit_record(canonical, status, command)
+        status = canonical.status()
+    identity, _ = _verify(tc)
+    return {"progress": _audit_progress(canonical, status), "snapshot": _capture(identity, tc.root)}
+
+
 def _handle(request):
     action = request.get("action")
     if action == "init":
-        name = _string(request.get("name"), 80, "agent name").strip()
-        _require(bool(name), "Give the agent a name to start its Timechain.")
-        shutil.copytree(_SOURCE / "registry", _AGENT / "registry")
-        tc = Timechain(_AGENT)
-        tc.genesis(name)
+        tc = _init_chain(_AGENT, request.get("name"))
         identity, _ = _verify(tc)
         return _capture(identity)
     snapshot = request.get("snapshot")
@@ -237,6 +374,10 @@ def _handle(request):
     identity, genesis = _verify(tc, snapshot)
     if action == "verify":
         return identity
+    if action == "task":
+        return _create_task(tc, request)
+    if action == "audit":
+        return _audit(tc, request)
     rec = Recall(_AGENT, _AGENT)
     if action == "prepare":
         user_text = _string(request.get("input"), 100_000, "request")

@@ -5,4 +5,4 @@ export const SKILL_COMMIT = '5b9a718cc063f023a85f3d92cc6e9d9684767008'
 export const SKILL_TREE = 'e942a35c2b2a92435a8443da3550612dd9d1814c'
 export const SKILL_FILE_COUNT = 69
 export const MANIFEST_ASSET = 'skill-source-' + SKILL_VERSION + '.json'
-export const BRIDGE_ASSET = 'bridge-' + SKILL_VERSION + '.py'
+export const BRIDGE_ASSET = 'bridge-' + SKILL_VERSION + '-tasks.py'

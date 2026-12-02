@@ -72,6 +72,61 @@ test('bundled browser Python verifies and seals the canonical Timechain', async 
     assert.match(retrieved.memory, /Amber Koala/)
     assert.doesNotMatch(retrieved.context, /Amber Koala/)
 
+    const taskId = 'b2b152d9-3d3d-477f-bfe2-8983d81f8dc0'
+    const objective = 'Review the imported workspace files.'
+    const linked = call({ action: 'task', snapshot, name: 'Review workspace', id: taskId, objective })
+    assert.equal(linked.parent.height, 1)
+    assert.equal(linked.task.height, 0)
+    assert.notEqual(linked.task.head, snapshot.head)
+    assert.equal(call({ action: 'verify', snapshot: linked.parent }).head, linked.parent.head)
+    assert.equal(call({ action: 'verify', snapshot: linked.task }).head, linked.task.head)
+    const ledger = (state) => Buffer.from(state.files['chain/rings.jsonl'], 'base64').toString()
+      .trim().split('\n').map((line) => JSON.parse(line))
+    const parentLink = ledger(linked.parent).at(-1)
+    assert.equal(parentLink.ring_type, 'task_link')
+    assert.equal(parentLink.payload.status, 'attached')
+    assert.equal(parentLink.payload.task_head_hash, linked.task.head)
+
+    const audit = (state, command) => call({ action: 'audit', snapshot: state, command })
+    const auditError = (state, command) => invoke({ action: 'audit', snapshot: state, command }).error
+    assert.equal(audit(linked.task, { op: 'status' }).progress, null)
+    assert.match(auditError(linked.task, { op: 'start', objective, files: { '../escape.txt': 'text' }, omitted: 0 }),
+      /source path/)
+    const firstQuote = 'function verifyQuota(quota) { return quota >= 0 }'
+    const secondQuote = 'function loadIdentity() { return "fixture" }'
+    const started = audit(linked.task, {
+      op: 'start', objective, omitted: 1,
+      files: { 'a.js': firstQuote + '\napi_token = synthetic-fixture-key\n', 'nested/b.js': secondQuote, 'blank.txt': ' \n' },
+    })
+    assert.deepEqual(started.progress, { total: 2, reviewed: 0, deep: 0, complete: false, omitted: 2 })
+    assert.equal(ledger(started.snapshot).filter((ring) => ring.ring_type === 'continuum').length, 2)
+    assert.match(auditError(started.snapshot, { op: 'start', objective, files: {}, omitted: 0 }), /already has an audit/)
+
+    const { block: first } = audit(started.snapshot, { op: 'read', exclude: [] })
+    const { block: second } = audit(started.snapshot, { op: 'read', exclude: [first.index] })
+    assert.equal(first.path, 'a.js')
+    assert.equal(second.path, 'nested/b.js')
+    assert.equal(first.lineStart, 1)
+    assert.equal(first.lineEnd, 2)
+    assert.match(first.content, /\[REDACTED_SECRET\]/)
+    assert.doesNotMatch(first.content, /synthetic-fixture-key/)
+    const firstFinding = 'At line 1, verifyQuota compares the input against zero. This boundary permits zero and positive quotas while it rejects negative values before the caller can store them.'
+    const secondFinding = 'At line 1, loadIdentity returns the fixture string as a constant, so the caller receives the same identity across repeated lookups regardless of workspace contents.'
+    const firstCommand = { op: 'record', index: first.index, quote: firstQuote, finding: firstFinding }
+    assert.match(auditError(started.snapshot, { ...firstCommand, quote: 'invented exact quote' }), /exact text/)
+    assert.match(auditError(started.snapshot, { ...firstCommand, finding: 'Looks fine.' }), /substantive finding/)
+    const half = audit(started.snapshot, firstCommand)
+    assert.deepEqual(half.progress, { total: 2, reviewed: 1, deep: 1, complete: false, omitted: 2 })
+    assert.match(auditError(half.snapshot, firstCommand), /unfinished audit block/)
+    assert.equal(audit(half.snapshot, { op: 'read', exclude: [] }).block.index, second.index)
+
+    const reviewed = audit(half.snapshot, { op: 'record', index: second.index, quote: secondQuote, finding: secondFinding })
+    assert.deepEqual(reviewed.progress, { total: 2, reviewed: 2, deep: 2, complete: true, omitted: 2 })
+    assert.deepEqual(audit(reviewed.snapshot, { op: 'status' }).progress, reviewed.progress)
+    assert.equal(audit(reviewed.snapshot, { op: 'read', exclude: [] }).block, null)
+    assert.match(ledger(reviewed.snapshot).at(-1).payload.data.finding, /Exact quote: function loadIdentity/)
+    assert.equal(call({ action: 'verify', snapshot: reviewed.snapshot }).head, reviewed.snapshot.head)
+
     const rejected = structuredClone(candidate)
     rejected.review.scores.covenant = 0
     const held = call({ action: 'seal', snapshot, candidate: rejected })

@@ -28,8 +28,8 @@ const safeHeaders = {
 const payload = JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'fixture' }] })
 const credential = 'invalid-disposable-test-key'
 
-async function expect(status, request = {}) {
-  const response = await fetch(endpoint, { ...request, signal: AbortSignal.timeout(10_000) })
+async function expect(status, request = {}, url = endpoint) {
+  const response = await fetch(url, { ...request, signal: AbortSignal.timeout(10_000) })
   assert.equal(response.status, status)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   const body = await response.json()
@@ -56,8 +56,20 @@ try {
   await expect(400, { method: 'POST', body: payload.replace('"fixture",', '"fixture","stream":true,'), headers: withKey })
   await expect(413, { method: 'POST', body: ' '.repeat(2 * 1024 * 1024 + 1), headers: withKey })
   await expect(400, { method: 'POST', body: payload, headers: withKey })
+  const searchEndpoint = new URL('web-search.php', endpoint)
+  const searchPayload = JSON.stringify({ query: 'test public search input' })
+  const searchHeaders = { origin: safeHeaders.origin, 'content-type': 'application/json' }
+  const searchWithKey = { ...searchHeaders, 'x-chainchat-search-key': credential }
+  await expect(405, {}, searchEndpoint)
+  await expect(403, { method: 'POST', body: searchPayload, headers: { ...searchWithKey, origin: 'https://elsewhere.invalid' } }, searchEndpoint)
+  await expect(403, { method: 'POST', body: searchPayload, headers: { ...searchWithKey, 'sec-fetch-site': 'cross-site' } }, searchEndpoint)
+  await expect(415, { method: 'POST', body: searchPayload, headers: { ...searchWithKey, 'content-type': 'application/jsonp' } }, searchEndpoint)
+  await expect(401, { method: 'POST', body: searchPayload, headers: searchHeaders }, searchEndpoint)
+  await expect(400, { method: 'POST', body: JSON.stringify({ query: credential }), headers: searchWithKey }, searchEndpoint)
+  await expect(400, { method: 'POST', body: JSON.stringify({ query: 'topic', url: 'https://elsewhere.invalid' }), headers: searchWithKey }, searchEndpoint)
+  await expect(413, { method: 'POST', body: ' '.repeat(4097), headers: searchWithKey }, searchEndpoint)
   assert.equal(logs.includes(credential), false)
-  console.log(JSON.stringify({ relayNoCredentialStorage: true, fixedRoutes: true, crossSiteHeld: true,
+  console.log(JSON.stringify({ relayNoCredentialStorage: true, fixedRoutes: true, searchScopeVerified: true, crossSiteHeld: true,
     missingKeyHeld: true, malformedBodyHeld: true, streamingHeld: true, oversizedBodyHeld: true }))
 } catch (error) {
   console.error(logs)

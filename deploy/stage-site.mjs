@@ -34,7 +34,7 @@ if (updating) {
 }
 // Previous hashed assets keep open browser tabs working during a rollout.
 await cp(dist, app, { recursive: true, force: updating, errorOnExist: !updating })
-for (const file of ['.htaccess', '.gitattributes', 'provider.php']) {
+for (const file of ['.htaccess', '.gitattributes', 'provider.php', 'web-search.php']) {
   await copyFile(path.join(root, 'deploy', 'web', file), path.join(app, file))
 }
 const landing = path.join(staging, 'index.html')

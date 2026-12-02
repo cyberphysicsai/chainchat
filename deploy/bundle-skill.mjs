@@ -38,7 +38,7 @@ writeFileSync(new URL('source-pin.ts', directory), [
   "export const SKILL_TREE = '" + tree + "'",
   'export const SKILL_FILE_COUNT = ' + files.length,
   "export const MANIFEST_ASSET = 'skill-source-' + SKILL_VERSION + '.json'",
-  "export const BRIDGE_ASSET = 'bridge-' + SKILL_VERSION + '.py'",
+  "export const BRIDGE_ASSET = 'bridge-' + SKILL_VERSION + '-tasks.py'",
   '',
 ].join('\n'))
 console.log('Pinned ' + files.length + ' Proof of Interaction files from ' + commit)

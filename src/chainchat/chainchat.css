@@ -124,7 +124,7 @@ button.cc-primary:hover:enabled { color: var(--cc-on-accent); background: var(--
 summary { cursor: pointer; }
 .cc-trace ul, .cc-files { margin: .45rem 0 0; padding: 0; list-style: none; }
 .cc-trace li { padding: .52rem 0; border-top: 1px solid var(--cc-line); display: grid; grid-template-columns: 1fr auto; gap: .25rem; }
-.cc-trace pre { grid-column: 1/-1; }
+.cc-trace pre, .cc-trace li > ul { grid-column: 1/-1; }
 .cc-lower { flex: none; width: min(100%, 56rem); margin: 0 auto; padding: 0 clamp(.75rem, 3vw, 1.5rem) max(.5rem, env(safe-area-inset-bottom)); }
 .cc-composer { border: 1px solid var(--cc-line-bright); background: var(--cc-surface); border-radius: .85rem; padding: .57rem .62rem; margin-block: .32rem; }
 .cc-composer:focus-within { border-color: var(--cc-faint); }

@@ -6,13 +6,16 @@ import { ChatBackdrop } from './ChatBackdrop.js'
 import { Approval, Overlay, ProjectPanel, Settings, type Connection, type Font, type Theme } from './panels.js'
 import { emptyProject, type ProjectChange, type ProjectSnapshot } from './projects/index.js'
 import { timechain } from './skill/client.js'
-import { downloadFile, loadAgents, saveAgent, type Agent, type ChatMessage } from './storage.js'
+import { downloadFile, loadAgents, saveAgent, saveTask, type Agent, type ChatMessage } from './storage.js'
 import { runAgent } from './agent.js'
-import { GOAL_TURN_LIMIT, goalCanAdvance } from './goal.js'
+import { goalCanAdvance } from './goal.js'
 import { abilities } from './abilities.js'
 import './chainchat.css'
 
 type ApprovalRequest = { change: ProjectChange; finish: (allowed: boolean) => void }
+type JobView = { stage: string; prompt: string; approval?: ApprovalRequest; showApproval?: boolean; committing?: boolean }
+type Job = { controller: AbortController; committing: boolean }
+type Outcome = { error?: string; notice?: string }
 const disclosure = '*By using this super-intelligence tool you accept responsibility for the actions of your agents.'
 const themes = { dark: 'Dark mode', light: 'Light mode', matrix: 'Matrix' } satisfies Record<Theme, string>
 const fonts = { cyber: 'Cyber', typewriter: 'Typewriter', clarity: 'Clarity' } satisfies Record<Font, string>
@@ -52,7 +55,10 @@ function Message({ message }: { message: ChatMessage }) {
     {!!message.trace?.length && <details className="cc-trace">
       <summary>{message.trace.length} tool {message.trace.length === 1 ? 'event' : 'events'}</summary>
       <ul>{message.trace.map((row, i) => <li key={i}><strong>{row.label.replaceAll('_', ' ')}</strong>
-        <span>{row.outcome}</span>{row.detail && <pre>{row.detail}</pre>}</li>)}</ul>
+        <span>{row.outcome}</span>{row.detail && <pre>{row.detail}</pre>}
+        {row.sources?.length ? <ul>{row.sources.map(({ url, title }) => <li key={url}>
+          <a href={url} rel="noreferrer noopener" target="_blank">{title || url}</a>
+        </li>)}</ul> : null}</li>)}</ul>
     </details>}
   </article>
 }
@@ -68,27 +74,37 @@ export function ChainChat() {
   const [panel, setPanel] = useState<'settings' | 'project' | 'chain' | null>(null)
   const [drawer, showDrawer] = useState(false)
   const [composer, setComposer] = useState('')
-  const [pendingPrompt, setPendingPrompt] = useState('')
   const [stage, setStage] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [approval, setApproval] = useState<ApprovalRequest | null>(null)
+  const [jobs, setJobs] = useState<Record<string, JobView>>({})
+  const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({})
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState('')
   const [verified, setVerified] = useState<string | null>(null)
-  const controller = useRef<AbortController | null>(null)
-  const committing = useRef(false)
+  const running = useRef(new Map<string, Job>())
+  const selectedId = useRef<string | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
   const promptField = useRef<HTMLTextAreaElement>(null)
   const isMobile = useIsMobile()
   const frame = useMobileViewport(isMobile)
-  const busy = !!stage
+  const job = selected ? jobs[selected] : undefined
+  const outcome = selected ? outcomes[selected] : undefined
+  const pendingPrompt = job?.prompt ?? ''
+  const activeStage = job?.stage || stage
+  const approval = job?.showApproval ? job.approval : undefined
+  const busy = Boolean(stage || job)
+
+  function selectChain(id: string | null) {
+    selectedId.current = id
+    select(id)
+  }
 
   useEffect(() => {
     let subscribed = true
     void loadAgents().then((saved) => {
       if (!subscribed) return
-      setAgents(saved); select(saved[0]?.id ?? null)
+      setAgents(saved); selectChain(saved[0]?.id ?? null)
     }).catch(() => {
       if (subscribed) setError('Browser storage could not open. Enable site storage and reload.')
     }).finally(() => { if (subscribed) setLoading(false) })
@@ -96,19 +112,18 @@ export function ChainChat() {
   }, [])
   useEffect(() => { remember('theme', theme); document.documentElement.dataset.ccTheme = theme }, [theme])
   useEffect(() => { remember('font', font); document.documentElement.dataset.ccFont = font }, [font])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [active?.messages.length, pendingPrompt, stage])
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [active?.messages.length, pendingPrompt, activeStage])
 
   function publish(updated: Agent) {
     setAgents((agents) => [updated, ...agents.filter((agent) => agent.id !== updated.id)])
   }
 
   function choose(agent: Agent) {
-    if (busy) return
-    select(agent.id); showDrawer(false); setComposer(''); setError(''); setNotice('')
+    selectChain(agent.id); showDrawer(false); setPanel(null); setComposer(''); setError(''); setNotice('')
   }
 
   async function start() {
-    if (busy || loading) return
+    if (stage || loading) return
     setError(''); setNotice(''); setStage('Starting the local Timechain engine')
     try {
       const name = agents.length ? `Cypher Tempre ${agents.length + 1}` : 'Cypher Tempre'
@@ -117,7 +132,7 @@ export function ChainChat() {
         id: crypto.randomUUID(), name, chain, project: emptyProject(),
         messages: [], goal: null, revision: 0, updated: Date.now(),
       }, null)
-      publish(saved); select(saved.id); setVerified(chain.head); showDrawer(false)
+      publish(saved); choose(saved); setVerified(chain.head)
       if (!connection) setPanel('settings')
     } catch (e) { setError(e instanceof Error ? e.message : 'The Timechain could not start in this browser.') }
     finally { setStage('') }
@@ -125,60 +140,85 @@ export function ChainChat() {
 
   async function mutate(agent: Agent) { const saved = await saveAgent(agent, agent.revision); publish(saved); return saved }
 
-  function ask(change: ProjectChange, signal: AbortSignal) {
+  function updateJob(id: string, patch: Partial<JobView>) {
+    setJobs((views) => ({ ...views, [id]: { ...views[id], ...patch } }))
+  }
+
+  function ask(id: string, change: ProjectChange, signal: AbortSignal) {
     return new Promise<boolean>((resolve) => {
       if (signal.aborted) { resolve(false); return }
       const finish = (allowed: boolean) => {
         signal.removeEventListener('abort', abort)
-        setApproval(null); resolve(allowed)
+        updateJob(id, { approval: undefined, showApproval: false })
+        resolve(allowed)
       }
       const abort = () => finish(false)
       signal.addEventListener('abort', abort, { once: true })
-      setApproval({ change, finish })
+      updateJob(id, { approval: { change, finish }, showApproval: true })
     })
   }
 
   async function run(agent: Agent, input: string, { followGoal = false, preserveDraft = false } = {}) {
     if (!connection) { setPanel('settings'); return }
-    if (controller.current) return
+    if (running.current.has(agent.id)) return
     const current = new AbortController()
-    controller.current = current
-    setError(''); setNotice(''); setStage('Preparing agent')
+    const status: Job = { controller: current, committing: false }
+    running.current.set(agent.id, status)
+    setError(''); setNotice('')
+    setOutcomes((items) => ({ ...items, [agent.id]: {} }))
+    updateJob(agent.id, { stage: 'Preparing agent', prompt: input })
+    let working = agent
     try {
-      const maxTurns = followGoal ? GOAL_TURN_LIMIT : 1
-      let working = agent
       let prompt = input
-      for (let turn = 1; turn <= maxTurns; turn++) {
+      for (;;) {
         current.signal.throwIfAborted()
-        setPendingPrompt(prompt)
-        if (turn > 1) setStage(`Continuing the active goal, turn ${turn} of ${maxTurns}`)
+        updateJob(agent.id, { prompt })
         const updated = await runAgent({
           agent: working, input: prompt, config: connection.config, toolsEnabled: connection.toolsEnabled,
-          signal: current.signal, stage: setStage, approve: (change) => ask(change, current.signal),
+          searchKey: connection.searchKey, signal: current.signal,
+          stage: (stage) => updateJob(agent.id, { stage }),
+          approve: (change) => ask(agent.id, change, current.signal),
         })
         current.signal.throwIfAborted()
-        setStage('Saving the sealed turn')
-        committing.current = true
+        status.committing = true
+        updateJob(agent.id, { stage: 'Saving the sealed turn', committing: true })
         let saved: Agent
         try { saved = await mutate(updated) }
-        finally { committing.current = false }
-        setVerified(saved.chain.head)
-        if (!preserveDraft) setComposer('')
-        if (turn === maxTurns || document.visibilityState !== 'visible' || !goalCanAdvance(working, saved)) break
+        finally { status.committing = false; updateJob(agent.id, { committing: false }) }
+        if (selectedId.current === agent.id) {
+          setVerified(saved.chain.head)
+          if (!preserveDraft) setComposer((text) => text.trim() === input ? '' : text)
+        }
+        const advance = followGoal && goalCanAdvance(working, saved)
         working = saved
-        prompt = 'Continue the active goal from the last verified result. Use the current project and report further progress, a blocker, or verified completion.'
+        if (!advance) break
+        updateJob(agent.id, { stage: 'Continuing from the last sealed checkpoint' })
+        prompt = 'Continue the active goal from the last verified result. Make the next useful contribution and report progress, a blocker, or verified completion.'
       }
     } catch (err) {
-      if (current.signal.aborted) setNotice('Stopped. The unfinished turn was discarded.')
-      else setError(err instanceof Error ? err.message : 'The agent could not finish this request.')
+      let result: Outcome = { error: err instanceof Error ? err.message : 'The agent could not finish this request.' }
+      if (current.signal.aborted) {
+        result = { notice: 'Stopped at the last sealed checkpoint.' }
+        if (followGoal && working.goal?.status === 'active') {
+          try { await mutate({ ...working, goal: { ...working.goal, status: 'paused' } }) }
+          catch (error) {
+            result = { error: error instanceof Error ? error.message : 'Could not save the pause. The last sealed checkpoint is available.' }
+          }
+        }
+      }
+      setOutcomes((items) => ({ ...items, [agent.id]: result }))
     } finally {
-      controller.current = null
-      setPendingPrompt(''); setStage(''); setApproval(null)
+      running.current.delete(agent.id)
+      setJobs((views) => {
+        const remaining = { ...views }
+        delete remaining[agent.id]
+        return remaining
+      })
     }
   }
 
   async function goalCommand(command: string, agent: Agent) {
-    const parts = command.trim().slice(5).trim()
+    const parts = command.trim().slice(5).trim().replace(/^start\s+/i, '')
     if (!parts || parts === 'status') {
       setNotice(agent.goal ? `Goal ${agent.goal.status}. ${agent.goal.objective}` : 'Start a goal with /goal followed by what you want the agent to accomplish.')
       return
@@ -192,12 +232,26 @@ export function ChainChat() {
       return
     }
     if (parts.length > 3000) throw new Error('Use a goal of 3,000 characters or fewer.')
-    if (connection?.config.apiKey && parts.includes(connection.config.apiKey)) {
+    if ([connection?.config.apiKey, connection?.searchKey].some((key) => key && parts.includes(key))) {
       throw new Error('Keep your API key out of goals and chat.')
     }
-    const saved = await mutate({ ...agent, goal: { objective: parts, status: 'active' } })
-    setComposer(''); setNotice('Goal saved.')
-    if (connection) await run(saved, `Work on this goal: ${parts}`, { followGoal: true })
+    const id = crypto.randomUUID()
+    const name = Array.from(parts.replace(/\s+/g, ' ')).slice(0, 76).join('')
+    setStage('Creating a linked task chain')
+    try {
+      const { parent, task } = await timechain.createTask(agent.chain, name, id, parts)
+      const [linked, saved] = await saveTask({ ...agent, chain: parent }, {
+        id, name, chain: task, project: agent.project, messages: [], parentId: agent.id,
+        origin: agent.messages.slice(-6).map(({ id, role, text, at }) => ({ id, role, text: text.slice(0, 3000), at })),
+        goal: { objective: parts, status: 'active' }, revision: 0, updated: Date.now(),
+      })
+      publish(linked)
+      publish(saved)
+      choose(saved)
+      setNotice('Goal saved in its task chain.')
+      if (connection) void run(saved, `Work on this goal: ${parts}`, { followGoal: true })
+      else setPanel('settings')
+    } finally { setStage('') }
   }
 
   async function submit(event: FormEvent) {
@@ -251,12 +305,13 @@ export function ChainChat() {
     <div className="cc-body">
       {drawer && <button className="cc-drawer-shade" aria-label="Close Timechains" onClick={() => showDrawer(false)}/>}
       <aside className={`cc-sidebar ${drawer ? 'cc-sidebar-open' : ''}`} aria-label="Timechains">
-        <button className="cc-new" disabled={busy || loading} onClick={() => void start()}><span>+</span> Start new agentic Timechain</button>
+        <button className="cc-new" disabled={Boolean(stage) || loading} onClick={() => void start()}><span>+</span> Start new agentic Timechain</button>
         <nav className="cc-agents" aria-label="Your agents">
           {agents.length > 0 && <h2>Your Timechains</h2>}
-          {agents.map((agent) => <button key={agent.id} className={selected === agent.id ? 'cc-selected' : ''} disabled={busy}
+          {agents.map((agent) => <button key={agent.id} className={selected === agent.id ? 'cc-selected' : ''}
             aria-current={selected === agent.id ? 'page' : undefined} onClick={() => choose(agent)}>
-            <Orbit/><span>{agent.name}<small>Block {agent.chain.height}</small></span>
+            <Orbit/><span>{agent.name}<small>{jobs[agent.id]?.approval ? 'Needs approval' : jobs[agent.id] ? 'Working' :
+              agent.parentId ? `Task chain · ${agent.goal?.status ?? 'saved'}` : `Block ${agent.chain.height}`}</small></span>
           </button>)}
         </nav>
         <div className="cc-sidebar-bottom">
@@ -269,6 +324,10 @@ export function ChainChat() {
         {active && <div className="cc-agent-header">
           <div className="cc-agent-identity"><strong>{active.name}</strong><small>Agentic Timechain</small></div>
           <div className="cc-agent-tools">
+            {active.parentId && <button onClick={() => {
+              const parent = agents.find((agent) => agent.id === active.parentId)
+              if (parent) choose(parent)
+            }}>Parent chat</button>}
             <button disabled={busy} onClick={() => setPanel('chain')}><i className={active.chain.head === verified ? 'is-connected' : ''}/> Block {active.chain.height}</button>
             <button disabled={busy} onClick={() => setPanel('project')}>Project files</button>
           </div>
@@ -287,15 +346,18 @@ export function ChainChat() {
         <div className="cc-lower">
           {active?.goal && <div className="cc-goal">
             <div><span>{active.goal.status === 'active' ? 'Active goal' : active.goal.status === 'paused' ? 'Goal paused' : 'Goal complete'}</span>
-              <strong>{active.goal.objective}</strong>{active.goal.report && <small>{active.goal.report}</small>}</div>
+              <strong>{active.goal.objective}</strong>{active.goal.report && <small>{active.goal.report}</small>}
+              {active.audit && <small>{active.audit.deep}/{active.audit.total} audit blocks reviewed in depth
+                {active.audit.omitted > 0 && ` · ${active.audit.omitted} blank or binary files omitted`}</small>}</div>
             {active.goal.status !== 'complete' && <button disabled={busy} onClick={() => void goalCommand(active.goal?.status === 'paused' ? '/goal resume' : '/goal pause', active).catch((e: Error) => setError(e.message))}>
               {active.goal.status === 'paused' ? 'Resume' : 'Pause'}
             </button>}
             {active.goal.status === 'active' && <button disabled={busy} onClick={() => void run(active, 'Continue the active goal using the results from the previous turns.', { followGoal: true })}>Continue</button>}
           </div>}
-          {stage && <p role="status" className="cc-status"><i className="cc-pulse" />{stage}</p>}
-          {error && <p role="alert" className="cc-error">{error}</p>}
-          {notice && <p role="status" className="cc-status">{notice}</p>}
+          {activeStage && <p role="status" className="cc-status"><i className="cc-pulse" />{activeStage}</p>}
+          {job?.approval && !job.showApproval && active && <button type="button" onClick={() => updateJob(active.id, { showApproval: true })}>Review pending change</button>}
+          {(error || outcome?.error) && <p role="alert" className="cc-error">{error || outcome?.error}</p>}
+          {(notice || outcome?.notice) && <p role="status" className="cc-status">{notice || outcome?.notice}</p>}
           {active && <form className="cc-composer" onSubmit={(e) => void submit(e)}>
             <textarea ref={promptField} aria-label="Message your agent" placeholder="Message your agent…" rows={2}
               value={composer} onChange={(e) => setComposer(e.target.value)} maxLength={18_000} disabled={busy}
@@ -305,7 +367,10 @@ export function ChainChat() {
                 <button type="button" disabled={busy} onClick={() => setPanel('project')}>+ Files</button>
                 <button type="button" disabled={busy} onClick={() => { setComposer('/goal '); promptField.current?.focus() }}>/goal</button>
               </div>
-              {controller.current ? <button type="button" className="cc-primary" disabled={committing.current} onClick={() => { if (!committing.current) controller.current?.abort() }}>Stop</button>
+              {job ? <button type="button" className="cc-primary" disabled={job.committing} onClick={() => {
+                const current = running.current.get(active.id)
+                if (current && !current.committing) current.controller.abort()
+              }}>Stop</button>
                 : <button type="submit" className="cc-send cc-primary" aria-label="Send message" disabled={busy || !composer.trim()}>↑</button>}
             </div>
           </form>}
@@ -319,7 +384,10 @@ export function ChainChat() {
     </div>
     {panel === 'settings' && <Settings connection={connection} theme={theme} font={font} setTheme={setTheme} setFont={setFont}
       save={(value) => { connect(value); setPanel(null); setError(''); setNotice('Model selected for this tab.') }}
-      disconnect={() => { connect(null); setPanel(null); setNotice('Model disconnected.') }} close={() => setPanel(null)}/>}
+      disconnect={() => {
+        for (const { controller } of running.current.values()) controller.abort()
+        connect(null); setPanel(null); setNotice('Model disconnected.')
+      }} close={() => setPanel(null)}/>}
     {panel === 'project' && active && <ProjectPanel project={active.project} close={() => setPanel(null)}
       change={async (project: ProjectSnapshot) => { await mutate({ ...active, project }) }}/>}
     {panel === 'chain' && active && <Overlay title="Agentic Timechain" close={() => { setPanel(null); setRenaming(false) }}>
@@ -339,6 +407,7 @@ export function ChainChat() {
       {error && <p role="alert" className="cc-error">{error}</p>}
       {notice && <p role="status" className="cc-status">{notice}</p>}
     </Overlay>}
-    {approval && <Approval change={approval.change} decide={approval.finish}/>}
+    {approval && active && <Approval change={approval.change} decide={approval.finish}
+      defer={() => updateJob(active.id, { showApproval: false })}/>}
   </div>
 }

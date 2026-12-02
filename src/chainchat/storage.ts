@@ -1,6 +1,7 @@
 import { openDB, type DBSchema } from 'idb'
 import type { ProjectSnapshot } from './projects/index.js'
 import type { TimechainSnapshot } from './skill/client.js'
+import type { AuditProgress } from './skill/types.js'
 
 export type Goal = {
   objective: string
@@ -12,6 +13,7 @@ export type Trace = {
   label: string
   outcome: 'allowed' | 'held' | 'completed'
   detail?: string
+  sources?: { url: string; title: string }[]
 }
 
 export type ChatMessage = {
@@ -31,6 +33,9 @@ export type Agent = {
   project: ProjectSnapshot
   goal: Goal | null
   messages: ChatMessage[]
+  parentId?: string
+  origin?: ChatMessage[]
+  audit?: AuditProgress | null
 }
 
 interface ChainChatDB extends DBSchema {
@@ -79,6 +84,20 @@ export async function deleteAgent(id: string, revision: number) {
   }
   await tx.store.delete(id)
   await tx.done
+}
+
+export async function saveTask(parent: Agent, task: Agent): Promise<[Agent, Agent]> {
+  const tx = (await connection()).transaction('agents', 'readwrite')
+  if ((await tx.store.get(parent.id))?.revision !== parent.revision) {
+    await tx.done
+    throw new Error('This Timechain changed in another tab. Reload before starting the goal.')
+  }
+  const updated = { ...parent, revision: parent.revision + 1 }
+  const created = { ...task, revision: 1, updated: Date.now() }
+  await tx.store.put(updated)
+  await tx.store.add(created)
+  await tx.done
+  return [updated, created]
 }
 
 export function downloadFile(file: Blob, filename: string) {

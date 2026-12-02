@@ -49,14 +49,49 @@ export interface SealedTimechain extends PoIResult {
   snapshot: TimechainSnapshot
 }
 
+export interface TaskTimechain {
+  parent: TimechainSnapshot
+  task: TimechainSnapshot
+}
+
+export type AuditCommand =
+  | { op: 'start'; objective: string; files: Record<string, string>; omitted: number }
+  | { op: 'read'; exclude: number[] }
+  | { op: 'record'; index: number; quote: string; finding: string }
+  | { op: 'status' }
+
+export interface AuditProgress {
+  total: number
+  reviewed: number
+  deep: number
+  complete: boolean
+  omitted: number
+}
+
+export interface AuditBlock {
+  index: number
+  path: string
+  content: string
+  lineStart: number
+  lineEnd: number
+}
+
+export interface AuditResult {
+  progress: AuditProgress | null
+  snapshot?: TimechainSnapshot
+  block?: AuditBlock | null
+}
+
 export type EngineInput =
   | { action: 'init'; name: string }
+  | { action: 'task'; snapshot: TimechainSnapshot; name: string; id: string; objective: string }
+  | { action: 'audit'; snapshot: TimechainSnapshot; command: AuditCommand }
   | { action: 'verify'; snapshot: TimechainSnapshot }
   | { action: 'prepare'; snapshot: TimechainSnapshot; input: string }
   | { action: 'check' | 'seal'; snapshot: TimechainSnapshot; candidate: PoIRequest }
 
 export type EngineOutput =
-  TimechainSnapshot | VerifiedTimechain | PreparedTimechain | PoIResult | SealedTimechain
+  TimechainSnapshot | VerifiedTimechain | PreparedTimechain | PoIResult | SealedTimechain | TaskTimechain | AuditResult
 
 export type EngineReply =
   | { id: number; result: EngineOutput }

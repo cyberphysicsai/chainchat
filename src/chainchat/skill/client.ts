@@ -1,4 +1,6 @@
 import type {
+  AuditCommand,
+  AuditResult,
   EngineInput,
   EngineOutput,
   EngineReply,
@@ -6,12 +8,16 @@ import type {
   PoIResult,
   PreparedTimechain,
   SealedTimechain,
+  TaskTimechain,
   TimechainSnapshot,
   VerifiedTimechain,
 } from './types.js'
 
 export { POI_DIMENSIONS } from './types.js'
 export type {
+  AuditCommand,
+  AuditProgress,
+  AuditResult,
   PoIRequest,
   PoIResult,
   PoIReview,
@@ -81,6 +87,12 @@ function call<T extends EngineOutput>(request: EngineInput): Promise<T> {
 export const timechain = {
   init(name: string) {
     return call<TimechainSnapshot>({ action: 'init', name })
+  },
+  createTask(snapshot: TimechainSnapshot, name: string, id: string, objective: string) {
+    return call<TaskTimechain>({ action: 'task', snapshot, name, id, objective })
+  },
+  audit(snapshot: TimechainSnapshot, command: AuditCommand) {
+    return call<AuditResult>({ action: 'audit', snapshot, command })
   },
   verify(snapshot: TimechainSnapshot) {
     return call<VerifiedTimechain>({ action: 'verify', snapshot })
