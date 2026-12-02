@@ -2,7 +2,7 @@ name: ChainChat Native staged Goal acceptance
 
 on:
   push:
-    branches: [native-staged-acceptance]
+    branches: [native-staged-acceptance, native-candidate-2.0.3]
 
 permissions:
   contents: read
@@ -102,6 +102,13 @@ jobs:
       - name: Install locked source dependencies
         working-directory: openclaw
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify skill refresh across Gateway configuration reloads
+        if: runner.os == 'Linux'
+        working-directory: openclaw
+        run: >-
+          node scripts/test-projects.mts --maxWorkers=1
+          src/gateway/server-methods/session-discovery.authority.test.ts
+          src/skills/runtime/discovery.integration.test.ts
       - name: Build the exact native runtime and Control UI
         working-directory: openclaw
         run: pnpm build:runtime

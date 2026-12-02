@@ -1,6 +1,6 @@
-# ChainChat Native 2.0.2 setup
+# ChainChat Native 2.0.3 setup
 
-Download the installer for your operating system from the [ChainChat Native release](https://github.com/cyberphysicsai/chainchat/releases/tag/v2.0.2). First setup requires internet access to download the pinned runtimes.
+Download the installer for your operating system from the [ChainChat Native release](https://github.com/cyberphysicsai/chainchat/releases/tag/v2.0.3). First setup requires internet access to download the pinned runtimes.
 
 - **Windows x64** — Open the installer executable.
 - **macOS on Apple silicon or Intel** — Extract the ZIP and open `Install ChainChat.command` alongside `chainchat-setup.zip`.
@@ -24,7 +24,7 @@ The native installation keeps its configuration and Timechains in the `state` fo
 
 ## Continue an existing Timechain
 
-Choose a native agent before its first chat. In the command below, use the existing Timechain folder containing `chain/` and `registry/`, the native installation's `state` folder, and the target agent's ID. The helper lives in `releases/2.0.2` under the native installation.
+Choose a native agent before its first chat. In the command below, use the existing Timechain folder containing `chain/` and `registry/`, the native installation's `state` folder, and the target agent's ID. The helper lives in `releases/2.0.3` under the native installation.
 
 ```sh
 python -B import-timechain.py --source "<existing Timechain folder>" --state-dir "<native state folder>" --agent my-agent
