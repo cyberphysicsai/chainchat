@@ -3,15 +3,18 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { SKILL_COMMIT, SKILL_DIGEST, SKILL_FILE_COUNT, SKILL_TREE, SKILL_VERSION } from './source-pin.ts'
 
 test('bundled browser Python verifies and seals the canonical Timechain', async () => {
   const assets = new URL('./assets/', import.meta.url)
   const digest = (data) => createHash('sha256').update(data).digest('hex')
   const raw = await readFile(new URL('skill-source.json', assets))
-  assert.equal(digest(raw), 'cb35bef19eeaf54b604ee9ca6f115e46b3be04ac21a71aeb370e0dfa34151757')
+  assert.equal(digest(raw), SKILL_DIGEST)
   const manifest = JSON.parse(raw)
-  assert.equal(manifest.commit, '7fb41d7087aacc23e390441458e680d63c27d15a')
-  assert.equal(manifest.files.length, 69)
+  assert.equal(manifest.commit, SKILL_COMMIT)
+  assert.equal(manifest.tree, SKILL_TREE)
+  assert.equal(manifest.version, SKILL_VERSION)
+  assert.equal(manifest.files.length, SKILL_FILE_COUNT)
   const distribution = new URL('pyodide/', assets)
   const pins = JSON.parse(await readFile(new URL('integrity.json', distribution), 'utf8'))
   for (const [file, expected] of Object.entries(pins.files)) {
@@ -22,6 +25,7 @@ test('bundled browser Python verifies and seals the canonical Timechain', async 
   for (const row of manifest.files) {
     const decoded = Buffer.from(row.base64, 'base64')
     assert.equal(digest(decoded), row.sha256)
+    assert.doesNotMatch(decoded.toString(), /qualia/i, row.path)
     const path = '/chainchat-skill/' + row.path
     runtime.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')))
     runtime.FS.writeFile(path, decoded)

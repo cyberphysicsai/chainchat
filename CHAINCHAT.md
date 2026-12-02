@@ -4,7 +4,7 @@ ChainChat runs in a mobile or desktop browser. Start an agentic Timechain, conne
 
 ## How it works
 
-- **New Timechain** creates a verified genesis ledger in the browser. A dedicated WebAssembly Python worker runs the unchanged, pinned [Proof of Interaction skill](https://github.com/cyberphysicsai/proof-of-interaction/tree/7fb41d7087aacc23e390441458e680d63c27d15a/skills/openclaw/proof-of-interaction). It verifies and recalls before generation, checks tool actions, and seals the answer before it appears in chat.
+- **New Timechain** creates a verified genesis ledger in the browser. A dedicated WebAssembly Python worker runs the pinned Proof of Interaction skill generated from [Cypher Tempre v3.30.08](https://github.com/cyberphysicsai/cypher-tempre-genesis/tree/73c5013f654979b26dc10bbec58d834d976f3c34/skills/openclaw/cypher-tempre-self-model). It verifies and recalls before generation, checks tool actions, and seals accepted replies. The browser gives the model and gate the same current capability facts. A draft that needs revision gets one rewrite and a fresh review.
 - **Connect a model** accepts OpenAI-compatible Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini generateContent. Use your provider’s exact model ID. Direct connections depend on the provider’s browser CORS policy. OpenCode and Venice have an optional fixed-destination connection through the site. The API key lives in the current tab.
 - **Projects** can import folders, individual files, and ZIPs. The agent can list, read, search and propose edits to files. You approve mutations. An isolated QuickJS worker runs JavaScript and TypeScript tests with same-project module imports. It transpiles TypeScript without type checking. A sealed checkpoint can retain approved edits when a turn reaches its tool budget. Export a ZIP to continue work in another environment.
 - **Goals** are saved per agent. Enter `/goal <objective>`, `/goal status`, `/goal pause`, or `/goal resume`. A goal can run up to three sealed turns per activation while the tab is visible. It continues after a changed progress report supported by a project edit or a passing project test. The goal card lets you continue or pause after reload.
@@ -23,6 +23,8 @@ node --test src/chainchat/agent.test.mjs
 node test/browser.mjs
 node test/provider-relay.mjs
 ```
+
+To update the pinned skill, run `node deploy/bundle-skill.mjs /path/to/proof-of-interaction REVISION` against a verified commit of the generated runtime. Rebuild and run the browser test after regenerating the pin.
 
 The browser test uses Playwright's installed Chromium, or the executable at `CHAINCHAT_TEST_CHROMIUM`. Set `CHAINCHAT_TEST_BROWSER=webkit` to use Playwright WebKit. Tests run against an isolated local provider fixture and require no credentials. The relay test needs PHP with cURL. Set `CHAINCHAT_TEST_PHP` to use a specific executable. Run `node deploy/stage-site.mjs /path/to/site-deploy-checkout` from the verified build to prepare the cyphertempre.ai deployment mirror. Check the hosted routes with `node test/live-site.mjs /path/to/deployment-checkout --http-only`. The existing desktop and auditor routes stay available.
 

@@ -1,8 +1,6 @@
 import type { EngineInput, EngineOutput, EngineReply } from './types.js'
+import { BRIDGE_ASSET, MANIFEST_ASSET, SKILL_COMMIT, SKILL_DIGEST, SKILL_FILE_COUNT, SKILL_TREE, SKILL_VERSION } from './source-pin.js'
 
-const SKILL_DIGEST = 'cb35bef19eeaf54b604ee9ca6f115e46b3be04ac21a71aeb370e0dfa34151757'
-const SKILL_COMMIT = '7fb41d7087aacc23e390441458e680d63c27d15a'
-const SKILL_TREE = 'b74f5d5318e96e0b31efc678ef14753a0787d71b'
 const SKILL_ROOT = '/chainchat-skill'
 
 type Message = { id: number; assets: string; request: EngineInput }
@@ -12,7 +10,7 @@ type LocalWorker = {
   onmessage: ((event: MessageEvent<Message>) => void) | null
 }
 type SourceFile = { path: string; sha256: string; base64: string }
-type SkillManifest = { commit: string; tree: string; files: SourceFile[] }
+type SkillManifest = { commit: string; tree: string; version: string; files: SourceFile[] }
 type PythonHandle = ((request: string) => string) & { destroy(): void }
 type PythonRuntime = {
   FS: { mkdirTree(path: string): void; writeFile(path: string, bytes: Uint8Array): void }
@@ -52,13 +50,14 @@ async function loadEngine(assets: string) {
   }
   const indexURL = new URL('pyodide/', base).href
   const [manifestResponse, bridgeResponse] = await Promise.all([
-    fetchAsset(base, 'skill-source.json'),
-    fetchAsset(base, 'bridge.py'),
+    fetchAsset(base, MANIFEST_ASSET),
+    fetchAsset(base, BRIDGE_ASSET),
   ])
   const source = await manifestResponse.arrayBuffer()
   if (await digest(source) !== SKILL_DIGEST) throw new Error('The bundled skill did not match its published identity.')
   const manifest = JSON.parse(new TextDecoder().decode(source)) as SkillManifest
-  if (manifest.commit !== SKILL_COMMIT || manifest.tree !== SKILL_TREE || manifest.files.length !== 69) {
+  if (manifest.commit !== SKILL_COMMIT || manifest.tree !== SKILL_TREE ||
+    manifest.version !== SKILL_VERSION || manifest.files.length !== SKILL_FILE_COUNT) {
     throw new Error('The bundled skill does not match the published source tree.')
   }
   const bridge = await bridgeResponse.text()

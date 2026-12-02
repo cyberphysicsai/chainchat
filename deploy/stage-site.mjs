@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFile, cp, lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BRIDGE_ASSET, MANIFEST_ASSET } from '../src/chainchat/skill/source-pin.ts'
 
 const usage = 'node deploy/stage-site.mjs <clean cyphertempre.ai deployment checkout>'
 assert.equal(process.argv.length, 3, usage)
@@ -15,7 +16,8 @@ const head = git('rev-parse', 'HEAD')
 const dist = path.join(root, 'dist')
 const html = await readFile(path.join(dist, 'index.html'), 'utf8')
 assert.match(html, /<title>Cypher Tempre ChainChat<\/title>/)
-await stat(path.join(dist, 'chainchat-skill', 'skill-source.json'))
+await stat(path.join(dist, 'chainchat-skill', MANIFEST_ASSET))
+await stat(path.join(dist, 'chainchat-skill', BRIDGE_ASSET))
 
 const apache = path.join(staging, '.htaccess')
 const sourceRules = await readFile(apache, 'utf8')

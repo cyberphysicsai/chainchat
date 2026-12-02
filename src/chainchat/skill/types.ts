@@ -35,6 +35,7 @@ export interface PoIRequest {
   answer: string
   review: PoIReview
   evidence?: string
+  capabilities?: string
   kind?: 'turn' | 'tool' | 'goal'
 }
 

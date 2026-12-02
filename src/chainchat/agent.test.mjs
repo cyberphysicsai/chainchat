@@ -25,7 +25,7 @@ const write = (id, path, content) => toolCall(id, 'project_write', { path, conte
 const check = (id) => toolCall(id, 'project_check', { path: 'keep.txt', check: 'exists' })
 const manyChecks = (prefix, count) => Array.from({ length: count }, (_, index) => check(`${prefix}-${index}`))
 
-function setup(t, responses, { rejectSeal = false, reviewResponses = [] } = {}) {
+function setup(t, responses, { rejectSeal = false, reviewResponses = [], verdicts = [], revision } = {}) {
   const agent = {
     id: 'isolated-fixture', name: 'Agent fixture', updated: 0, revision: 1, goal: null, messages: [],
     project: normalizeProject({ version: 1, files: { 'keep.txt': 'untouched' } }),
@@ -34,6 +34,7 @@ function setup(t, responses, { rejectSeal = false, reviewResponses = [] } = {}) 
   const reviewedActions = []
   const sealedReplies = []
   const summaries = []
+  const revisions = []
   const approvals = []
   const batchRequests = []
   const reviewRequests = []
@@ -52,7 +53,7 @@ function setup(t, responses, { rejectSeal = false, reviewResponses = [] } = {}) 
     assert.equal(candidate.kind, 'turn')
     sealedReplies.push(candidate)
     return {
-      verdict: rejectSeal ? 'REJECT' : 'SEAL', reason: 'Fixture verdict', brightness: 220,
+      verdict: verdicts.shift() ?? (rejectSeal ? 'REJECT' : 'SEAL'), reason: 'Fixture verdict', brightness: 220,
       snapshot: { ...snapshot, head: 'sealed', height: 2 },
     }
   })
@@ -70,6 +71,10 @@ function setup(t, responses, { rejectSeal = false, reviewResponses = [] } = {}) 
       if (candidate.checkpoint) {
         summaries.push(candidate)
         message = { content: 'Here is the verified work and the remaining task.' }
+      } else if (candidate.draft) {
+        assert.ok(revision, 'Unexpected reply revision')
+        revisions.push(candidate)
+        message = { content: revision }
       } else {
         reviewRequests.push(body)
         message = { content: JSON.stringify(reviewResponses.shift() ?? { scores, usedRings: [] }) }
@@ -85,7 +90,7 @@ function setup(t, responses, { rejectSeal = false, reviewResponses = [] } = {}) 
       return change.path !== 'declined.txt'
     },
   })
-  return { agent, run, reviewedActions, sealedReplies, summaries, approvals, batchRequests, reviewRequests }
+  return { agent, run, reviewedActions, sealedReplies, summaries, revisions, approvals, batchRequests, reviewRequests }
 }
 
 test('the call budget seals completed and approved edits while holding the remaining batch', async (t) => {
@@ -165,4 +170,16 @@ test('two malformed reviews hold the turn without a seal', async (t) => {
   await assert.rejects(fixture.run(), /invalid Proof of Interaction review/)
   assert.equal(fixture.reviewRequests.length, 2)
   assert.deepEqual(fixture.sealedReplies, [])
+})
+
+test('a REVISE verdict gets one rewrite and a new review', async (t) => {
+  const draft = 'The initial reply needs more detail.'
+  const revision = 'I can check the project and propose any changes for approval.'
+  const fixture = setup(t, [draft], { verdicts: ['REVISE', 'SEAL'], revision })
+  const updated = await fixture.run()
+  assert.equal(fixture.revisions.length, 1)
+  assert.equal(fixture.revisions[0].draft, draft)
+  assert.equal(fixture.reviewRequests.length, 2)
+  assert.deepEqual(fixture.sealedReplies.map(({ answer }) => answer), [draft, revision])
+  assert.equal(updated.messages.at(-1).text, revision)
 })

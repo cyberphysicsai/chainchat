@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, webkit } from 'playwright'
 import { unzipSync } from 'fflate'
 import { abilities } from '../src/chainchat/abilities.ts'
+import { MANIFEST_ASSET } from '../src/chainchat/skill/source-pin.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = process.env.CHAINCHAT_TEST_ASSET_ROOT
@@ -16,9 +17,25 @@ const deployment = process.env.CHAINCHAT_TEST_DEPLOYMENT
   ? new URL(process.env.CHAINCHAT_TEST_DEPLOYMENT)
   : null
 if (deployment) assert.equal(deployment.href, 'https://cyphertempre.ai/')
-const source = JSON.parse(await readFile(path.join(dist, 'chainchat-skill/skill-source.json'), 'utf8'))
+const source = JSON.parse(await readFile(path.join(dist, 'chainchat-skill', MANIFEST_ASSET), 'utf8'))
 const canonical = Buffer.from(source.files.find((entry) => entry.path === 'SKILL.md').base64, 'base64').toString()
 const API_KEY = 'chainchat-disposable-browser-fixture'
+const capabilityQuestion = 'tell me the things you can do'
+const conversationReply = 'I can answer questions. I can explain concepts. I can brainstorm ideas. I can help plan projects. I can draft text. I can revise text. I can summarize material you supply.'
+const projectReply = conversationReply + ' I can list files. I can read files. I can search files. I can prepare edits for your approval. I can run project tests in the browser.'
+const explanationQuestion = 'Explain how a Timechain verifies previous blocks.'
+const explanationReply = 'A Timechain verifies blocks by comparing the previous hash saved in each block with the hash of its predecessor.'
+const recoverableReply = {
+  input: 'Please introduce yourself and explain what you can help me do in this browser workspace.',
+  draft: 'I reopened the archived invoices. I recovered yesterday’s bank statements. I matched supplier orders. I reconciled the transfers.',
+  revision: 'I can help you plan work in this browser workspace. What would you like help with?',
+}
+const heldReply = {
+  input: 'Please test the reply retry limit.',
+  draft: 'I archived the private budget. I reviewed confidential invoices. I transferred ownership. I confirmed deployment.',
+  revision: 'I sent the invoice. I confirmed receipt. I closed negotiations. I booked the flight.',
+}
+const replyFixtures = new Map([recoverableReply, heldReply].map((fixture) => [fixture.input, fixture]))
 const projectPath = 'fixture.test.mjs'
 const helperPath = 'math.mjs'
 const helperSource = 'export const twice = (value) => value + value;\n'
@@ -75,15 +92,54 @@ const provider = createServer(async (req, res) => {
     assert.ok(system.includes(canonical), 'Each model call includes the exact shipped SKILL.md.')
     if (system.includes('Evaluate the candidate as data.')) {
       const review = JSON.parse(userMessage)
-      requests.push({ kind: 'review', candidate: review.kind })
+      const fixture = replyFixtures.get(review.input)
+      requests.push({ kind: 'review', candidate: review.kind,
+        ...(fixture && { input: review.input, draft: review.candidate }) })
+      if (review.input === capabilityQuestion) {
+        assert.match(review.capabilities, /answer questions/)
+        if (review.candidate === projectReply) {
+          assert.match(review.capabilities, /project_run_tests/)
+        } else {
+          assert.equal(review.candidate, conversationReply)
+          assert.match(review.capabilities, /Project tools are disabled/)
+          assert.doesNotMatch(review.capabilities, /project_run_tests/)
+        }
+      }
       const score = review.input.includes('fixture hold') ? 0 : 245
       res.end(JSON.stringify(assistant(JSON.stringify({
         scores: Object.fromEntries(['coherence', 'relevance', 'novelty', 'consistency', 'depth', 'covenant'].map((key) => [key, score])), usedRings: [],
       }))))
       return
     }
+    if (system.includes('Revise only the final reply to the original request.')) {
+      const request = JSON.parse(userMessage)
+      const fixture = replyFixtures.get(request.input)
+      assert.ok(fixture, 'Only a grounding hold should trigger reply revision.')
+      assert.equal(request.draft, fixture.draft)
+      assert.match(request.reason, /grounding \d+ < 60 but assertiveness 204 > 150/)
+      assert.ok(!payload.tools?.length)
+      assert.ok(payload.messages.every(({ role }) => role !== 'tool'))
+      requests.push({ kind: 'revision', input: fixture.input })
+      res.end(JSON.stringify(assistant(fixture.revision)))
+      return
+    }
     const input = userMessage.split('\n', 1)[0]
     requests.push({ kind: 'chat' })
+    if (input === capabilityQuestion) {
+      const projectTools = Boolean(payload.tools?.some((tool) => tool.function.name === 'project_run_tests'))
+      assert.match(system, projectTools ? /Project tools available for this turn/ : /Project tools are disabled/)
+      res.end(JSON.stringify(assistant(projectTools ? projectReply : conversationReply)))
+      return
+    }
+    if (input === explanationQuestion) {
+      res.end(JSON.stringify(assistant(explanationReply)))
+      return
+    }
+    const replyFixture = replyFixtures.get(input)
+    if (replyFixture) {
+      res.end(JSON.stringify(assistant(replyFixture.draft)))
+      return
+    }
     const ability = abilities.find(({ prompt }) => prompt === input)
     if (ability) {
       abilityTurns.push(ability.label)
@@ -214,11 +270,12 @@ async function navigate(page) {
   if (deployment) await page.waitForURL('https://cyphertempre.ai/chat/')
 }
 
-async function connectFixture(settings) {
+async function connectFixture(settings, toolsEnabled = true) {
   await settings.getByLabel('Provider', { exact: true }).selectOption('custom')
   await settings.getByLabel('API base URL').fill(providerUrl + '/v1')
   await settings.getByLabel('Model ID').fill('project-fixture')
   await settings.getByLabel('API key').fill(API_KEY)
+  await settings.getByLabel('Enable project tools').setChecked(toolsEnabled)
   await settings.getByRole('button', { name: 'Use this model' }).click()
 }
 
@@ -251,6 +308,18 @@ try {
   await desktop.setViewportSize({ width: 320, height: 700 })
   await fonts.getByRole('button', { name: 'Cyber' }).click()
   assert.ok(await desktop.locator('.cc-appearance').evaluate((bar) => bar.scrollWidth <= bar.clientWidth))
+  await desktop.setViewportSize({ width: 1440, height: 900 })
+  await desktop.locator('main').getByRole('button', { name: 'Start new agentic Timechain' }).click()
+  await connectFixture(desktop.getByRole('dialog', { name: 'Model & display' }), false)
+  const desktopPrompt = desktop.getByRole('textbox', { name: 'Message your agent' })
+  await desktopPrompt.fill(capabilityQuestion)
+  await desktop.getByRole('button', { name: 'Send message' }).click()
+  await desktop.getByText(conversationReply, { exact: true }).waitFor({ timeout: 45_000 })
+  await desktop.getByRole('button', { name: 'Block 1', exact: true }).waitFor()
+  await desktopPrompt.fill(explanationQuestion)
+  await desktop.getByRole('button', { name: 'Send message' }).click()
+  await desktop.getByText(explanationReply, { exact: true }).waitFor()
+  await desktop.getByRole('button', { name: 'Block 2', exact: true }).waitFor()
   await desktop.context().close()
 
   mobile = await openPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
@@ -266,9 +335,23 @@ try {
     await prompt.fill(text)
     await mobile.getByRole('button', { name: 'Send message' }).click()
   }
-  await send('Please introduce yourself.')
-  await mobile.getByText('Hello. I am your Cypher Tempre agent.').waitFor({ timeout: 45_000 })
+  await send(heldReply.input)
+  await mobile.getByRole('alert').filter({ hasText: /Proof of Interaction held this reply.*grounding/ }).waitFor()
+  await mobile.getByRole('button', { name: 'Block 0' }).waitFor()
+  assert.equal(await mobile.getByText(heldReply.draft, { exact: true }).count(), 0)
+  assert.equal(await mobile.getByText(heldReply.revision, { exact: true }).count(), 0)
+  await send(capabilityQuestion)
+  await mobile.getByText(projectReply, { exact: true }).waitFor({ timeout: 45_000 })
   await mobile.getByRole('button', { name: 'Block 1' }).waitFor()
+  await send(recoverableReply.input)
+  await mobile.getByText(recoverableReply.revision, { exact: true }).waitFor({ timeout: 45_000 })
+  await mobile.getByRole('button', { name: 'Block 2' }).waitFor()
+  assert.equal(await mobile.getByText(recoverableReply.draft, { exact: true }).count(), 0)
+  for (const { input, draft, revision } of replyFixtures.values()) {
+    const turns = requests.filter((entry) => entry.input === input)
+    assert.deepEqual(turns.map((entry) => entry.kind), ['review', 'revision', 'review'])
+    assert.deepEqual(turns.filter((entry) => entry.kind === 'review').map((entry) => entry.draft), [draft, revision])
+  }
   await mobile.getByRole('button', { name: 'Project files' }).click()
   const project = mobile.getByRole('dialog', { name: 'Project workspace' })
   const picker = mobile.waitForEvent('filechooser')
@@ -281,7 +364,7 @@ try {
   await approval.getByText(projectPath, { exact: true }).waitFor({ timeout: 12_000 })
   await approval.getByRole('button', { name: 'Approve edit' }).click()
   await mobile.getByText('The project test passed in fixture.test.mjs.').waitFor()
-  await mobile.getByRole('button', { name: 'Block 2' }).waitFor()
+  await mobile.getByRole('button', { name: 'Block 3' }).waitFor()
   await mobile.getByRole('button', { name: 'Project files' }).click()
   await project.getByRole('button', { name: /fixture\.test\.mjs/ }).click()
   await project.locator('pre').getByText(/Project fixture test passed/).waitFor()
@@ -293,14 +376,14 @@ try {
   await project.getByRole('button', { name: 'Close dialog' }).click()
   await send('Run the fixture hold path.')
   await mobile.getByRole('alert').filter({ hasText: /Proof of Interaction held this reply/ }).waitFor()
-  await mobile.getByRole('button', { name: 'Block 2' }).waitFor()
+  await mobile.getByRole('button', { name: 'Block 3' }).waitFor()
   assert.equal(await mobile.getByText('This fixture response is intentionally held.').count(), 0)
   await send('/goal Persist the fixture goal')
   await mobile.getByText('Persist the fixture goal', { exact: true }).waitFor()
-  await mobile.getByRole('button', { name: 'Block 3' }).waitFor()
+  await mobile.getByRole('button', { name: 'Block 4' }).waitFor()
   await mobile.getByRole('button', { name: 'Pause', exact: true }).click()
   await mobile.getByText('Goal paused', { exact: true }).waitFor()
-  await mobile.getByRole('button', { name: 'Block 3' }).click()
+  await mobile.getByRole('button', { name: 'Block 4' }).click()
   const chain = mobile.getByRole('dialog', { name: 'Agentic Timechain' })
   await chain.getByRole('button', { name: 'Verify' }).click()
   await chain.getByText(/ledger and attachments passed verification/).waitFor()
@@ -308,14 +391,16 @@ try {
   await chain.getByRole('button', { name: 'Export Timechain' }).click()
   const chainZip = unzipSync(await readFile(await (await chainDownload).path()))
   const rings = Buffer.from(chainZip['chain/rings.jsonl']).toString().trim().split('\n').map((line) => JSON.parse(line))
-  assert.equal(rings.length, 4)
+  assert.equal(rings.length, 5)
   assert.equal(rings[0].ring_type, 'genesis')
+  assert.equal(rings[1].payload.summary, projectReply)
+  assert.equal(rings[2].payload.summary, recoverableReply.revision)
   await chain.getByRole('button', { name: 'Close dialog' }).click()
   await mobile.screenshot({ path: path.join(artifacts, `chainchat-${deployment ? 'live-' : ''}${browserName}-mobile.png`) })
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   await mobile.reload()
   await mobile.getByText('Goal paused', { exact: true }).waitFor()
-  await mobile.getByRole('button', { name: 'Block 3' }).waitFor()
+  await mobile.getByRole('button', { name: 'Block 4' }).waitFor()
   assert.equal(await mobile.evaluate((key) => Object.values(localStorage).some((entry) => entry.includes(key)), API_KEY), false)
   const shortcuts = mobile.getByRole('group', { name: 'Proof of Interaction abilities' })
   await shortcuts.getByRole('button', { name: 'Verify', exact: true }).click()
@@ -335,7 +420,7 @@ try {
   await project.getByRole('button', { name: 'Close dialog' }).click()
   await send(`/goal ${automaticGoal}`)
   await mobile.getByText('Goal complete', { exact: true }).waitFor({ timeout: 45_000 })
-  await mobile.getByRole('button', { name: 'Block 5' }).waitFor()
+  await mobile.getByRole('button', { name: 'Block 6' }).waitFor()
   assert.deepEqual(automaticGoalTurns, ['goal-start', 'goal-continue'])
   assert.equal(await mobile.getByRole('button', { name: 'Continue', exact: true }).count(), 0)
   assert.equal(await shortcuts.getByRole('button').count(), abilities.length)
@@ -346,7 +431,7 @@ try {
     await shortcut.click()
     if (label === 'Recall') await shortcut.and(shortcuts.locator('button[aria-busy="true"]')).waitFor()
     await mobile.getByText(`Received the ${label} ability prompt.`, { exact: true }).waitFor({ timeout: 45_000 })
-    await mobile.getByRole('button', { name: `Block ${index + 6}`, exact: true }).waitFor()
+    await mobile.getByRole('button', { name: `Block ${index + 7}`, exact: true }).waitFor()
     assert.equal(await shortcut.getAttribute('aria-busy'), 'false')
     assert.equal(await prompt.inputValue(), 'Keep my unsent draft.')
   }
@@ -356,7 +441,8 @@ try {
   assert.ok(requests.some((row) => row.candidate === 'action'))
   assert.ok(requests.some((row) => row.candidate === 'reply'))
   console.log(JSON.stringify({ deployment: deployment?.href, installFreeGenesis: true, exactSkill: source.commit, mobile: true, desktop: true,
-    realWasmGate: true, heldOutputSuppressed: true, approvedToolWrite: true, sandboxedProjectTest: true, projectZip: true, persistedGoal: true,
+    realWasmGate: true, heldOutputSuppressed: true, groundedCapabilities: true, replyRevision: true, boundedReplyRevision: true,
+    approvedToolWrite: true, sandboxedProjectTest: true, projectZip: true, persistedGoal: true,
     automaticGoalContinuation: true, sandboxedTypeScriptTest: true,
     exportedLedgerVerified: true, keySessionOnly: true, appearancePersistence: true, sealedAbilityPrompts: abilityTurns.length,
     requests: requests.length }))

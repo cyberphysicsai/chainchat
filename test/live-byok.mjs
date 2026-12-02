@@ -6,6 +6,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { BRIDGE_ASSET, MANIFEST_ASSET } from '../src/chainchat/skill/source-pin.ts'
 
 const site = 'https://cyphertempre.ai'
 const model = process.env.CHAINCHAT_BYOK_MODEL ?? 'glm-5.3-flash'
@@ -23,10 +24,11 @@ function committed(file) {
   assert.equal(output.status, 0)
   return output.stdout
 }
-for (const file of ['index.html', 'chainchat-skill/skill-source.json', 'chainchat-skill/pyodide/pyodide.asm.wasm']) {
+const skillManifest = 'chainchat-skill/' + MANIFEST_ASSET
+for (const file of ['index.html', skillManifest, 'chainchat-skill/' + BRIDGE_ASSET, 'chainchat-skill/pyodide/pyodide.asm.wasm']) {
   const bytes = await readFile(path.join(assetRoot, file))
   assert.equal(sha256(bytes), sha256(committed(file)), 'Test assets differ from the Git checkout.')
-  if (!candidate || file !== 'index.html') {
+  if (!candidate || file.endsWith('.wasm')) {
     const live = await fetch(site + '/chat/' + file, { signal: AbortSignal.timeout(18_000) })
     assert.equal(live.status, 200)
     assert.equal(sha256(Buffer.from(await live.arrayBuffer())), sha256(bytes), 'Test assets differ from production.')
@@ -36,7 +38,7 @@ const entry = (await readFile(path.join(assetRoot, 'index.html'), 'utf8')).match
 assert.ok(entry, 'The browser entry file is missing.')
 const entryBytes = await readFile(path.join(assetRoot, entry))
 assert.equal(sha256(entryBytes), sha256(committed(entry)), 'The browser entry file differs from the Git checkout.')
-const manifest = JSON.parse((await readFile(path.join(assetRoot, 'chainchat-skill/skill-source.json'))).toString())
+const manifest = JSON.parse((await readFile(path.join(assetRoot, skillManifest))).toString())
 const canonical = Buffer.from(manifest.files.find((entry) => entry.path === 'SKILL.md').base64, 'base64').toString()
 
 function readKey() {

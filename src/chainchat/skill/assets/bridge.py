@@ -171,6 +171,7 @@ def _judge(action, rec, identity, candidate, snapshot):
     user_text = _string(candidate.get("input"), 100_000, "request")
     answer = _string(candidate.get("answer"), 100_000, "candidate response")
     evidence = _string(candidate.get("evidence", ""), 100_000, "project evidence")
+    capabilities = _string(candidate.get("capabilities", ""), 4_000, "host capabilities")
     _require(bool(answer.strip()), "An empty candidate cannot be reviewed.")
     kind = candidate.get("kind", "turn")
     _require(kind in _KINDS, "Invalid Timechain ring kind.")
@@ -186,6 +187,8 @@ def _judge(action, rec, identity, candidate, snapshot):
     _require(isinstance(used, list) and all(type(index) is int and index in recalled for index in used)
              and len(set(used)) == len(used), "The model review cited a ring outside its verified recall.")
     context = user_text + ("\n\nProject evidence supplied by the host:\n" + evidence if evidence else "")
+    if capabilities and kind == "turn":
+        context += "\n\nVerified browser capabilities for this turn:\n" + capabilities
     if Immune(_AGENT).screen(user_text).get("blocked"):
         result = {"verdict": "REJECT", "reason": "The canonical covenant screen held this input.",
                   "brightness": 0}

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { BRIDGE_ASSET, MANIFEST_ASSET } from '../src/chainchat/skill/source-pin.ts'
 
 const origin = 'https://cyphertempre.ai/'
 const [candidate, mode, ...other] = process.argv.slice(2)
@@ -53,7 +54,8 @@ const [pageHeaders, relay, archived] = await Promise.all([
     asset('/native.html', 'native.html', /^text\/html\b/),
     asset('/audit/', 'audit/index.html', /^text\/html\b/),
   ]),
-  asset('/chat/chainchat-skill/skill-source.json', 'chat/chainchat-skill/skill-source.json', /^application\/json\b/),
+  asset('/chat/chainchat-skill/' + MANIFEST_ASSET, 'chat/chainchat-skill/' + MANIFEST_ASSET, /^application\/json\b/),
+  asset('/chat/chainchat-skill/' + BRIDGE_ASSET, 'chat/chainchat-skill/' + BRIDGE_ASSET),
   asset('/chat/chainchat-skill/pyodide/pyodide.asm.wasm', 'chat/chainchat-skill/pyodide/pyodide.asm.wasm', /^application\/wasm\b/),
 ])
 noStore({ headers: pageHeaders })
