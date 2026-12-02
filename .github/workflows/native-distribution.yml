@@ -1,15 +1,72 @@
-name: ChainChat Native distribution
+name: ChainChat Native staged Goal acceptance
 
 on:
   push:
-    branches: [native-distribution]
+    branches: [native-staged-acceptance]
 
 permissions:
   contents: read
 
 jobs:
+  fork-runtime:
+    name: Build the pinned full fork archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the verified fork
+        run: python -B distribution/native-distribution/reconstruct.py openclaw
+      - name: Build and pack the full runtime
+        working-directory: openclaw
+        env:
+          OPENCLAW_CONTROL_UI_RELEASE_BUILD: '1'
+          OPENCLAW_PREPACK_PREPARED: '1'
+          OPENCLAW_PREPACK_ALLOW_UNRELEASED_CHANGELOG: '1'
+        run: |
+          set -euo pipefail
+          export GIT_COMMIT="$(git rev-parse HEAD)"
+          export OPENCLAW_BUILD_TIMESTAMP="$(git show -s --format=%cI HEAD)"
+          output="$RUNNER_TEMP/openclaw-fork-runtime"
+          mkdir -p "$output"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm build
+          if [[ ! -f dist/control-ui/index.html ]]; then pnpm ui:build; fi
+          pnpm run prepack
+          trap 'pnpm run --if-present postpack' EXIT
+          pnpm pack --config.ignore-scripts=true --config.node-linker=hoisted --pack-destination "$output"
+          test -f "$output/openclaw-2026.11.13.tgz"
+          curl --fail --location --proto '=https' --proto-redir '=https' \
+            --output "$output/openclaw-official.tgz" \
+            https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chainchat-openclaw-fork-runtime
+          path: ${{ runner.temp }}/openclaw-fork-runtime/
+          compression-level: 0
+          if-no-files-found: error
+
   native-acceptance:
     name: Native acceptance (${{ matrix.os }})
+    needs: fork-runtime
     strategy:
       fail-fast: false
       matrix:
@@ -50,14 +107,22 @@ jobs:
         run: python -B scripts/chainchat-import-timechain.test.py
       - name: Exercise native Gateway features via fixture providers
         working-directory: openclaw
-        run: node scripts/chainchat-native-smoke.mjs --features
+        run: node scripts/chainchat-native-smoke.mjs --features --staged-goal
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: chainchat-openclaw-fork-runtime
+          path: ${{ runner.temp }}/openclaw-fork-runtime
       - name: Build release installers
         if: runner.os == 'Windows'
         working-directory: openclaw
         shell: pwsh
         run: |
           $manifest = Get-Content -Raw ../distribution/native-distribution/source.json | ConvertFrom-Json
-          python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version $manifest.version
+          $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
+          python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version $manifest.version `
+            --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
+            --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
       - name: Upload installer candidates
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
