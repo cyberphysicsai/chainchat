@@ -1,11 +1,11 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "openclaw": "2026.11.13",
   "upstreamCommit": "4325eea797d92cc7782964e0c4a6f1c48a9b0ab0",
-  "forkCommit": "45990fdfdd8104ccddb1ae75c0e9a3740fba2a58",
+  "forkCommit": "139b6e2f25f8354fa10345d4fa3401ecadffb90b",
   "forkRef": "refs/heads/chainchat/native-openclaw",
-  "forkTree": "0585aad688da356287962e40923bf46181be2999",
+  "forkTree": "0fe3e7bae5771dac517585603ade892f36691c43",
   "skillCommit": "7fb41d7087aacc23e390441458e680d63c27d15a",
   "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
-  "bundleSha256": "2a460d11c1fb297deb075dd0b30ef86154c549aba408ef811fb4c30678e05683"
+  "bundleSha256": "47deb76f177ea8d03c8b833e785cff5f2f5d6c7699f177c162719bd3654976b6"
 }

@@ -54,7 +54,10 @@ jobs:
       - name: Build release installers
         if: runner.os == 'Windows'
         working-directory: openclaw
-        run: python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version 2.0.0
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -Raw ../distribution/native-distribution/source.json | ConvertFrom-Json
+          python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version $manifest.version
       - name: Upload installer candidates
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

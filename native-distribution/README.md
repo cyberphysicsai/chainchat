@@ -1,7 +1,7 @@
-# ChainChat Native 2.0.0
+# ChainChat Native 2.0.1
 
 This release packages OpenClaw 2026.11.13 with ChainChat’s bundled Proof of Interaction activation and native Control UI skill bar. The installers create a separate local profile. ChainChat 1.1.4 remains available for existing managed installations.
 
 The [source record](source.json) identifies the OpenClaw base commit, the reviewed fork commit and tree, and the SHA-256 digest of the Git bundle. Reconstruct the fork from a clean upstream checkout with `python -B native-distribution/reconstruct.py /path/to/openclaw`. The distribution workflow builds and tests that exact commit.
 
-The [ChainChat guide](https://github.com/cyberphysicsai/chainchat/releases/tag/v2.0.0) lists the tested behavior and installer downloads.
+The [ChainChat guide](https://github.com/cyberphysicsai/chainchat/releases/tag/v2.0.1) lists the tested behavior and installer downloads.
