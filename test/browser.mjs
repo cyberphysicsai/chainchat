@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { chromium, webkit } from 'playwright'
 import { unzipSync } from 'fflate'
+import { abilities } from '../src/chainchat/abilities.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = process.env.CHAINCHAT_TEST_ASSET_ROOT
@@ -28,6 +29,7 @@ const goalHelperSource = 'export const twice = (value: number): number => value 
 const goalTestSource = "import { twice } from './goal-helper';\nconst input: number = 2;\nassert(twice(input) === 4, 'TypeScript goal fixture arithmetic');\nconsole.log('TypeScript goal fixture test passed');\n"
 const automaticGoal = `Run and verify the goal fixture test in ${goalTestPath}.`
 const automaticGoalTurns = []
+const abilityTurns = []
 const requests = []
 const errors = []
 const mimetypes = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -82,6 +84,13 @@ const provider = createServer(async (req, res) => {
     }
     const input = userMessage.split('\n', 1)[0]
     requests.push({ kind: 'chat' })
+    const ability = abilities.find(({ prompt }) => prompt === input)
+    if (ability) {
+      abilityTurns.push(ability.label)
+      if (ability.label === 'Recall') await new Promise((resolve) => setTimeout(resolve, 400))
+      res.end(JSON.stringify(assistant(`Received the ${ability.label} ability prompt.`)))
+      return
+    }
     if (userMessage.includes(`Active user goal: ${automaticGoal}`)) {
       const continuing = input.startsWith('Continue the active goal')
       assert.ok(continuing || input === `Work on this goal: ${automaticGoal}`, input)
@@ -220,9 +229,28 @@ try {
   await navigate(desktop)
   await desktop.getByRole('heading', { name: 'Agentic Timechain' }).waitFor()
   if (deployment) assert.equal(desktop.url(), new URL('/chat/', deployment).href)
+  const visual = desktop.getByRole('group', { name: 'Visual mode' })
+  const fonts = desktop.getByRole('group', { name: 'Font mode' })
+  assert.equal(await visual.getByRole('button', { name: 'Dark mode' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await fonts.getByRole('button', { name: 'Clarity' }).getAttribute('aria-pressed'), 'true')
   const artifacts = path.resolve(root, '.artifacts')
   await mkdir(artifacts, { recursive: true })
   await desktop.screenshot({ path: path.join(artifacts, `chainchat-${deployment ? 'live-' : ''}${browserName}-desktop.png`) })
+  for (const [label, value, families] of [['Cyber', 'cyber', /Orbitron/], ['Typewriter', 'typewriter', /Courier Prime/]]) {
+    await fonts.getByRole('button', { name: label }).click()
+    assert.equal(await desktop.locator('html').getAttribute('data-cc-font'), value)
+    assert.match(await desktop.locator('body').evaluate((body) => getComputedStyle(body).fontFamily), families)
+  }
+  await visual.getByRole('button', { name: 'Light mode' }).click()
+  assert.equal(await desktop.locator('html').getAttribute('data-cc-theme'), 'light')
+  assert.equal(await desktop.locator('html').evaluate((html) => getComputedStyle(html).colorScheme), 'light')
+  await visual.getByRole('button', { name: 'Matrix' }).click()
+  await desktop.reload()
+  assert.equal(await visual.getByRole('button', { name: 'Matrix' }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await fonts.getByRole('button', { name: 'Typewriter' }).getAttribute('aria-pressed'), 'true')
+  await desktop.setViewportSize({ width: 320, height: 700 })
+  await fonts.getByRole('button', { name: 'Cyber' }).click()
+  assert.ok(await desktop.locator('.cc-appearance').evaluate((bar) => bar.scrollWidth <= bar.clientWidth))
   await desktop.context().close()
 
   mobile = await openPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
@@ -289,7 +317,8 @@ try {
   await mobile.getByText('Goal paused', { exact: true }).waitFor()
   await mobile.getByRole('button', { name: 'Block 3' }).waitFor()
   assert.equal(await mobile.evaluate((key) => Object.values(localStorage).some((entry) => entry.includes(key)), API_KEY), false)
-  await mobile.getByRole('button', { name: 'Connect a model' }).click()
+  const shortcuts = mobile.getByRole('group', { name: 'Proof of Interaction abilities' })
+  await shortcuts.getByRole('button', { name: 'Verify', exact: true }).click()
   settings = mobile.getByRole('dialog', { name: 'Model & display' })
   assert.equal(await settings.getByLabel('API key').inputValue(), '')
   await settings.getByLabel('Theme').selectOption('matrix')
@@ -309,6 +338,19 @@ try {
   await mobile.getByRole('button', { name: 'Block 5' }).waitFor()
   assert.deepEqual(automaticGoalTurns, ['goal-start', 'goal-continue'])
   assert.equal(await mobile.getByRole('button', { name: 'Continue', exact: true }).count(), 0)
+  assert.equal(await shortcuts.getByRole('button').count(), abilities.length)
+  assert.ok(await shortcuts.evaluate((bar) => bar.scrollWidth > bar.clientWidth), 'Narrow chat keeps abilities on one scrollable row.')
+  await prompt.fill('Keep my unsent draft.')
+  for (const [index, { label }] of abilities.entries()) {
+    const shortcut = shortcuts.getByRole('button', { name: label, exact: true })
+    await shortcut.click()
+    if (label === 'Recall') await shortcut.and(shortcuts.locator('button[aria-busy="true"]')).waitFor()
+    await mobile.getByText(`Received the ${label} ability prompt.`, { exact: true }).waitFor({ timeout: 45_000 })
+    await mobile.getByRole('button', { name: `Block ${index + 6}`, exact: true }).waitFor()
+    assert.equal(await shortcut.getAttribute('aria-busy'), 'false')
+    assert.equal(await prompt.inputValue(), 'Keep my unsent draft.')
+  }
+  assert.deepEqual(abilityTurns, abilities.map(({ label }) => label))
   assert.deepEqual(failures, [])
   assert.deepEqual(errors, [])
   assert.ok(requests.some((row) => row.candidate === 'action'))
@@ -316,7 +358,8 @@ try {
   console.log(JSON.stringify({ deployment: deployment?.href, installFreeGenesis: true, exactSkill: source.commit, mobile: true, desktop: true,
     realWasmGate: true, heldOutputSuppressed: true, approvedToolWrite: true, sandboxedProjectTest: true, projectZip: true, persistedGoal: true,
     automaticGoalContinuation: true, sandboxedTypeScriptTest: true,
-    exportedLedgerVerified: true, keySessionOnly: true, requests: requests.length }))
+    exportedLedgerVerified: true, keySessionOnly: true, appearancePersistence: true, sealedAbilityPrompts: abilityTurns.length,
+    requests: requests.length }))
 } catch (error) {
   console.error(JSON.stringify({ requests, automaticGoalTurns, fixtureErrors: errors.map((error) => error.message),
     view: mobile ? await mobile.locator('body').innerText().catch(() => '') : '' }))

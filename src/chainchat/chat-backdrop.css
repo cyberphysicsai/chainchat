@@ -1,0 +1,40 @@
+:root {
+  --cc-backdrop-base: #080808;
+  --cc-backdrop-grid: rgba(255, 255, 255, 0.022);
+  --cc-backdrop-tint: rgba(8, 8, 8, 0.58);
+}
+:root[data-cc-theme='light'] {
+  --cc-backdrop-base: #f7f7f7;
+  --cc-backdrop-grid: rgba(0, 0, 0, 0.022);
+  --cc-backdrop-tint: rgba(247, 247, 247, 0.58);
+}
+:root[data-cc-theme='matrix'] {
+  --cc-backdrop-base: #010803;
+  --cc-backdrop-grid: rgba(31, 255, 82, 0.022);
+  --cc-backdrop-tint: rgba(1, 8, 3, 0.58);
+}
+.cc-chat-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  clip-path: inset(0);
+  background: var(--cc-backdrop-base);
+}
+.cc-chat-backdrop canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  opacity: 0.72;
+}
+.cc-chat-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--cc-backdrop-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--cc-backdrop-grid) 1px, transparent 1px),
+    var(--cc-backdrop-tint);
+  background-size: 44px 44px, 44px 44px, auto;
+}

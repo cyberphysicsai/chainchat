@@ -2,16 +2,20 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { zipSync } from 'fflate'
 import { useIsMobile, useMobileViewport } from '../app/viewport.js'
 import { Markdown } from '../components/markdown/Markdown.js'
+import { ChatBackdrop } from './ChatBackdrop.js'
 import { Approval, Overlay, ProjectPanel, Settings, type Connection, type Font, type Theme } from './panels.js'
 import { emptyProject, type ProjectChange, type ProjectSnapshot } from './projects/index.js'
 import { timechain } from './skill/client.js'
 import { downloadFile, loadAgents, saveAgent, type Agent, type ChatMessage } from './storage.js'
 import { runAgent } from './agent.js'
 import { GOAL_TURN_LIMIT, goalCanAdvance } from './goal.js'
+import { abilities } from './abilities.js'
 import './chainchat.css'
 
 type ApprovalRequest = { change: ProjectChange; finish: (allowed: boolean) => void }
 const disclosure = '*By using this super-intelligence tool you accept responsibility for the actions of your agents.'
+const themes = { dark: 'Dark mode', light: 'Light mode', matrix: 'Matrix' } satisfies Record<Theme, string>
+const fonts = { cyber: 'Cyber', typewriter: 'Typewriter', clarity: 'Clarity' } satisfies Record<Font, string>
 
 function preference<T extends string>(key: string, choices: readonly T[], fallback: T): T {
   try {
@@ -29,18 +33,12 @@ function Orbit({ className = '' }: { className?: string }) {
   return <span aria-hidden="true" className={'cc-orbit ' + className}><i/><i/><i/><b/></span>
 }
 
-function Motif() {
-  const columns = Array.from({ length: 46 }, (_, i) => ({
-    y: 1 + i * 2.18,
-    a: 50 + Math.sin(i * .32) * 29,
-    b: 50 - Math.sin(i * .32) * 29,
-  }))
-  return <div className="cc-motif" aria-hidden="true">
-    <div className="cc-motif-grid" />
-    <div className="cc-helix">
-      {columns.map(({ y, a, b }) => <span key={y} style={{ top: y + '%', left: Math.min(a, b) + '%', width: Math.abs(a - b) + '%' }} />)}
-    </div>
-    <div className="cc-lattice" />
+function AppearanceChoices<T extends string>({ label, choices, selected, choose }: {
+  label: string; choices: Record<T, string>; selected: T; choose: (value: T) => void
+}) {
+  return <div className="cc-appearance-choices" role="group" aria-label={label}>
+    {(Object.keys(choices) as T[]).map((value) => <button type="button" key={value}
+      aria-pressed={selected === value} onClick={() => choose(value)}>{choices[value]}</button>)}
   </div>
 }
 
@@ -140,7 +138,7 @@ export function ChainChat() {
     })
   }
 
-  async function run(agent: Agent, input: string, followGoal = false) {
+  async function run(agent: Agent, input: string, { followGoal = false, preserveDraft = false } = {}) {
     if (!connection) { setPanel('settings'); return }
     if (controller.current) return
     const current = new AbortController()
@@ -164,7 +162,8 @@ export function ChainChat() {
         let saved: Agent
         try { saved = await mutate(updated) }
         finally { committing.current = false }
-        setVerified(saved.chain.head); setComposer('')
+        setVerified(saved.chain.head)
+        if (!preserveDraft) setComposer('')
         if (turn === maxTurns || document.visibilityState !== 'visible' || !goalCanAdvance(working, saved)) break
         working = saved
         prompt = 'Continue the active goal from the last verified result. Use the current project and report further progress, a blocker, or verified completion.'
@@ -189,7 +188,7 @@ export function ChainChat() {
       if (parts === 'resume' && agent.goal.status === 'complete') { setNotice('Set a new goal to continue.'); return }
       const saved = await mutate({ ...agent, goal: { ...agent.goal, status: parts === 'pause' ? 'paused' : 'active' } })
       setComposer('')
-      if (parts === 'resume') await run(saved, 'Continue the active goal and report the next verified result.', true)
+      if (parts === 'resume') await run(saved, 'Continue the active goal and report the next verified result.', { followGoal: true })
       return
     }
     if (parts.length > 3000) throw new Error('Use a goal of 3,000 characters or fewer.')
@@ -198,7 +197,7 @@ export function ChainChat() {
     }
     const saved = await mutate({ ...agent, goal: { objective: parts, status: 'active' } })
     setComposer(''); setNotice('Goal saved.')
-    if (connection) await run(saved, `Work on this goal: ${parts}`, true)
+    if (connection) await run(saved, `Work on this goal: ${parts}`, { followGoal: true })
   }
 
   async function submit(event: FormEvent) {
@@ -238,6 +237,10 @@ export function ChainChat() {
     <header className="cc-header">
       <button className="cc-icon-button cc-menu" aria-label="Open Timechains" aria-expanded={drawer} onClick={() => showDrawer(!drawer)}>☰</button>
       <div className="cc-brand"><Orbit/><span>Cypher Tempre<small>ChainChat</small></span></div>
+      <div className="cc-appearance">
+        <AppearanceChoices label="Visual mode" choices={themes} selected={theme} choose={setTheme}/>
+        <AppearanceChoices label="Font mode" choices={fonts} selected={font} choose={setFont}/>
+      </div>
       <div className="cc-header-right">
         <button className="cc-model" onClick={() => setPanel('settings')} disabled={busy}>
           <i className={connection ? 'is-connected' : ''} aria-hidden="true"/><span>{connection?.config.model ?? 'Connect a model'}</span>
@@ -262,7 +265,7 @@ export function ChainChat() {
         </div>
       </aside>
       <main className="cc-main">
-        <Motif />
+        <ChatBackdrop theme={theme} />
         {active && <div className="cc-agent-header">
           <div className="cc-agent-identity"><strong>{active.name}</strong><small>Agentic Timechain</small></div>
           <div className="cc-agent-tools">
@@ -288,7 +291,7 @@ export function ChainChat() {
             {active.goal.status !== 'complete' && <button disabled={busy} onClick={() => void goalCommand(active.goal?.status === 'paused' ? '/goal resume' : '/goal pause', active).catch((e: Error) => setError(e.message))}>
               {active.goal.status === 'paused' ? 'Resume' : 'Pause'}
             </button>}
-            {active.goal.status === 'active' && <button disabled={busy} onClick={() => void run(active, 'Continue the active goal using the results from the previous turns.', true)}>Continue</button>}
+            {active.goal.status === 'active' && <button disabled={busy} onClick={() => void run(active, 'Continue the active goal using the results from the previous turns.', { followGoal: true })}>Continue</button>}
           </div>}
           {stage && <p role="status" className="cc-status"><i className="cc-pulse" />{stage}</p>}
           {error && <p role="alert" className="cc-error">{error}</p>}
@@ -306,6 +309,10 @@ export function ChainChat() {
                 : <button type="submit" className="cc-send cc-primary" aria-label="Send message" disabled={busy || !composer.trim()}>↑</button>}
             </div>
           </form>}
+          {active && <div className="cc-abilities" role="group" aria-label="Proof of Interaction abilities" tabIndex={0}>
+            {abilities.map(({ label, prompt }) => <button type="button" key={label} title={prompt} disabled={busy}
+              aria-busy={pendingPrompt === prompt} onClick={() => void run(active, prompt, { preserveDraft: true })}>{label}</button>)}
+          </div>}
           <p className="cc-disclosure">{disclosure}</p>
         </div>
       </main>
