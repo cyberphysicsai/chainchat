@@ -4,16 +4,26 @@ import { readFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { unzipSync } from 'fflate'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const dist = path.resolve(root, 'dist')
+const dist = process.env.CHAINCHAT_TEST_ASSET_ROOT
+  ? path.resolve(process.env.CHAINCHAT_TEST_ASSET_ROOT)
+  : path.resolve(root, 'dist')
+const deployment = process.env.CHAINCHAT_TEST_DEPLOYMENT
+  ? new URL(process.env.CHAINCHAT_TEST_DEPLOYMENT)
+  : null
+if (deployment) assert.equal(deployment.href, 'https://cyphertempre.ai/')
 const source = JSON.parse(await readFile(path.join(dist, 'chainchat-skill/skill-source.json'), 'utf8'))
 const canonical = Buffer.from(source.files.find((entry) => entry.path === 'SKILL.md').base64, 'base64').toString()
 const API_KEY = 'chainchat-disposable-browser-fixture'
 const projectPath = 'fixture.test.mjs'
-const projectSource = "assert(2 + 2 === 4, 'project fixture arithmetic');\nconsole.log('Project fixture test passed');\n"
+const helperPath = 'math.mjs'
+const helperSource = 'export const twice = (value) => value + value;\n'
+const projectSource = "import { twice } from './math.mjs';\nassert(twice(2) === 4, 'project fixture arithmetic');\nconsole.log('Project fixture test passed');\n"
+const automaticGoal = 'Run and verify the goal fixture test in fixture.test.mjs.'
+const automaticGoalTurns = []
 const requests = []
 const errors = []
 const mimetypes = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -68,22 +78,59 @@ const provider = createServer(async (req, res) => {
     }
     const input = userMessage.split('\n', 1)[0]
     requests.push({ kind: 'chat' })
+    if (userMessage.includes(`Active user goal: ${automaticGoal}`)) {
+      const continuing = input.startsWith('Continue the active goal')
+      assert.ok(continuing || input === `Work on this goal: ${automaticGoal}`, input)
+      const results = payload.messages.filter((entry) => entry.role === 'tool')
+      const tools = payload.tools.map((tool) => tool.function.name)
+      assert.ok(tools.includes('project_run_tests'))
+      assert.ok(tools.includes('goal_report'))
+      const turnId = continuing ? 'goal-continue' : 'goal-start'
+      if (results.length === 0) {
+        automaticGoalTurns.push(turnId)
+        res.end(JSON.stringify(assistant('', [{ id: turnId + '-test', type: 'function',
+          function: { name: 'project_run_tests', arguments: JSON.stringify({ path: projectPath }) } }])))
+        return
+      }
+      const execution = JSON.parse(results[0].content)
+      assert.ok(execution.ok, execution.error ?? 'Goal fixture test failed')
+      assert.ok(execution.output.includes('Project fixture test passed'))
+      const report = continuing
+        ? 'The goal fixture test in fixture.test.mjs passed again. The goal is complete.'
+        : 'The goal fixture test in fixture.test.mjs passed. The goal still needs verification.'
+      if (results.length === 1) {
+        res.end(JSON.stringify(assistant('', [{ id: turnId + '-report', type: 'function',
+          function: { name: 'goal_report', arguments: JSON.stringify({ status: continuing ? 'complete' : 'progress', report }) } }])))
+        return
+      }
+      assert.equal(results.length, 2)
+      assert.equal(results[1].content, 'Goal status recorded for this turn.')
+      res.end(JSON.stringify(assistant(report)))
+      return
+    }
     if (input.includes('fixture project')) {
       const results = payload.messages.filter((entry) => entry.role === 'tool')
       if (!results.length) {
+        assert.ok(payload.tools.some((tool) => tool.function.name === 'project_read'))
+        res.end(JSON.stringify(assistant('', [{ id: 'fixture-read-tool', type: 'function',
+          function: { name: 'project_read', arguments: JSON.stringify({ path: helperPath }) } }])))
+        return
+      }
+      assert.ok(results[0].content.includes(helperSource.trim()))
+      if (results.length === 1) {
         assert.ok(payload.tools.some((tool) => tool.function.name === 'project_write'))
         res.end(JSON.stringify(assistant('', [{ id: 'fixture-write-tool', type: 'function',
           function: { name: 'project_write', arguments: JSON.stringify({ path: projectPath, content: projectSource }) } }])))
         return
       }
-      assert.match(results[0].content, /fixture\.test\.mjs/)
-      if (results.length === 1) {
+      assert.match(results[1].content, /fixture\.test\.mjs/)
+      if (results.length === 2) {
         res.end(JSON.stringify(assistant('', [{ id: 'fixture-run-tool', type: 'function',
           function: { name: 'project_run_tests', arguments: JSON.stringify({ path: projectPath }) } }])))
         return
       }
-      assert.match(results[1].content, /^\{/, results[1].content)
-      const execution = JSON.parse(results[1].content)
+      assert.match(results[2].content, /^\{/, results[2].content)
+      const execution = JSON.parse(results[2].content)
       assert.ok(execution.ok, execution.error ?? 'Project test failed')
       assert.ok(execution.output.includes('Project fixture test passed'))
       res.end(JSON.stringify(assistant('The project test passed in fixture.test.mjs.')))
@@ -102,38 +149,85 @@ const provider = createServer(async (req, res) => {
   }
 })
 
-for (const server of [provider, site]) { server.listen(0, '127.0.0.1'); await once(server, 'listening') }
-providerUrl = `http://127.0.0.1:${provider.address().port}`
-const siteUrl = `http://127.0.0.1:${site.address().port}/chat/`
-const browser = await chromium.launch({
+const servers = deployment ? [provider] : [provider, site]
+for (const server of servers) { server.listen(0, '127.0.0.1'); await once(server, 'listening') }
+const loopbackProvider = `http://127.0.0.1:${provider.address().port}`
+providerUrl = deployment ? 'https://chainchat-fixture.invalid' : loopbackProvider
+const siteUrl = deployment?.href ?? `http://127.0.0.1:${site.address().port}/chat/`
+const browserName = process.env.CHAINCHAT_TEST_BROWSER ?? 'chromium'
+assert.ok(['chromium', 'webkit'].includes(browserName), 'Select chromium or webkit.')
+const browser = browserName === 'webkit' ? await webkit.launch({ headless: true }) : await chromium.launch({
   ...(process.env.CHAINCHAT_TEST_CHROMIUM ? { executablePath: process.env.CHAINCHAT_TEST_CHROMIUM } : {}),
   headless: true, args: ['--disable-dev-shm-usage'],
 })
 let mobile
 
-try {
-  const desktop = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  const failures = []
-  desktop.on('pageerror', (error) => { if (failures.length < 10) failures.push(error.message) })
-  await desktop.goto(siteUrl)
-  await desktop.getByRole('heading', { name: 'Agentic Timechain' }).waitFor()
-  const artifacts = path.resolve(root, '.artifacts')
-  await mkdir(artifacts, { recursive: true })
-  await desktop.screenshot({ path: path.join(artifacts, 'chainchat-desktop.png') })
-  await desktop.close()
+async function openPage(options) {
+  const context = await browser.newContext({ ...options, serviceWorkers: 'block' })
+  if (deployment) {
+    await context.route('**/*', async (route) => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const method = request.method()
+      if (url.origin === providerUrl && url.pathname === '/v1/chat/completions' &&
+          ['POST', 'OPTIONS'].includes(method)) {
+        const source = await request.allHeaders()
+        const headers = Object.fromEntries(['origin', 'authorization', 'content-type', 'access-control-request-headers']
+          .filter((key) => source[key]).map((key) => [key, source[key]]))
+        const fixture = await fetch(loopbackProvider + url.pathname, {
+          method, headers, body: request.postDataBuffer() ?? undefined, redirect: 'error',
+        })
+        return route.fulfill({ status: fixture.status, headers: Object.fromEntries(fixture.headers),
+          body: Buffer.from(await fixture.arrayBuffer()) })
+      }
+      if (url.origin === deployment.origin && ['GET', 'HEAD'].includes(method) &&
+          (url.pathname === '/' || (url.pathname.startsWith('/chat/') && !url.pathname.endsWith('.php')))) {
+        return route.continue()
+      }
+      return route.abort('blockedbyclient')
+    })
+  }
+  return context.newPage()
+}
 
-  mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
-  mobile.on('pageerror', (error) => { if (failures.length < 10) failures.push(error.message) })
-  await mobile.goto(siteUrl)
-  await mobile.locator('main').getByRole('button', { name: 'Start new agentic Timechain' }).click()
-  let settings = mobile.getByRole('dialog', { name: 'Model & display' })
-  try { await settings.waitFor({ timeout: 110_000 }) }
-  catch (error) { throw new Error(`Could not create a browser Timechain. ${await mobile.locator('main').innerText()}`, { cause: error }) }
+async function navigate(page) {
+  const response = await page.goto(siteUrl)
+  if (deployment && response?.status() === 403 &&
+      (await page.title()).startsWith('Checking your browser before accessing')) {
+    throw new Error('Hostinger’s browser check blocked this fresh headless context before ChainChat loaded.')
+  }
+  assert.ok(response?.ok(), `ChainChat navigation returned ${response?.status()}.`)
+  if (deployment) await page.waitForURL('https://cyphertempre.ai/chat/')
+}
+
+async function connectFixture(settings) {
   await settings.getByLabel('Provider', { exact: true }).selectOption('custom')
   await settings.getByLabel('API base URL').fill(providerUrl + '/v1')
   await settings.getByLabel('Model ID').fill('project-fixture')
   await settings.getByLabel('API key').fill(API_KEY)
   await settings.getByRole('button', { name: 'Use this model' }).click()
+}
+
+try {
+  const desktop = await openPage({ viewport: { width: 1440, height: 900 } })
+  const failures = []
+  desktop.on('pageerror', (error) => { if (failures.length < 10) failures.push(error.message) })
+  await navigate(desktop)
+  await desktop.getByRole('heading', { name: 'Agentic Timechain' }).waitFor()
+  if (deployment) assert.equal(desktop.url(), new URL('/chat/', deployment).href)
+  const artifacts = path.resolve(root, '.artifacts')
+  await mkdir(artifacts, { recursive: true })
+  await desktop.screenshot({ path: path.join(artifacts, `chainchat-${deployment ? 'live-' : ''}${browserName}-desktop.png`) })
+  await desktop.context().close()
+
+  mobile = await openPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  mobile.on('pageerror', (error) => { if (failures.length < 10) failures.push(error.message) })
+  await navigate(mobile)
+  await mobile.locator('main').getByRole('button', { name: 'Start new agentic Timechain' }).click()
+  let settings = mobile.getByRole('dialog', { name: 'Model & display' })
+  try { await settings.waitFor({ timeout: 110_000 }) }
+  catch (error) { throw new Error(`Could not create a browser Timechain. ${await mobile.locator('main').innerText()}`, { cause: error }) }
+  await connectFixture(settings)
   const prompt = mobile.getByRole('textbox', { name: 'Message your agent' })
   const send = async (text) => {
     await prompt.fill(text)
@@ -142,20 +236,27 @@ try {
   await send('Please introduce yourself.')
   await mobile.getByText('Hello. I am your Cypher Tempre agent.').waitFor({ timeout: 45_000 })
   await mobile.getByRole('button', { name: 'Block 1' }).waitFor()
-  await send('Run the fixture project workflow.')
+  await mobile.getByRole('button', { name: 'Project files' }).click()
+  const project = mobile.getByRole('dialog', { name: 'Project workspace' })
+  const picker = mobile.waitForEvent('filechooser')
+  await project.getByRole('button', { name: 'Import files or ZIP' }).click()
+  await (await picker).setFiles({ name: helperPath, mimeType: 'text/javascript', buffer: Buffer.from(helperSource) })
+  await project.getByText('Project files saved in this browser.').waitFor()
+  await project.getByRole('button', { name: 'Close dialog' }).click()
+  await send('Run the fixture project workflow using math.mjs.')
   const approval = mobile.getByRole('dialog', { name: 'Review project change' })
   await approval.getByText(projectPath, { exact: true }).waitFor({ timeout: 12_000 })
   await approval.getByRole('button', { name: 'Approve edit' }).click()
   await mobile.getByText('The project test passed in fixture.test.mjs.').waitFor()
   await mobile.getByRole('button', { name: 'Block 2' }).waitFor()
   await mobile.getByRole('button', { name: 'Project files' }).click()
-  const project = mobile.getByRole('dialog', { name: 'Project workspace' })
   await project.getByRole('button', { name: /fixture\.test\.mjs/ }).click()
   await project.locator('pre').getByText(/Project fixture test passed/).waitFor()
   const projectDownload = mobile.waitForEvent('download')
   await project.getByRole('button', { name: 'Export project' }).click()
   const projectZip = unzipSync(await readFile(await (await projectDownload).path()))
   assert.equal(Buffer.from(projectZip[projectPath]).toString(), projectSource)
+  assert.equal(Buffer.from(projectZip[helperPath]).toString(), helperSource)
   await project.getByRole('button', { name: 'Close dialog' }).click()
   await send('Run the fixture hold path.')
   await mobile.getByRole('alert').filter({ hasText: /Proof of Interaction held this reply/ }).waitFor()
@@ -177,7 +278,7 @@ try {
   assert.equal(rings.length, 4)
   assert.equal(rings[0].ring_type, 'genesis')
   await chain.getByRole('button', { name: 'Close dialog' }).click()
-  await mobile.screenshot({ path: path.join(artifacts, 'chainchat-mobile.png') })
+  await mobile.screenshot({ path: path.join(artifacts, `chainchat-${deployment ? 'live-' : ''}${browserName}-mobile.png`) })
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   await mobile.reload()
   await mobile.getByText('Goal paused', { exact: true }).waitFor()
@@ -188,19 +289,25 @@ try {
   assert.equal(await settings.getByLabel('API key').inputValue(), '')
   await settings.getByLabel('Theme').selectOption('matrix')
   assert.equal(await mobile.locator('html').getAttribute('data-cc-theme'), 'matrix')
+  await connectFixture(settings)
+  await send(`/goal ${automaticGoal}`)
+  await mobile.getByText('Goal complete', { exact: true }).waitFor({ timeout: 45_000 })
+  await mobile.getByRole('button', { name: 'Block 5' }).waitFor()
+  assert.deepEqual(automaticGoalTurns, ['goal-start', 'goal-continue'])
+  assert.equal(await mobile.getByRole('button', { name: 'Continue', exact: true }).count(), 0)
   assert.deepEqual(failures, [])
   assert.deepEqual(errors, [])
   assert.ok(requests.some((row) => row.candidate === 'action'))
   assert.ok(requests.some((row) => row.candidate === 'reply'))
-  console.log(JSON.stringify({ installFreeGenesis: true, exactSkill: source.commit, mobile: true, desktop: true,
+  console.log(JSON.stringify({ deployment: deployment?.href, installFreeGenesis: true, exactSkill: source.commit, mobile: true, desktop: true,
     realWasmGate: true, heldOutputSuppressed: true, approvedToolWrite: true, sandboxedProjectTest: true, projectZip: true, persistedGoal: true,
+    automaticGoalContinuation: true,
     exportedLedgerVerified: true, keySessionOnly: true, requests: requests.length }))
 } catch (error) {
-  console.error(JSON.stringify({ requests, fixtureErrors: errors.map((error) => error.message),
+  console.error(JSON.stringify({ requests, automaticGoalTurns, fixtureErrors: errors.map((error) => error.message),
     view: mobile ? await mobile.locator('body').innerText().catch(() => '') : '' }))
   throw error
 } finally {
   await browser.close()
-  site.close()
-  provider.close()
+  for (const server of servers) server.close()
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFile, cp, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { copyFile, cp, lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,18 +20,25 @@ await stat(path.join(dist, 'chainchat-skill', 'skill-source.json'))
 const apache = path.join(staging, '.htaccess')
 const sourceRules = await readFile(apache, 'utf8')
 const retained = 'RewriteRule ^api(?:/|$) - [G,L,NC]'
+const chatRules = 'RewriteRule ^$ /chat/ [R=302,L]\n  RewriteRule ^chat(?:/|$) - [L,NC]'
 assert.equal(sourceRules.split(retained).length, 2, 'Cannot verify the existing retired API route.')
-assert.doesNotMatch(sourceRules, /RewriteRule \^chat/)
-const appRules = sourceRules.replace(retained,
-  `${retained}\n  RewriteRule ^$ /chat/ [R=302,L]\n  RewriteRule ^chat(?:/|$) - [L,NC]`)
+const updating = sourceRules.replaceAll('\r\n', '\n').includes(chatRules)
+if (!updating) assert.doesNotMatch(sourceRules, /RewriteRule \^chat/)
 const app = path.join(staging, 'chat')
-await cp(dist, app, { recursive: true, force: false, errorOnExist: true })
+if (updating) {
+  assert.ok((await lstat(app)).isDirectory() && await realpath(app) === app, 'Check out the deployed app assets before updating.')
+  const manifest = git('ls-tree', '-r', 'HEAD', '--', 'chat')
+  assert.doesNotMatch(manifest, /^120000\b/m, 'The deployed app must use ordinary files.')
+}
+// Previous hashed assets keep open browser tabs working during a rollout.
+await cp(dist, app, { recursive: true, force: updating, errorOnExist: !updating })
 for (const file of ['.htaccess', '.gitattributes', 'provider.php']) {
   await copyFile(path.join(root, 'deploy', 'web', file), path.join(app, file))
 }
 const landing = path.join(staging, 'index.html')
-await copyFile(landing, path.join(staging, 'native.html'))
-await writeFile(landing, `<!doctype html>
+if (!updating) {
+  await copyFile(landing, path.join(staging, 'native.html'))
+  await writeFile(landing, `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -45,5 +52,6 @@ await writeFile(landing, `<!doctype html>
 </body>
 </html>
 `)
-await writeFile(apache, appRules)
-console.log(JSON.stringify({ previous: head, app: '/chat/', desktop: '/native.html', audit: '/audit/' }))
+  await writeFile(apache, sourceRules.replace(retained, `${retained}\n  ${chatRules}`))
+}
+console.log(JSON.stringify({ previous: head, update: updating, app: '/chat/', desktop: '/native.html', audit: '/audit/' }))

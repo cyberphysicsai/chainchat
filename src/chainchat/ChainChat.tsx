@@ -7,6 +7,7 @@ import { emptyProject, type ProjectChange, type ProjectSnapshot } from './projec
 import { timechain } from './skill/client.js'
 import { downloadFile, loadAgents, saveAgent, type Agent, type ChatMessage } from './storage.js'
 import { runAgent } from './agent.js'
+import { GOAL_TURN_LIMIT, goalCanAdvance } from './goal.js'
 import './chainchat.css'
 
 type ApprovalRequest = { change: ProjectChange; finish: (allowed: boolean) => void }
@@ -78,6 +79,7 @@ export function ChainChat() {
   const [name, setName] = useState('')
   const [verified, setVerified] = useState<string | null>(null)
   const controller = useRef<AbortController | null>(null)
+  const committing = useRef(false)
   const bottom = useRef<HTMLDivElement>(null)
   const promptField = useRef<HTMLTextAreaElement>(null)
   const isMobile = useIsMobile()
@@ -138,24 +140,37 @@ export function ChainChat() {
     })
   }
 
-  async function run(agent: Agent, input: string) {
+  async function run(agent: Agent, input: string, followGoal = false) {
     if (!connection) { setPanel('settings'); return }
     if (controller.current) return
     const current = new AbortController()
     controller.current = current
-    setError(''); setNotice(''); setPendingPrompt(input); setStage('Preparing agent')
+    setError(''); setNotice(''); setStage('Preparing agent')
     try {
-      const updated = await runAgent({
-        agent, input, config: connection.config, toolsEnabled: connection.toolsEnabled,
-        signal: current.signal, stage: setStage, approve: (change) => ask(change, current.signal),
-      })
-      current.signal.throwIfAborted()
-      controller.current = null
-      setStage('Saving the sealed turn')
-      const saved = await mutate(updated)
-      setVerified(saved.chain.head); setComposer('')
+      const maxTurns = followGoal ? GOAL_TURN_LIMIT : 1
+      let working = agent
+      let prompt = input
+      for (let turn = 1; turn <= maxTurns; turn++) {
+        current.signal.throwIfAborted()
+        setPendingPrompt(prompt)
+        if (turn > 1) setStage(`Continuing the active goal, turn ${turn} of ${maxTurns}`)
+        const updated = await runAgent({
+          agent: working, input: prompt, config: connection.config, toolsEnabled: connection.toolsEnabled,
+          signal: current.signal, stage: setStage, approve: (change) => ask(change, current.signal),
+        })
+        current.signal.throwIfAborted()
+        setStage('Saving the sealed turn')
+        committing.current = true
+        let saved: Agent
+        try { saved = await mutate(updated) }
+        finally { committing.current = false }
+        setVerified(saved.chain.head); setComposer('')
+        if (turn === maxTurns || document.visibilityState !== 'visible' || !goalCanAdvance(working, saved)) break
+        working = saved
+        prompt = 'Continue the active goal from the last verified result. Use the current project and report further progress, a blocker, or verified completion.'
+      }
     } catch (err) {
-      if (current.signal.aborted) setNotice('Stopped. This turn was discarded.')
+      if (current.signal.aborted) setNotice('Stopped. The unfinished turn was discarded.')
       else setError(err instanceof Error ? err.message : 'The agent could not finish this request.')
     } finally {
       controller.current = null
@@ -174,7 +189,7 @@ export function ChainChat() {
       if (parts === 'resume' && agent.goal.status === 'complete') { setNotice('Set a new goal to continue.'); return }
       const saved = await mutate({ ...agent, goal: { ...agent.goal, status: parts === 'pause' ? 'paused' : 'active' } })
       setComposer('')
-      if (parts === 'resume') await run(saved, 'Continue the active goal and report the next verified result.')
+      if (parts === 'resume') await run(saved, 'Continue the active goal and report the next verified result.', true)
       return
     }
     if (parts.length > 3000) throw new Error('Use a goal of 3,000 characters or fewer.')
@@ -183,7 +198,7 @@ export function ChainChat() {
     }
     const saved = await mutate({ ...agent, goal: { objective: parts, status: 'active' } })
     setComposer(''); setNotice('Goal saved.')
-    if (connection) await run(saved, `Work on this goal: ${parts}`)
+    if (connection) await run(saved, `Work on this goal: ${parts}`, true)
   }
 
   async function submit(event: FormEvent) {
@@ -273,7 +288,7 @@ export function ChainChat() {
             {active.goal.status !== 'complete' && <button disabled={busy} onClick={() => void goalCommand(active.goal?.status === 'paused' ? '/goal resume' : '/goal pause', active).catch((e: Error) => setError(e.message))}>
               {active.goal.status === 'paused' ? 'Resume' : 'Pause'}
             </button>}
-            {active.goal.status === 'active' && <button disabled={busy} onClick={() => void run(active, 'Continue the active goal using the results from the previous turns.')}>Continue</button>}
+            {active.goal.status === 'active' && <button disabled={busy} onClick={() => void run(active, 'Continue the active goal using the results from the previous turns.', true)}>Continue</button>}
           </div>}
           {stage && <p role="status" className="cc-status"><i className="cc-pulse" />{stage}</p>}
           {error && <p role="alert" className="cc-error">{error}</p>}
@@ -287,7 +302,7 @@ export function ChainChat() {
                 <button type="button" disabled={busy} onClick={() => setPanel('project')}>+ Files</button>
                 <button type="button" disabled={busy} onClick={() => { setComposer('/goal '); promptField.current?.focus() }}>/goal</button>
               </div>
-              {controller.current ? <button type="button" className="cc-primary" onClick={() => controller.current?.abort()}>Stop</button>
+              {controller.current ? <button type="button" className="cc-primary" disabled={committing.current} onClick={() => { if (!committing.current) controller.current?.abort() }}>Stop</button>
                 : <button type="submit" className="cc-send cc-primary" aria-label="Send message" disabled={busy || !composer.trim()}>↑</button>}
             </div>
           </form>}
