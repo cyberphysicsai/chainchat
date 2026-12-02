@@ -44,7 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           export GIT_COMMIT="$(git rev-parse HEAD)"
-          export OPENCLAW_BUILD_TIMESTAMP="$(git show -s --format=%cI HEAD)"
+          commit_date="$(git show -s --format=%cI HEAD)"
+          export OPENCLAW_BUILD_TIMESTAMP="$(node -p 'new Date(process.argv[1]).toISOString()' "$commit_date")"
           output="$RUNNER_TEMP/openclaw-fork-runtime"
           mkdir -p "$output"
           pnpm install --frozen-lockfile --ignore-scripts
@@ -52,6 +53,8 @@ jobs:
           if [[ ! -f dist/control-ui/index.html ]]; then pnpm ui:build; fi
           pnpm run prepack
           trap 'pnpm run --if-present postpack' EXIT
+          node --import ./scripts/tsx.mjs scripts/lib/sanitize-bundler-helper-dts-exports.mts dist
+          node --import ./scripts/tsx.mjs scripts/write-package-dist-inventory.ts
           pnpm pack --config.ignore-scripts=true --config.node-linker=hoisted --pack-destination "$output"
           test -f "$output/openclaw-2026.11.13.tgz"
           curl --fail --location --proto '=https' --proto-redir '=https' \
