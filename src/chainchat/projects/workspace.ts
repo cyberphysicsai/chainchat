@@ -19,7 +19,14 @@ export const PROJECT_LIMITS = {
   projectBytes: 24 * 1024 * 1024,
   archiveBytes: 32 * 1024 * 1024,
   readCharacters: 10_000,
+  testSourceBytes: 4 * 1024 * 1024,
 } as const
+
+export function projectModuleLanguage(path: string): 'JavaScript' | 'TypeScript' | undefined {
+  if (/\.(?:js|mjs)$/i.test(path)) return 'JavaScript'
+  if (/\.(?:ts|mts)$/i.test(path) && !/\.d\.(?:ts|mts)$/i.test(path)) return 'TypeScript'
+  return undefined
+}
 
 const encodeText = new TextEncoder()
 const decodeText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })

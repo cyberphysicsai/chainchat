@@ -29,6 +29,7 @@ const {
   importProjectFiles,
   normalizeProject,
   prepareProjectTool,
+  runProjectTests,
 } = await import('./index.ts')
 const { executeProjectTests } = await import('./runner.ts')
 
@@ -162,6 +163,71 @@ test('the isolated runner executes ESM tests with relative imports and no browse
   assert.equal(rejected.error, 'expected rejection')
   const unavailable = await executeProjectTests({ 'test.mjs': 'import "node:fs"' }, 'test.mjs')
   assert.equal(unavailable.ok, false)
+})
+
+test('TypeScript tests run across extensionless files, folder indexes, and emitted extensions', async () => {
+  const files = {
+    'src/types.d.ts': 'export interface Sample { value: number }',
+    'src/number.ts': 'export const bias: number = 2',
+    'src/math/index.ts':
+      "import { bias } from '../number.js'; export const add = (value: number) => value + bias",
+    'src/check.mts': 'export const expected: number = 5',
+    'test/math.ts': [
+      "import type { Sample } from '../src/types.d.ts'",
+      "import { add } from '../src/math'",
+      "import { expected } from '../src/check.mjs'",
+      'const sample: Sample = { value: 3 }',
+      'assert(add(sample.value) === expected, "unexpected TypeScript result")',
+      'assert(typeof fetch === "undefined" && typeof process === "undefined", "host API exposed")',
+      'console.log("TypeScript checks passed")',
+    ].join('\n'),
+  }
+  assert.deepEqual(await executeProjectTests(files, 'test/math.ts'), {
+    path: 'test/math.ts',
+    ok: true,
+    output: ['TypeScript checks passed'],
+  })
+
+  const failed = await executeProjectTests(
+    { ...files, 'src/check.mts': 'export const expected: number = 6' },
+    'test/math.ts'
+  )
+  assert.equal(failed.ok, false)
+  assert.equal(failed.error, 'unexpected TypeScript result')
+
+  const invalid = await executeProjectTests(
+    { ...files, 'src/check.mts': 'export const expected: = 6' },
+    'test/math.ts'
+  )
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.error, /TypeScript syntax.*src\/check\.mts/)
+})
+
+test('TypeScript tests retain project path and source-size limits', async () => {
+  const outside = await executeProjectTests(
+    {
+      'entry.ts': "import '../external'",
+      '../external.ts': 'console.log("unreachable")',
+    },
+    'entry.ts'
+  )
+  assert.equal(outside.ok, false)
+  assert.deepEqual(outside.output, [])
+
+  const unavailable = await executeProjectTests({ 'entry.ts': 'import "node:fs"' }, 'entry.ts')
+  assert.equal(unavailable.ok, false)
+  assert.deepEqual(unavailable.output, [])
+
+  const declarations = await executeProjectTests(
+    { 'entry.d.ts': 'declare const value: number' },
+    'entry.d.ts'
+  )
+  assert.equal(declarations.ok, false)
+
+  const large = Object.fromEntries(
+    Array.from({ length: 9 }, (_, i) => ['part-' + i + '.ts', ' '.repeat(512 * 1024)])
+  )
+  await assert.rejects(runProjectTests(project(large), { path: 'part-0.ts' }), /4 MiB/)
 })
 
 test('overrunning the isolated test budget returns a failed result', async () => {

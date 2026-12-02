@@ -11,7 +11,7 @@ self.addEventListener(
         path,
         ok: false,
         output: [],
-        error: 'The isolated JavaScript runner could not complete.',
+        error: 'The isolated project test runner could not complete.',
       })
     }
   },

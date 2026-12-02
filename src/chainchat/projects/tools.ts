@@ -3,6 +3,7 @@ import {
   applyProjectChange,
   fileEntries,
   projectFilePath,
+  projectModuleLanguage,
   validText,
   type ProjectChange,
   type ProjectSnapshot,
@@ -107,7 +108,7 @@ export const PROJECT_TOOLS = [
   {
     name: 'project_run_tests',
     description:
-      'Run a project JavaScript or ES module test file with same-project imports. Use console.log for results and throw an Error or use assert(condition, message) for a failure. No browser or Node APIs are provided.',
+      'Run a JavaScript or TypeScript project test (.js, .mjs, .ts, .mts) with relative project imports. TypeScript is transpiled without type checking. Use console.log for results and throw an Error or use assert(condition, message) for failure. No browser or Node APIs are provided.',
     parameters: schema({ path }, ['path']),
   },
 ] as const
@@ -217,8 +218,8 @@ function stage(snapshot: ProjectSnapshot, change: ProjectChange): PreparedTool {
 
 export function testFile(snapshot: ProjectSnapshot, input: unknown): string {
   const path = projectFilePath(args(input).path)
-  if (!/\.(?:js|mjs)$/i.test(path)) {
-    throw new Error('Choose a .js or .mjs project test file.')
+  if (!projectModuleLanguage(path)) {
+    throw new Error('Choose a .js, .mjs, .ts or .mts project test file.')
   }
   getText(snapshot, path)
   return path

@@ -22,7 +22,11 @@ const projectPath = 'fixture.test.mjs'
 const helperPath = 'math.mjs'
 const helperSource = 'export const twice = (value) => value + value;\n'
 const projectSource = "import { twice } from './math.mjs';\nassert(twice(2) === 4, 'project fixture arithmetic');\nconsole.log('Project fixture test passed');\n"
-const automaticGoal = 'Run and verify the goal fixture test in fixture.test.mjs.'
+const goalTestPath = 'goal.test.ts'
+const goalHelperPath = 'goal-helper.ts'
+const goalHelperSource = 'export const twice = (value: number): number => value + value;\n'
+const goalTestSource = "import { twice } from './goal-helper';\nconst input: number = 2;\nassert(twice(input) === 4, 'TypeScript goal fixture arithmetic');\nconsole.log('TypeScript goal fixture test passed');\n"
+const automaticGoal = `Run and verify the goal fixture test in ${goalTestPath}.`
 const automaticGoalTurns = []
 const requests = []
 const errors = []
@@ -89,15 +93,16 @@ const provider = createServer(async (req, res) => {
       if (results.length === 0) {
         automaticGoalTurns.push(turnId)
         res.end(JSON.stringify(assistant('', [{ id: turnId + '-test', type: 'function',
-          function: { name: 'project_run_tests', arguments: JSON.stringify({ path: projectPath }) } }])))
+          function: { name: 'project_run_tests', arguments: JSON.stringify({ path: goalTestPath }) } }])))
         return
       }
       const execution = JSON.parse(results[0].content)
       assert.ok(execution.ok, execution.error ?? 'Goal fixture test failed')
-      assert.ok(execution.output.includes('Project fixture test passed'))
+      assert.equal(execution.path, goalTestPath)
+      assert.ok(execution.output.includes('TypeScript goal fixture test passed'))
       const report = continuing
-        ? 'The goal fixture test in fixture.test.mjs passed again. The goal is complete.'
-        : 'The goal fixture test in fixture.test.mjs passed. The goal still needs verification.'
+        ? `The goal fixture test in ${goalTestPath} passed again. The goal is complete.`
+        : `The goal fixture test in ${goalTestPath} passed. The goal still needs verification.`
       if (results.length === 1) {
         res.end(JSON.stringify(assistant('', [{ id: turnId + '-report', type: 'function',
           function: { name: 'goal_report', arguments: JSON.stringify({ status: continuing ? 'complete' : 'progress', report }) } }])))
@@ -290,6 +295,15 @@ try {
   await settings.getByLabel('Theme').selectOption('matrix')
   assert.equal(await mobile.locator('html').getAttribute('data-cc-theme'), 'matrix')
   await connectFixture(settings)
+  await mobile.getByRole('button', { name: 'Project files' }).click()
+  const goalPicker = mobile.waitForEvent('filechooser')
+  await project.getByRole('button', { name: 'Import files or ZIP' }).click()
+  await (await goalPicker).setFiles([
+    { name: goalTestPath, mimeType: 'text/typescript', buffer: Buffer.from(goalTestSource) },
+    { name: goalHelperPath, mimeType: 'text/typescript', buffer: Buffer.from(goalHelperSource) },
+  ])
+  await project.getByText('Project files saved in this browser.').waitFor()
+  await project.getByRole('button', { name: 'Close dialog' }).click()
   await send(`/goal ${automaticGoal}`)
   await mobile.getByText('Goal complete', { exact: true }).waitFor({ timeout: 45_000 })
   await mobile.getByRole('button', { name: 'Block 5' }).waitFor()
@@ -301,7 +315,7 @@ try {
   assert.ok(requests.some((row) => row.candidate === 'reply'))
   console.log(JSON.stringify({ deployment: deployment?.href, installFreeGenesis: true, exactSkill: source.commit, mobile: true, desktop: true,
     realWasmGate: true, heldOutputSuppressed: true, approvedToolWrite: true, sandboxedProjectTest: true, projectZip: true, persistedGoal: true,
-    automaticGoalContinuation: true,
+    automaticGoalContinuation: true, sandboxedTypeScriptTest: true,
     exportedLedgerVerified: true, keySessionOnly: true, requests: requests.length }))
 } catch (error) {
   console.error(JSON.stringify({ requests, automaticGoalTurns, fixtureErrors: errors.map((error) => error.message),
