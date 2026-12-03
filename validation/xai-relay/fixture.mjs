@@ -83,6 +83,39 @@ let unexpectedBrowserSockets = 0;
 let withheldBrowserProxyRequests = 0;
 let privateCredentialObservedInBrowser = false;
 let rejectedGatewayBoundary = 0;
+const gatewayBoundaryDenials = [];
+const gatewayDenialCategories = new Set([
+  "denied-broker-listener", "denied-unowned-listener", "denied-broker-client",
+  "denied-broker-registration", "denied-broker-unregistered", "denied-broker-worker-association",
+  "denied-other-pipe", "denied-tcp", "denied-unknown-socket", "denied-dns", "denied-datagram",
+]);
+const gatewayCallerKinds = new Set([
+  "stock-resource-client", "stock-worker-lifecycle", "stock-broker-worker", "undici",
+  "node-net", "node-dns", "openclaw",
+]);
+
+function inspectGatewayBoundaryDenial(line) {
+  const denied = /^CC_TALK_STARTUP_BOUNDARY (\{"category":"denied-[a-z-]+".*)$/u.exec(line);
+  if (!denied) return;
+  rejectedGatewayBoundary++;
+  if (gatewayBoundaryDenials.length >= 8) return;
+  try {
+    const record = JSON.parse(denied[1]);
+    gatewayBoundaryDenials.push({
+      stage,
+      category: gatewayDenialCategories.has(record.category) ? record.category : "other",
+      role: ["gateway-main", "node-main", "node-worker"].includes(record.role) ? record.role : "other",
+      shape: ["none", "normalized", "options", "positional"].includes(record.shape) ? record.shape : "other",
+      hostClass: ["fixture-ipv4", "other-loopback", "other", "none"].includes(record.hostClass)
+        ? record.hostClass : "other",
+      portClass: ["fixture-port", "other-port", "none"].includes(record.portClass) ? record.portClass : "other",
+      dnsApi: ["lookup", "resolver"].includes(record.dnsApi) ? record.dnsApi : undefined,
+      kinds: Array.isArray(record.kinds) ? record.kinds.filter((kind) => gatewayCallerKinds.has(kind)) : [],
+    });
+  } catch {
+    gatewayBoundaryDenials.push({ stage, category: "invalid" });
+  }
+}
 
 const http = createServer((request, response) => {
   if (/^https?:\/\//u.test(request.url)) {
@@ -269,9 +302,7 @@ try {
     stream.on("data", (message) => {
       const lines = (pending + message).split(/\r?\n/u);
       pending = lines.pop().slice(-4096);
-      for (const line of lines) {
-        if (/^CC_TALK_STARTUP_BOUNDARY \{"category":"denied-[a-z-]+"/u.test(line)) rejectedGatewayBoundary++;
-      }
+      for (const line of lines) inspectGatewayBoundaryDenial(line);
     });
   }
   await waitFor(() => fetch(origin + "/readyz", { redirect: "error", signal: AbortSignal.timeout(500) })
@@ -462,7 +493,7 @@ try {
     browserMethods: calls.map(({ method, ok }) => [method, ok]).slice(0, 30),
     browserEvents: [...new Set(events.map(({ type }) => type))],
     withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets,
-    rejectedGatewayBoundary, privateCredentialObservedInBrowser,
+    rejectedGatewayBoundary, gatewayBoundaryDenials, privateCredentialObservedInBrowser,
     talkCatalog: calls.filter(({ method, ok }) => method === "talk.catalog" && ok).map(({ reply }) => ({
       ready: reply?.realtime?.ready, activeProvider: reply?.realtime?.activeProvider,
       providers: reply?.realtime?.providers?.map(({ id, configured, transports }) => ({ id, configured, transports })),

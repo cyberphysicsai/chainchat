@@ -72,7 +72,7 @@ $node = Join-Path $current 'node/node.exe'
 $python = Join-Path $current 'python/python.exe'
 $scenario = Join-Path $PSScriptRoot 'fixture.mjs'
 $loopback = Join-Path $commonFixture 'loopback.mjs'
-$scenarioSha256 = 'b25ad99888addac3b415bbd9430cdabba6d93d4f2a3575d8679f7ab316e6faa0'
+$scenarioSha256 = '79103dbbb7a3a0ad1efd2d02ab56fa952fc59b09620608e2635da05b449e9b88'
 Assert-FileDigest $scenario $scenarioSha256
 Assert-FileDigest $loopback $pins.guardSha256
 Assert-FileDigest $monitor $pins.monitorSha256
