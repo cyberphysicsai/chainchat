@@ -100,7 +100,8 @@ export async function candidateFixture(scenario) {
         response.end(JSON.stringify(bootstrap));
         return;
       }
-      if (candidate === '/healthz' && scenario === 'markdown') {
+      // The stock socket tests the same-origin Gateway after a reconnect.
+      if (candidate === '/healthz') {
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify({ ok: true }));
         return;
