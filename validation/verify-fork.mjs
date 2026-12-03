@@ -72,7 +72,7 @@ let offlineFeedPinMismatch = false;
 let gatewayError = false;
 let gatewayFailureKind;
 const calls = [];
-const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'chat.history']);
+const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'chat.history', 'chat.startup']);
 const mark = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
 const denialKinds = {
   reason: ['unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'invalid-broker-registration',
@@ -409,7 +409,10 @@ try {
   assert.deepEqual(child.entry.forkSource, { sessionKey: parentKey, sessionId: parent.sessionId });
   assert.equal(child.entry.forkedFromParent, true);
   stage = 'verify-the-native-fork-chat-and-inherited-messages';
-  await browserReceipt(beforeFork, 'chat.history', input => input.sessionKey === child.key);
+  // Newer Control UI builds hydrate through chat.startup instead of a separate chat.history RPC.
+  const hydration = await waitFor(() => calls.slice(beforeFork).find(call => call.ok &&
+    ['chat.history', 'chat.startup'].includes(call.method) && call.params?.sessionKey === child.key));
+  mark('native-fork-chat-hydrated', { method: hydration.method });
   assert.ok(new URL(page.url()).pathname.startsWith('/chat'));
   await page.locator('.chat-bubble:visible').getByText(first, { exact: true }).waitFor();
   await page.locator('.chat-bubble:visible').getByText(second, { exact: true }).waitFor();
@@ -423,7 +426,7 @@ try {
   assert.deepEqual(transcript(await readHistory(child.key)), [first, second, childOnly]);
   mark('threads-fork-verified', { forkRequests: 1, savedPrefixMessages: 2, branchOnlyMessages: 1, parentUnchanged: true });
 
-  stage = 'rename-pin-archive-and-restore-the-parent-from-threads';
+  stage = 'rename-the-parent-from-threads';
   await panel('');
   await openMenu(parentLabel);
   let after = calls.length;
@@ -433,6 +436,7 @@ try {
   await field.press('Enter');
   await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.label === renamedLabel);
   await row(renamedLabel).waitFor();
+  stage = 'pin-the-parent-and-verify-it-after-reload';
   await openMenu(renamedLabel);
   await menu('Pin session').click();
   await openMenu(renamedLabel);
@@ -441,6 +445,7 @@ try {
   await openMenu(renamedLabel);
   await menu('Unpin session').waitFor();
   await page.keyboard.press('Escape');
+  stage = 'archive-the-parent-and-verify-the-retained-transcript';
   await openMenu(renamedLabel);
   after = calls.length;
   await page.locator('[role="menuitem"][data-value="toggle-archived"]').click();
@@ -453,6 +458,7 @@ try {
   assert.equal(archived.archiveReason, 'manual');
   assert.equal(archived.sessionId, parent.sessionId);
   assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
+  stage = 'restore-the-parent-from-the-archived-roster';
   await panel('?status=archived');
   await openMenu(renamedLabel);
   after = calls.length;
