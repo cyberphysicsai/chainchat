@@ -1,0 +1,12 @@
+{
+  "archive": "codex-2026.11.13.tgz",
+  "sha512": "2b328d9a638bb6bbef6646fde355a8be5903801d04c4d38f9e2c863f2ac3eb3a395aa7b751375703757b71cb63f77f7fac8a679a7cd10e920d5a606b56a43207",
+  "sha256Members": {
+    "package/dist/.setup/client-C6N-Mpma.mjs": "42a909ecc36a08bbd18000d754318ea20b481488edb60001f13173cd1c7db9a9",
+    "package/dist/.setup/config-runtime-DUl8J_Uu.mjs": "be5674d87d331c7c0ffd431f94e40e2966491c12562064475f25bed6a5077d71",
+    "package/dist/.setup/session-catalog-projection-Cq-i2x0u.mjs": "923d25f5795060bc80973c17212156633a508a40c04ed02e4688f95903232b37",
+    "package/dist/.setup/transport-stdio-DlhKnopi.mjs": "f5b04e813efa3001ab5f9ffab20ec3a6e1069f32eff7b070e547e94673a81b7a",
+    "package/dist/stdio-worker-entrypoint.js": "1cfd9964669043316356850ebcbee19fba293abb59d1a80a42a0b0d1490d7fea",
+    "package/dist/stdio.worker.js": "4478d7160eba546bfc0de1a6db2e9532b897d6d0ffcec4ee19ba265acabc7938"
+  }
+}

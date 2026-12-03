@@ -1,0 +1,85 @@
+name: ChainChat installed Windows Codex stdio qualification
+
+on:
+  push:
+    branches: [codex-validation-native-l43-codex-stdio-823e60fc]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-codex-stdio:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l43-codex-stdio-823e60fc'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Admit the exact 823e60fc Windows qualification artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $endpoint = 'repos/cyberphysicsai/chainchat/actions/artifacts/15746470745'
+          $metadata = gh api $endpoint | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (
+            $metadata.id -ne 15746470745 -or
+            $metadata.name -cne 'chainchat-823e60fc-windows-qualification-installer' -or
+            $metadata.expired -ne $false -or
+            $metadata.size_in_bytes -ne 147573976 -or
+            $metadata.digest -cne 'sha256:b2e6e75791815818fef6583d89b8d3b27d672b5f839f72889b09e26b06016330' -or
+            $metadata.workflow_run.id -ne 47142820397 -or
+            $metadata.workflow_run.head_sha -cne '8584c71ea7c5bd0e7f924d11e9c344007d13d538'
+          ) { throw 'Windows qualification artifact metadata differs from the pinned build' }
+          $zip = Join-Path $env:RUNNER_TEMP 'cc-claude-823e60fc.zip'
+          if (Test-Path -LiteralPath $zip) { throw 'The qualification ZIP path must be new' }
+          ("header = " + [char]34 + "Authorization: Bearer $env:GH_TOKEN" + [char]34) |
+            curl.exe --disable --config - --silent --show-error --fail --location --max-time 240 --max-filesize 147573976 --proto '=https' --proto-redir '=https' --output $zip "https://api.github.com/$endpoint/zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify raw artifact and reconstruct source
+        shell: pwsh
+        run: |
+          python -I -B distribution/validation/admit-claude-profile-artifact.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B distribution/native-distribution/reconstruct.py openclaw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B distribution/validation/verify-source.py openclaw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download exact public registry inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $npm = Join-Path $env:RUNNER_TEMP 'cc-l43-codex-npm'
+          New-Item -ItemType Directory -Path $npm | Out-Null
+          $inputs = @(
+            @{ Name='codex-0.172.0-win32-x64.tgz'; Url='https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-win32-x64.tgz'; Size=196154811 },
+            @{ Name='codex-2026.11.13.tgz'; Url='https://registry.npmjs.org/@openclaw/codex/-/codex-2026.11.13.tgz'; Size=1049915 },
+            @{ Name='smol-toml-1.9.1.tgz'; Url='https://registry.npmjs.org/smol-toml/-/smol-toml-1.9.1.tgz'; Size=31492 }
+          )
+          foreach ($packageInput in $inputs) {
+            $target = Join-Path $npm $packageInput.Name
+            curl.exe --disable --silent --show-error --fail --proto '=https' --max-time 120 --max-filesize $packageInput.Size --output $target $packageInput.Url
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ((Get-Item -LiteralPath $target).Length -ne $packageInput.Size) { throw 'Pinned npm archive size differs' }
+          }
+      - name: Install in scratch and qualify direct Codex catalog stdio
+        shell: pwsh
+        run: |
+          $npm = Join-Path $env:RUNNER_TEMP 'cc-l43-codex-npm'
+          $assets = Join-Path $env:RUNNER_TEMP 'cc-claude-823e60fc-assets'
+          python -I -B distribution/validation/codex-combined/launch.py openclaw $assets $npm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
