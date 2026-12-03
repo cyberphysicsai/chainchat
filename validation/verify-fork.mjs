@@ -66,6 +66,9 @@ let guardRejected = false;
 const guardDenials = [];
 let brokerWaited = false;
 let brokerConnected = false;
+let officialCatalogOffline = false;
+let unexpectedDnsBlocked = false;
+let offlineFeedPinMismatch = false;
 let gatewayError = false;
 let gatewayFailureKind;
 const calls = [];
@@ -81,12 +84,24 @@ const denialKinds = {
   shape: ['options', 'positional', 'other'],
   program: ['gateway-run', 'dashboard-json', 'spawn-broker', 'other'],
   targetClass: ['missing', 'explicit-loopback', 'bind-wildcard', 'other-loopback-notation', 'other-ip-literal',
-    'github-api', 'github', 'npm-registry', 'openclaw-catalog', 'openclaw-telemetry', 'unclassified'],
+    'github-api', 'github', 'npm-registry', 'clawhub-official-catalog', 'openclaw-catalog', 'openclaw-telemetry', 'unclassified'],
   servicePort: ['https-default', 'http-default', 'other'],
 };
 function collectGuardDenial(line, stream = 'gateway-pipe') {
   if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_WAIT') brokerWaited = true;
   if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_CONNECTED') brokerConnected = true;
+  if (line === 'CHAINCHAT_FIXTURE_OFFICIAL_CATALOG_OFFLINE') {
+    officialCatalogOffline = true;
+    mark('official-catalog-stayed-offline', { knownSource: 'clawhub-official-catalog', resolverInvoked: false });
+  }
+  if (line === 'CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED') {
+    unexpectedDnsBlocked = true;
+    guardRejected = true;
+  }
+  if (line === 'CHAINCHAT_FIXTURE_OFFLINE_FEED_PIN_MISMATCH') {
+    offlineFeedPinMismatch = true;
+    guardRejected = true;
+  }
   const marker = 'CHAINCHAT_FIXTURE_NETWORK_BLOCKED ';
   const start = line.indexOf(marker);
   if (start < 0) return;
@@ -368,9 +383,10 @@ try {
   mark('threads-fork-and-management-verified', { exactThreadsForkAndManagement: true, source,
     realGateway: true, packagedControlUi: true, savedPrefixMessages: 2, branchOnlyMessages: 1,
     renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0,
-    ownedBrokerConnected: brokerConnected });
+    ownedBrokerConnected: brokerConnected, officialCatalogOffline });
 } catch (error) {
   mark('threads-fork-stopped', { stage, gatewayError, guardRejected, guardDenials, brokerWaited, brokerConnected, gatewayFailureKind,
+    officialCatalogOffline, unexpectedDnsBlocked, offlineFeedPinMismatch,
     kind: error?.code === 'ERR_ASSERTION' ? 'assertion' : error?.name === 'TimeoutError' ? 'timeout' : 'runtime',
     hello: UI.hello, pageErrors: UI.pageErrors, blocked: UI.blocked,
     createReplies: calls.filter(call => call.method === 'sessions.create').length });

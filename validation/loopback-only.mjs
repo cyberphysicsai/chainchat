@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import dns from 'node:dns/promises';
 import { lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isIP, Server, Socket } from 'node:net';
 import { isMainThread } from 'node:worker_threads';
@@ -33,10 +34,15 @@ const registrationFor = endpointHash => path.join(scratch, `broker-pipe-${endpoi
 const processEntry = process.argv[1] ? path.resolve(process.argv[1]).toLowerCase() : '';
 const isGatewayCli = processEntry === cli.toLowerCase();
 const isBroker = processEntry === brokerEntry.toLowerCase();
+const isGatewayRun = isGatewayCli && process.argv.length === 4 && process.argv[2] === 'gateway' && process.argv[3] === 'run';
+const catalogFeedHost = 'clawhub.ai';
+const catalogFeed = 'official-external-plugin-catalog-hosted-Htcb6Cxb.mjs';
+const guardedFetch = 'fetch-guard-B_7-F5Lc.mjs';
+const ssrf = 'ssrf-BzkUH7oD.mjs';
 let pendingEndpointHash;
 let connectReported = false;
 
-function runtimeFrames() {
+function runtimeFrames(limit = 3) {
   const found = [];
   for (const frame of (new Error().stack ?? '').split('\n')) {
     const entry = /(file:\/\/\/[^()\r\n]+):(\d{1,7}):(\d{1,7})\)?$/u.exec(frame);
@@ -50,9 +56,10 @@ function runtimeFrames() {
     if (relative !== 'openclaw.mjs' && !relative.startsWith('dist' + path.sep)) continue;
     const name = path.basename(relative);
     if (!/^[a-zA-Z0-9_.-]{1,96}\.(?:mjs|js)$/u.test(name)) continue;
-    if ([clientName, lifecycleName].includes(name) && relative !== path.join('dist', name)) continue;
+    if ([clientName, lifecycleName, catalogFeed, guardedFetch, ssrf].includes(name) &&
+        relative !== path.join('dist', name)) continue;
     found.push({ name, line: Number(entry[2]), column: Number(entry[3]) });
-    if (found.length === 3) break;
+    if (found.length === limit) break;
   }
   return found;
 }
@@ -62,6 +69,7 @@ const knownServices = new Map([
   ['api.github.com', 'github-api'],
   ['github.com', 'github'],
   ['registry.npmjs.org', 'npm-registry'],
+  [catalogFeedHost, 'clawhub-official-catalog'],
   ['catalog.openclaw.ai', 'openclaw-catalog'],
   ['telemetry.openclaw.ai', 'openclaw-telemetry'],
 ]);
@@ -144,6 +152,52 @@ function isExpectedStartupRetry(endpointHash) {
   pendingEndpointHash = endpointHash;
   process.stderr.write('CHAINCHAT_FIXTURE_OWNED_PIPE_WAIT\n');
   return true;
+}
+
+function isPinnedCatalogLookup(hostname, options, frames) {
+  if (hostname !== catalogFeedHost || options === null || typeof options !== 'object' ||
+      Object.keys(options).length !== 1 || options.all !== true) return false;
+  const pinnedLookup = frames.findIndex(frame => frame.name === ssrf && frame.line === 5);
+  const dnsOwner = frames.findIndex(frame => frame.name === guardedFetch);
+  const hostedCaller = frames.findIndex(frame =>
+    frame.name === catalogFeed && frame.line === 3 && frame.column >= 8056 && frame.column <= 8094);
+  return pinnedLookup >= 0 && dnsOwner > pinnedLookup && hostedCaller > dnsOwner;
+}
+
+if (isGatewayRun && isMainThread) {
+  // From the verified adjacent installer. Admit this offline receipt only if each exact
+  // compiled runtime owner also matches in the R4 installer admitted by the Python verifier.
+  try {
+    for (const [name, digest] of [
+      [catalogFeed, 'f913a08ff2a19db398bfc682fd9321c24f4ba0961f703b9b141920fd6c86cbc7'],
+      [guardedFetch, 'b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbaafeeb4e6ac920345a6'],
+      [ssrf, 'a73e4048c58852ff52eb79d327a125d410e3551c20fe66e6e5c4f52ab410a2dd'],
+    ]) {
+      const filename = path.join(packageRoot, 'dist', name);
+      assert.equal(realpathSync(filename), filename);
+      assert.equal(sha(readFileSync(filename)), digest);
+    }
+  } catch {
+    process.stderr.write('CHAINCHAT_FIXTURE_OFFLINE_FEED_PIN_MISMATCH\n');
+    throw new Error('Installed hosted catalog provenance does not match the offline fixture');
+  }
+  const originalLookup = dns.lookup;
+  let catalogOfflineReported = false;
+  let unexpectedLookupReported = false;
+  dns.lookup = async function (hostname, options) {
+    if (hostname === '127.0.0.1') return originalLookup.call(this, hostname, options);
+    if (isPinnedCatalogLookup(hostname, options, runtimeFrames(10))) {
+      if (!catalogOfflineReported) {
+        catalogOfflineReported = true;
+        process.stderr.write('CHAINCHAT_FIXTURE_OFFICIAL_CATALOG_OFFLINE\n');
+      }
+    } else if (!unexpectedLookupReported) {
+      unexpectedLookupReported = true;
+      process.stderr.write('CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED\n');
+    }
+    // Preserve the ordinary failed-lookup contract without sending a resolver query.
+    throw Object.assign(new Error('No external DNS in the installed Fork fixture'), { code: 'ENOTFOUND' });
+  };
 }
 
 const listen = Server.prototype.listen;

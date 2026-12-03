@@ -23,7 +23,7 @@ PYTHON_HASH = "d4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd"
 CHROME_HASH = "f77d8e27c8db1e4ac0399459a00e0c97bb9417adc393474cabaffebe2314ecb0"
 PLAYWRIGHT_HASH = "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd"
 SUPERVISOR_HASH = "453c9a6176ac802e3dd5b48c7b86a38734efa97f5d77cec7ef626a466b343fd4"
-GUARD_HASH = "d04b5b830ac15422fc7978a3cda73926c1387a472ee134123144c2a03b8021c8"
+GUARD_HASH = "f1011df8576e44016c82fc652b03db59a0199e295ce6c4c0f184296afc0a1e3a"
 
 
 def sha256(file):
@@ -102,7 +102,7 @@ def verify_browser(scratch, stage, release, playwright, chrome):
         "exactThreadsForkAndManagement": True, "realGateway": True, "packagedControlUi": True,
         "source": SOURCE, "savedPrefixMessages": 2, "branchOnlyMessages": 1, "renamed": True,
         "pinRetainedAfterReload": True, "archiveReason": "manual", "restored": True, "modelRequests": 0,
-        "ownedBrokerConnected": True,
+        "ownedBrokerConnected": True, "officialCatalogOffline": True,
     }
     assert all(receipts[0][key] == value for key, value in expected.items())
 
