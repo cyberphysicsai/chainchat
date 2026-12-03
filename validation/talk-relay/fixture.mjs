@@ -383,21 +383,37 @@ const peer = createServer(async (request, response) => {
       return;
     }
     captured.modelPosts++;
-    assert.equal(enforcementUnavailable, false, "An unavailable PoI turn reached model inference");
     assert.ok(request.headers.authorization === "Bearer " + modelToken, "The synthetic model credential did not match");
     const raw = await readBody(request);
     assert.ok(![gatewayToken, voiceToken, modelToken, deniedWord].some((value) => raw.includes(value)), "An unauthorized value entered inference");
     const body = JSON.parse(raw);
     const content = allText(body);
-    const userText = body.messages.filter((row) => row.role === "user").map((row) => messageText(row.content)).join("\n");
+    const userMessages = body.messages.filter((row) => row.role === "user").map((row) => messageText(row.content));
+    const system = body.messages.filter((row) => row.role === "system" || row.role === "developer")
+      .map((row) => messageText(row.content)).join("\n");
+    const finalUserText = userMessages.at(-1);
+    const titleEnvelope = (() => {
+      try {
+        const value = JSON.parse(finalUserText);
+        return Boolean(value && typeof value.conversationLabelSource === "string" &&
+          Object.keys(value).length === 1);
+      } catch {
+        return false;
+      }
+    })();
+    const dashboardTitle = system.includes("Generate a concise session title (3-6 words, max 60 characters)") &&
+      system.includes('"conversationLabelSource"') && titleEnvelope;
+    console.log(JSON.stringify({ fixtureModelRouteObserved: dashboardTitle ? "dashboard-title" : "other",
+      titleEnvelope, selectedModel: body.model === selectedModel }));
+    assert.equal(dashboardTitle, false, "An explicitly named fixture session requested background model naming");
+    assert.equal(enforcementUnavailable, false, "An unavailable PoI turn reached model inference");
+    const userText = userMessages.join("\n");
     const job = userText.includes(controlQuestion) ? "ordinary-control"
       : userText.includes(cancelQuestion) ? "cancel"
         : userText.includes(positiveQuestion) ? content.includes(readWord) ? "read-complete" : "read-start"
           : "unclassified";
     assert.equal(body.model, selectedModel, "The fixture conversation must use the session-selected model");
     assert.equal(body.stream, true);
-    const system = body.messages.filter((row) => row.role === "system" || row.role === "developer")
-      .map((row) => messageText(row.content)).join("\n");
     const markers = system.split("[ChainChat Proof of Interaction]").length - 1;
     const selectedOwner = job === "ordinary-control" ? controlAgentId : agentId;
     const ownChain = path.join(state, "chainchat", "agents", "agent-" + selectedOwner);
@@ -772,10 +788,17 @@ try {
   assert.equal(runtimePlugin.promptHookAllowed, !enforcementUnavailable);
   console.log(JSON.stringify({ talkPoiAuthoredConfig: registration, startupPluginTrace }));
 
+  async function createExplicitlyNamedSession(id, displayName) {
+    // Use the ordinary durable Dashboard session and a supported title. The stock
+    // background title worker skips explicitly named sessions before model selection.
+    const session = await owner("sessions.create", { agentId: id, displayName, model: providerRef(selectedModel) });
+    assert.ok(session.key.startsWith("agent:" + id + ":dashboard:") && session.sessionId && session.runStarted !== true);
+    return session;
+  }
+
   if (enforcementUnavailable) {
     progress("poi-unavailable-ordinary-chat");
-    const control = await owner("sessions.create", { agentId: controlAgentId, model: providerRef(selectedModel) });
-    assert.ok(control.key.startsWith("agent:" + controlAgentId + ":") && control.sessionId);
+    const control = await createExplicitlyNamedSession(controlAgentId, "Isolated PoI Chat control");
     const blockedChat = await owner("chat.send", {
       sessionKey: control.key, sessionId: control.sessionId, message: controlQuestion,
       idempotencyKey: randomUUID(), deliver: false,
@@ -795,8 +818,7 @@ try {
     assert.equal(captured.relayConnections, 0);
 
     progress("poi-unavailable-delegated-talk");
-    const session = await owner("sessions.create", { agentId, model: providerRef(selectedModel) });
-    assert.ok(session.key.startsWith("agent:" + agentId + ":") && session.sessionId);
+    const session = await createExplicitlyNamedSession(agentId, "Isolated PoI Talk delegation");
     const relay = await owner("talk.session.create", {
       sessionKey: session.key, provider: "openai", model: voiceModel,
       mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
@@ -826,10 +848,7 @@ try {
 
   progress("ordinary-poi-text-control");
   // Match the installed Chat smoke's normal durable session inside this disposable run root.
-  const control = await owner("sessions.create", {
-    agentId: controlAgentId, model: providerRef(selectedModel),
-  });
-  assert.ok(control.key.startsWith("agent:" + controlAgentId + ":") && control.sessionId);
+  const control = await createExplicitlyNamedSession(controlAgentId, "Isolated PoI Chat control");
   const controlRun = await owner("chat.send", {
     sessionKey: control.key, sessionId: control.sessionId, message: controlQuestion,
     idempotencyKey: randomUUID(), deliver: false,
@@ -844,8 +863,7 @@ try {
   assert.equal(captured.relayConnections, 0, "No voice socket before the ordinary text control");
   console.log(JSON.stringify({ talkPoiOrdinaryControl: { ...poiFacts } }));
 
-  const session = await owner("sessions.create", { agentId, model: providerRef(selectedModel) });
-  assert.ok(session.key.startsWith("agent:" + agentId + ":") && session.runStarted !== true);
+  const session = await createExplicitlyNamedSession(agentId, "Isolated PoI Talk delegation");
 
   progress("gateway-relay-ready");
   const relay = await owner("talk.session.create", {
