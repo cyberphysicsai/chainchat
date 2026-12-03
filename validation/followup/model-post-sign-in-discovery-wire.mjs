@@ -41,7 +41,7 @@ const signedIn = { ...initialAuth, ts: initialAuth.ts + 1, providers: [...initia
     profileId: `${provider}:l80-fixture`, type: 'oauth', status: 'ok', email: account,
   }] },
 ] };
-const device = { id: 'l80-device-step', type: 'action', executor: 'client',
+const device = { id: 'l80-device-step', type: 'progress', executor: 'gateway',
   title: 'Connect the fixture account', message: 'A simulated account is ready to confirm.',
   deviceCode: { code: 'L80-FIXTURE' } };
 const denied = { __mockError: { code: 'FORBIDDEN', message: 'Fixture prohibits config and model mutations' } };
@@ -51,6 +51,7 @@ const scenario = {
   emitPresenceOnConnect: false, operatorScopes: ['operator.admin'],
   featureMethods: [...new Set([...defaultControlUiFeatureMethods,
     'models.authStatus', 'models.authLogin', 'usage.status', 'wizard.next'])],
+  deferredRequests: [{ method: 'wizard.next' }],
   models: initial.models,
   methodResponses: {
     'config.get': sourceConfigSnapshot({ agents: { defaults: { model: starterRef } } }, 'fixture-l80-post-sign-in'),

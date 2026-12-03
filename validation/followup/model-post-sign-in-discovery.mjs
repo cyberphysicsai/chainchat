@@ -59,29 +59,34 @@ try {
   assert.equal(typeof sessionId, 'string');
   assert.ok(sessionId.length > 0);
   assert.deepEqual(login[0].params, { ...scope, authChoice: wire.authChoice, sessionId });
+  const wizard = { sessionId };
+  stage = 'deliver the observed stock gateway-owned device progress';
+  await waitAfter('wizard.next', 0, wizard);
+  const wizardOffset = await hold('wizard.next', wizard);
+  await release('wizard.next', wizard, { done: false, status: 'running', step: wire.device }, false);
   await dialog.getByText(wire.device.deviceCode.code, { exact: true }).waitFor();
   assert.equal(await dialog.getByRole('link', { name: 'Reopen browser tab', exact: true }).count(), 0);
-  const answer = { sessionId, answer: { stepId: wire.device.id } };
+  assert.equal(await dialog.getByRole('button', { name: 'Continue', exact: true }).count(), 0);
+  await waitAfter('wizard.next', wizardOffset, wizard);
+  assert.deepEqual((await reads('wizard.next')).map(request => request.params), [wizard, wizard]);
   facts.stockCredentialWizardStarted = true;
 
-  stage = 'saved sign-in invalidation waits for terminal wizard then rechecks auth and catalog';
+  stage = 'native invalidation waits for the pending terminal wizard receipt';
   const authOffset = await hold(authMethod, forced);
   const catalogOffset = await hold(inventoryMethod, forced);
-  const answerOffset = await hold('wizard.next', answer);
-  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
-  await waitAfter('wizard.next', answerOffset, answer);
-  assert.deepEqual((await reads('wizard.next')).map(request => request.params), [{ sessionId }, answer]);
   await page.evaluate((agentId) => window.openclawControlUiE2eGateway.emit('chat.metadata.changed', {
     agentId, authChanged: true, modelCatalogChanged: true, commandsChanged: false,
   }), wire.agentId);
   assert.equal((await reads(authMethod, forced)).length, authOffset);
   assert.equal((await reads(inventoryMethod, forced)).length, catalogOffset);
-  await release('wizard.next', answer, { done: true, status: 'done' }, false);
+  await release('wizard.next', wizard, { done: true, status: 'done' }, false);
+  stage = 'read scoped auth before starting provider inventory';
   await waitAfter(authMethod, authOffset, forced);
   assert.equal((await reads(inventoryMethod, forced)).length, catalogOffset);
   await release(authMethod, forced, wire.signedIn);
   await waitAfter(inventoryMethod, catalogOffset, forced);
   await release(inventoryMethod, forced, wire.pending);
+  stage = 'show the completed sign-in receipt while account discovery is pending';
   await dialog.getByRole('status').filter({ hasText: 'Provider credentials saved.' }).waitFor();
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
