@@ -114,7 +114,8 @@ sudo -n chmod 0700 "$root/state"
 host_net=$(readlink /proc/self/ns/net)
 host_pid=$(readlink /proc/self/ns/pid)
 
-sudo -n systemd-run --unit="$prefix-probe" --wait --pipe --collect --service-type=exec \
+/usr/bin/python3 -I -B "$fixture/collect-native.py" "$root" \
+  /usr/bin/sudo -n systemd-run --unit="$prefix-probe" --wait --pipe --collect --service-type=exec \
   -p PrivateNetwork=yes -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes \
   -p 'TemporaryFileSystem=/run:ro,nosuid,nodev,noexec,size=8M' -p "ReadWritePaths=$root/state" -p NoNewPrivileges=yes \
   -p 'RestrictAddressFamilies=AF_UNIX AF_NETLINK' -p MemoryMax=1024M -p MemorySwapMax=0 -p TasksMax=64 \

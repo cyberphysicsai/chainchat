@@ -197,9 +197,12 @@ def execute(root):
     os.chdir(state / "workspace")
     # Node's net capability covers local Unix broker sockets too. The service's
     # address-family filter enforces the IP denial across this entire process tree.
+    # Node parses this category before executing JS. The driver then removes
+    # the variable before loading any code that can launch a worker or child.
+    node_env = plan["nodeEnv"] | {"NODE_DEBUG_NATIVE": "PERMISSION_MODEL"}
     os.execve(node, [str(node), "--no-warnings", "--max-old-space-size=256", "--permission", "--allow-worker", "--allow-net",
                     "--allow-child-process", f"--allow-fs-read={root}", "--allow-fs-read=/proc",
-                    f"--allow-fs-write={state}", str(probe / "catalog.mjs"), str(release), str(root)], plan["nodeEnv"])
+                    f"--allow-fs-write={state}", str(probe / "catalog.mjs"), str(release), str(root)], node_env)
 
 
 def verify_unchanged(root):

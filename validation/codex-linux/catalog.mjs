@@ -45,6 +45,8 @@ function observeParentPermissionDenials(root, getStage) {
       const scope = scopes.has(event?.permission) ? event.permission : 'other';
       const location = typeof event?.resource === 'string' ? event.resource : '';
       const resource = location === '/etc/machine-id' ? 'machine-id' : location === '/etc/passwd' ? 'passwd' :
+        location === '/etc/codex/requirements.toml' ? 'codex-requirements' :
+        location === '/etc/codex/managed_config.toml' ? 'codex-legacy-managed' :
         location === '/etc/shells' ? 'shells' : location === '/etc/group' ? 'group' :
         location === '/etc/os-release' ? 'os-release' : location.startsWith(`${root}/state/`) ? 'fixture-state' :
         location.startsWith(`${root}/probe/`) ? 'fixture-probe' : location.startsWith(`${root}/install/`) ? 'installed-runtime' :
@@ -56,6 +58,7 @@ function observeParentPermissionDenials(root, getStage) {
       if (kind === 'fs') {
         const frames = new Error().stack ?? '';
         if (/probeMachineIdentity|current-machine-identity/u.test(frames)) caller = 'machine-identity-probe';
+        else if (/readCodexRequirementsToml/u.test(frames)) caller = 'codex-policy';
         else if (/getHostAccountName|host-account-name/u.test(frames)) caller = 'host-account-probe';
         else if (/preparePrivateStoreFileSync|createPrivateStoreDirectorySync|private-store-file/u.test(frames)) caller = 'private-state-file';
         else if (/openClawStateWorker|sqlite-worker-broker|openclaw-state-db|sqlite-database-admission/u.test(frames)) caller = 'state-open';
@@ -116,6 +119,8 @@ let stopParentPermissionObserver;
 let stage = 'package-and-environment';
 let pass = false;
 try {
+  assert.equal(process.env.NODE_DEBUG_NATIVE, 'PERMISSION_MODEL');
+  delete process.env.NODE_DEBUG_NATIVE;
   const scratch = await fs.realpath(process.argv[3]);
   assert.equal(process.platform, 'linux');
   assert.equal(process.arch, 'x64');
