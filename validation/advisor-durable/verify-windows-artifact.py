@@ -24,8 +24,9 @@ def plain_file(path):
     return path
 
 
-def read_artifact(directory):
-    scope = json.loads(SCOPE.read_bytes())
+def read_artifact(directory, scope=None):
+    if scope is None:
+        scope = json.loads(SCOPE.read_bytes())
     source, tree = scope["candidate"], scope["tree"]
     manifest_path = plain_file(directory / "installers-manifest.json")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

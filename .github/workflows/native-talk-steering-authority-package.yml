@@ -1,8 +1,8 @@
-name: ChainChat Talk steering observation package
+name: ChainChat Talk steering authority diagnostic package
 
 on:
   push:
-    branches: [codex-validation-native-talk-steering-observation]
+    branches: [codex-validation-native-talk-steering-authority-package]
 
 permissions:
   contents: read
@@ -12,8 +12,8 @@ env:
 
 jobs:
   fork-runtime:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-talk-steering-observation'
-    name: Build the pinned observation-only fork archive
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-talk-steering-authority-package'
+    name: Build the pinned authority diagnostic fork archive
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -37,15 +37,17 @@ jobs:
         with:
           version: 12.15.0
           run_install: false
-      - name: Verify the exact observation overlay, lockfile, and pinned skill
+      - name: Verify the exact observation and authority overlays, lockfiles, and pinned skill
         shell: bash
         run: |
           set -euo pipefail
+          python -B distribution/validation/talk-steering-authority/admit.py --check-scope
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
           python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
           python -B distribution/validation/talk-steering-observation/admit.py openclaw
+          python -B distribution/validation/talk-steering-authority/admit.py openclaw
       - name: Build and pack the full runtime
         working-directory: openclaw
         env:
@@ -74,18 +76,18 @@ jobs:
             --output "$output/openclaw-official.tgz" \
             https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz
       - name: Verify candidate archive through the installer admission contract
-        run: python -B distribution/validation/advisor-durable/verify-combined-archive.py openclaw "$RUNNER_TEMP/openclaw-fork-runtime"
+        run: python -B distribution/validation/talk-steering-authority/package.py verify-linux openclaw "$RUNNER_TEMP/openclaw-fork-runtime"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: chainchat-talk-steering-observation-fork-runtime
+          name: chainchat-talk-steering-authority-fork-runtime
           path: ${{ runner.temp }}/openclaw-fork-runtime/
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
 
   windows-installer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-talk-steering-observation'
-    name: Build the disposable observation-only Windows x64 installer
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-talk-steering-authority-package'
+    name: Build the disposable authority diagnostic Windows x64 installer
     needs: fork-runtime
     runs-on: windows-2025
     timeout-minutes: 40
@@ -118,43 +120,46 @@ jobs:
           $shortTemp = (Resolve-Path -LiteralPath $shortTemp).Path
           if ($shortTemp.Length -gt 54) { throw 'The Windows qualification runner needs a shorter temporary root.' }
           @("TEMP=$shortTemp", "TMP=$shortTemp", "TMPDIR=$shortTemp") | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Verify the exact observation overlay, lockfile, and pinned skill
+      - name: Verify the exact observation and authority overlays, lockfiles, and pinned skill
         shell: bash
         run: |
           set -euo pipefail
+          python -B distribution/validation/talk-steering-authority/admit.py --check-scope
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
           python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
           python -B distribution/validation/talk-steering-observation/admit.py openclaw
+          python -B distribution/validation/talk-steering-authority/admit.py openclaw
       - name: Install locked source dependencies
         working-directory: openclaw
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build the exact native runtime and Control UI
-        working-directory: openclaw
-        run: pnpm build:runtime
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-talk-steering-observation-fork-runtime
+          name: chainchat-talk-steering-authority-fork-runtime
           path: ${{ runner.temp }}/openclaw-fork-runtime
+      - name: Recheck the verified fork and stage its canonical build info and Control UI
+        shell: pwsh
+        run: |
+          $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
+          python -B distribution/validation/talk-steering-authority/package.py restore-windows openclaw $archives
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and self-test the disposable Windows installer
         working-directory: openclaw
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
-          python -B ../distribution/validation/advisor-durable/verify-combined-archive.py . $archives
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $output = Join-Path $env:RUNNER_TEMP 'chainchat-talk-steering-observation-windows'
+          $output = Join-Path $env:RUNNER_TEMP 'chainchat-talk-steering-authority-windows'
           python -B chainchat-installer/build.py --output-dir $output --version $env:QUALIFICATION_INSTALLER_VERSION --platform windows `
             --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
             --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B ../distribution/validation/advisor-durable/verify-windows-artifact.py $output
+          python -B ../distribution/validation/talk-steering-authority/package.py verify-windows . $archives $output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: chainchat-talk-steering-observation-windows-qualification-installer
-          path: ${{ runner.temp }}/chainchat-talk-steering-observation-windows/
+          name: chainchat-talk-steering-authority-windows-qualification-installer
+          path: ${{ runner.temp }}/chainchat-talk-steering-authority-windows/
           if-no-files-found: error
           retention-days: 2

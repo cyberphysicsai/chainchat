@@ -1,0 +1,22 @@
+{
+  "enabled": true,
+  "base": "e73e8da283ad47853f36f24d0a83f43156b56fef",
+  "baseTree": "20a1d5a7211ae928fc46b63fc19ac5c8233b985e",
+  "candidate": "be7bac238d50c4cdc5c9fae27f09335f4bc642ce",
+  "tree": "0e4545ff3db1902d29369de5612efe7e8f2476f5",
+  "bundleSha256": "95286c55f756dab395aa00a4b1696d49c76ab5b9b8a78c2909bc4c11d506a009",
+  "files": {
+    "src/gateway/talk/client-agent-consult.ts": {
+      "blob": "8454f39955cdc48c40b3b0ea7193fdd589f5d899",
+      "sha256": "e41914f344297c493e8f5ae3324251f26365593f751c87a748baf839d72dddd0"
+    },
+    "src/infra/native-talk-steering-diagnostics.ts": {
+      "blob": "5a6a2e884a93c33166c42dd04d8765d804e0d28c",
+      "sha256": "8068eccc856ff6f07df1f6d2480daa2eaa7e962979923379c78b271220e03bef"
+    },
+    "src/talk/agent-run-control.ts": {
+      "blob": "3bcba8bca909a44252d4154e51b8e876ccfa30a8",
+      "sha256": "036e9233eb57247d41cc7592111100af66198c1caa2435858e60776851c7d6b0"
+    }
+  }
+}
