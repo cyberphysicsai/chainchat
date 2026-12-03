@@ -64,13 +64,16 @@ let client;
 let stage = 'reserve-owned-loopback-and-configure';
 let guardRejected = false;
 const guardDenials = [];
+let brokerWaited = false;
+let brokerConnected = false;
 let gatewayError = false;
 let gatewayFailureKind;
 const calls = [];
 const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'chat.history']);
 const mark = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
 const denialKinds = {
-  reason: ['unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'unexpected-tcp-connection'],
+  reason: ['unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'invalid-broker-registration',
+    'unexpected-tcp-connection'],
   operation: ['listen', 'connect'],
   kind: ['broker-pipe', 'other-pipe', 'ipv4-loopback', 'ipv6-loopback', 'localhost', 'other-address', 'unspecified'],
   portClass: ['fixture-port', 'ephemeral', 'other-port', 'unspecified'],
@@ -78,6 +81,8 @@ const denialKinds = {
   shape: ['options', 'positional', 'other'],
 };
 function collectGuardDenial(line) {
+  if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_WAIT') brokerWaited = true;
+  if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_CONNECTED') brokerConnected = true;
   const marker = 'CHAINCHAT_FIXTURE_NETWORK_BLOCKED ';
   const start = line.indexOf(marker);
   if (start < 0) return;
@@ -140,6 +145,7 @@ try {
   await fs.writeFile(configPath, JSON.stringify(cfg), { flag: 'wx' });
   const guard = new URL('./loopback-only.mjs', import.meta.url).href;
   Object.assign(process.env, { CHAINCHAT_FIXTURE_SCRATCH: scratch, CHAINCHAT_FIXTURE_BROKER_ENTRY: broker,
+    CHAINCHAT_FIXTURE_BROKER_NONCE: randomUUID().replaceAll('-', ''),
     CHAINCHAT_FIXTURE_GATEWAY_PORT: String(port) });
   await import(guard);
   const guardedEnv = { ...process.env, NODE_OPTIONS: '--max-old-space-size=800 --import ' + guard };
@@ -163,6 +169,8 @@ try {
   await waitFor(() => fetch(origin + '/readyz', {
     signal: AbortSignal.timeout(600), redirect: 'error',
   }).then(result => result.ok, () => false), 125_000);
+  await waitFor(() => brokerConnected, 5_000);
+  mark('owned-native-broker-connected', { waitedForBinding: brokerWaited });
   const document = await fetch(origin + '/', { redirect: 'error', headers: { accept: 'text/html' } });
   const entry = /<script[^>]+src="\.?\/(assets\/[^"/]+\.js)"/u.exec(html.toString('utf8'))?.[1];
   assert.ok(entry && document.ok && (await document.text()).includes(entry));
@@ -333,9 +341,10 @@ try {
   assert.equal(guardRejected, false);
   mark('threads-fork-and-management-verified', { exactThreadsForkAndManagement: true, source,
     realGateway: true, packagedControlUi: true, savedPrefixMessages: 2, branchOnlyMessages: 1,
-    renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0 });
+    renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0,
+    ownedBrokerConnected: brokerConnected });
 } catch (error) {
-  mark('threads-fork-stopped', { stage, gatewayError, guardRejected, guardDenials, gatewayFailureKind,
+  mark('threads-fork-stopped', { stage, gatewayError, guardRejected, guardDenials, brokerWaited, brokerConnected, gatewayFailureKind,
     kind: error?.code === 'ERR_ASSERTION' ? 'assertion' : error?.name === 'TimeoutError' ? 'timeout' : 'runtime',
     hello: UI.hello, pageErrors: UI.pageErrors, blocked: UI.blocked,
     createReplies: calls.filter(call => call.method === 'sessions.create').length });
