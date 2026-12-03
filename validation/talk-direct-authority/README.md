@@ -1,0 +1,7 @@
+# Native Talk authority source qualification
+
+This draft adds one Ubuntu source-test job triggered only by pushes to the dedicated validation branch. Its parent is the existing package-validation commit `67644d4821f1f1164b8340c744ad67d9acf2bca4`. The original source reconstruction and Talk model-selection stage finish at `d2b560e2b26135dfb32f7e7182d6953b988dd2c4`.
+
+After independent review, supply a prerequisite Git bundle advertising just the finalized Talk fix as `HEAD` in `candidate.bundle`. Fill in the candidate commit, its tree, the complete bundle's SHA-256 and the exact path-to-blob and SHA-256 map in `scope.json`. These inputs are intentionally empty. The verifier checks a clean exact base, the candidate's one parent, the full reviewed path set, file modes and bytes, and the unchanged lockfile and skill tree. The approved scope includes the consult implementation and at least one of the scoped consult or client-authority regression files.
+
+The job uses the existing source test dispatcher so Gateway worker preparation and project selection remain comparable with the earlier hosted Talk tests. It installs frozen dependencies without lifecycle scripts and runs five suites in a temporary home with a clean environment and one worker. The suites use synthetic Talk dependencies and no provider configuration, credentials, browser or installation. This qualification tests source behavior. Installed WebRTC steering still requires separate package acceptance.

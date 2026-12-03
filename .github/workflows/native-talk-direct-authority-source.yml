@@ -1,0 +1,61 @@
+name: ChainChat native Talk authority source qualification
+
+on:
+  push:
+    branches: [codex-validation-native-talk-direct-authority-source]
+
+permissions:
+  contents: read
+
+jobs:
+  talk-authority:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-talk-direct-authority-source'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: distribution
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Require the reviewed source, tree and file pins
+        run: python -B distribution/validation/talk-direct-authority/admit.py --check-pins
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - name: Reconstruct and verify the pinned source
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/followup/source.py --import openclaw
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
+          python -B distribution/validation/talk-direct-authority/admit.py openclaw
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Install frozen dependencies with lifecycle scripts disabled
+        working-directory: openclaw
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Test guided native Talk steering and owner authority
+        working-directory: openclaw
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/cc-talk-authority.XXXXXX")"
+          env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
+            node --max-old-space-size=3072 scripts/test-projects.mts \
+            src/gateway/talk/client-gateway-control.agent-consult.test.ts \
+            src/gateway/talk/client-authority.test.ts \
+            src/gateway/talk/client-permission-parity.test.ts \
+            src/gateway/talk/handlers/client-consult-authority.test.ts \
+            src/talk/agent-run-control.test.ts \
+            -- --maxWorkers=1 --no-passWithNoTests
