@@ -59,6 +59,7 @@ Object.assign(env, {
   CI: '1', NODE_ENV: 'production', NODE_DISABLE_COMPILE_CACHE: '1',
   OPENCLAW_CONTROL_UI_RELEASE_BUILD: '1', OPENCLAW_BUILD_CACHE: '0',
   OPENCLAW_BUILD_TIMESTAMP: timestamp, GIT_COMMIT: pin.source,
+  CHAINCHAT_RENDERER_CANDIDATE_TREE: pin.tree,
 });
 
 try {
@@ -79,7 +80,7 @@ try {
     assets: Object.keys(files).length, manifestSha256, buildId: build.buildId }));
 
   const results = {};
-  const scenarios = ['settings-rejection', 'settings-raw', 'device-reapproval'];
+  const scenarios = ['threads-roster', 'settings-redaction'];
   for (const scenario of scenarios) {
     const scratch = path.join(home, 'cc-ui-' + randomUUID());
     await fs.mkdir(scratch);

@@ -1,0 +1,1114 @@
+diff --git a/docs/web/control-ui/feature-reference.md b/docs/web/control-ui/feature-reference.md
+index dda41d186..04111f67a 100644
+--- a/docs/web/control-ui/feature-reference.md
++++ b/docs/web/control-ui/feature-reference.md
+@@ -86,7 +86,7 @@ Workboard sidebar entries offer pin/unpin and, with write access, confirmed boar
+     - Writes include a base-hash guard to prevent clobbering concurrent edits.
+     - If configuration validation rejects a save or apply before writing, Settings shows **Settings not applied** with the Gateway's reason. Current settings stay unchanged, and your draft remains editable for correction and retry. Connection failures, permission denials, concurrent edits, and write recovery keep their separate error handling.
+     - Writes (`config.set`/`config.apply`/`config.patch`) preflight active SecretRef resolution for refs in the submitted config payload; unresolved active submitted refs are rejected before write.
+-    - Form saves preserve redacted placeholders that still match saved secrets. The Gateway rejects a save containing a placeholder it can no longer resolve, such as one carried by a renamed Hook mapping.
++    - Form saves preserve redacted placeholders that still match saved secrets and omit schema-marked fields whose placeholders have no matching saved value, such as one carried by a renamed Hook mapping. Resolve ambiguous rows and changed secret references explicitly. The Gateway still validates placeholders submitted from Raw.
+     - Sensitive string fields that are empty or contain only whitespace remain editable after reloading. Concrete secrets stay masked by default. If a dictionary entry contains a stored secret, the form rejects a rename and restores its key. In plugin-declared credential fields, administrators can explicitly reveal a saved literal for the selected field and current config revision (`plugins.credentials.inspect`). Secret references and environment values remain masked.
+     - Schema and form rendering come from `config.schema` / `config.schema.lookup`, including field `title`/`description`, matched UI hints, immediate child summaries, docs metadata on nested object/wildcard/array/composition nodes, plus plugin and channel schemas when available. Advanced uses Form when the Gateway withholds authored Raw text for an existing file. An unsaved Raw draft remains available when a safe snapshot returns. While Raw is unavailable, reload the settings or discard the draft.
+     - Custom map entries stay separate from declared fields. Keys such as `constructor`, `prototype`, and `__proto__` remain editable and keep their values through form serialization. Rejected duplicate, reserved, empty, schema-invalid, or stored-secret key renames restore the original name and leave an associated explanation until the key is edited again.
+diff --git a/src/config/redact-snapshot.ts b/src/config/redact-snapshot.ts
+index 765a72fec..73330b3a7 100644
+--- a/src/config/redact-snapshot.ts
++++ b/src/config/redact-snapshot.ts
+@@ -18,6 +18,7 @@ import {
+   shouldFallbackToStructuredRawRedaction,
+ } from "./redact-snapshot.raw.js";
+ import { isSecretRefShape } from "./redact-snapshot.secret-ref.js";
++import { matchRedactedArrayItems } from "./redacted-array-match.js";
+ import { isSensitiveConfigPath } from "./sensitive-paths.js";
+ import type { ConfigFileSnapshot } from "./types.openclaw.js";
+ 
+@@ -501,47 +502,6 @@ function maybeRestoreSecretRefId(params: {
+   return { handled: true, value: restored };
+ }
+ 
+-type RedactedArrayIdentity = {
+-  item: unknown;
+-  index: number;
+-  count: number;
+-};
+-
+-function readRedactedArrayItemId(item: unknown): string | undefined {
+-  if (!isObjectRecord(item) || !Object.hasOwn(item, "id")) {
+-    return undefined;
+-  }
+-  const id = item.id;
+-  // Authored env references and escapes differ from their resolved snapshot identities.
+-  if (
+-    typeof id !== "string" ||
+-    id.length === 0 ||
+-    id === REDACTED_SENTINEL ||
+-    containsEnvVarReference(id) ||
+-    id.includes("$${")
+-  ) {
+-    return undefined;
+-  }
+-  return id;
+-}
+-
+-function indexRedactedArrayItemsById(items: unknown[]): Map<string, RedactedArrayIdentity> {
+-  const itemsById = new Map<string, RedactedArrayIdentity>();
+-  for (const [index, item] of items.entries()) {
+-    const id = readRedactedArrayItemId(item);
+-    if (id === undefined) {
+-      continue;
+-    }
+-    const previous = itemsById.get(id);
+-    if (previous) {
+-      previous.count += 1;
+-    } else {
+-      itemsById.set(id, { item, index, count: 1 });
+-    }
+-  }
+-  return itemsById;
+-}
+-
+ function restoreRedactedValue(
+   incoming: unknown,
+   original: unknown,
+@@ -562,31 +522,9 @@ function restoreRedactedValue(
+     if (incoming.length < originalArray.length) {
+       log.warn(`Redacted config array key ${path} has been truncated`);
+     }
+-    const originalById = indexRedactedArrayItemsById(originalArray);
+-    const incomingById = indexRedactedArrayItemsById(incoming);
+-    const reservedOriginalIndexes = new Set<number>();
+-    for (const [id, incomingIdentity] of incomingById) {
+-      const originalIdentity = originalById.get(id);
+-      if (incomingIdentity.count === 1 && originalIdentity?.count === 1) {
+-        reservedOriginalIndexes.add(originalIdentity.index);
+-      }
+-    }
+-    const hasUniqueOriginalIdentity = Array.from(originalById.values()).some(
+-      (identity) => identity.count === 1,
+-    );
++    const matches = matchRedactedArrayItems(incoming, originalArray, containsEnvVarReference);
+     return incoming.map((item, index) => {
+-      const id = readRedactedArrayItemId(item);
+-      const originalIdentity = id === undefined ? undefined : originalById.get(id);
+-      const incomingIdentity = id === undefined ? undefined : incomingById.get(id);
+-      let originalItem: unknown;
+-      if (incomingIdentity?.count === 1 && originalIdentity?.count === 1) {
+-        originalItem = originalIdentity.item;
+-      } else if (
+-        !(incomingIdentity?.count === 1 && !originalIdentity && hasUniqueOriginalIdentity)
+-      ) {
+-        // Positional fallback must not reuse a secret already reserved for another identified entry.
+-        originalItem = reservedOriginalIndexes.has(index) ? undefined : originalArray[index];
+-      }
++      const originalItem = matches[index]?.originalItem;
+       return item === REDACTED_SENTINEL && (schemaMatched || heuristicSensitive)
+         ? originalItem
+         : restoreRedactedValue(item, originalItem, path, fallbackContext);
+diff --git a/src/config/redacted-array-match.ts b/src/config/redacted-array-match.ts
+new file mode 100644
+index 000000000..d023bb29d
+--- /dev/null
++++ b/src/config/redacted-array-match.ts
+@@ -0,0 +1,82 @@
++import { isRecord } from "@openclaw/normalization-core/record-coerce";
++import { REDACTED_SENTINEL } from "./redact-sentinel.js";
++
++type ArrayIdentity = { item: unknown; index: number; count: number };
++
++function readArrayItemId(
++  item: unknown,
++  hasEnvironmentReference: (id: string) => boolean,
++): string | undefined {
++  if (!isRecord(item) || !Object.hasOwn(item, "id")) {
++    return undefined;
++  }
++  const id = item.id;
++  // Authored env references and escapes differ from their resolved snapshot identities.
++  if (
++    typeof id !== "string" ||
++    id.length === 0 ||
++    id === REDACTED_SENTINEL ||
++    hasEnvironmentReference(id) ||
++    id.includes("$${")
++  ) {
++    return undefined;
++  }
++  return id;
++}
++
++function indexArrayItems(
++  items: unknown[],
++  hasEnvironmentReference: (id: string) => boolean,
++): Map<string, ArrayIdentity> {
++  const itemsById = new Map<string, ArrayIdentity>();
++  for (const [index, item] of items.entries()) {
++    const id = readArrayItemId(item, hasEnvironmentReference);
++    if (id === undefined) {
++      continue;
++    }
++    const previous = itemsById.get(id);
++    if (previous) {
++      previous.count += 1;
++    } else {
++      itemsById.set(id, { item, index, count: 1 });
++    }
++  }
++  return itemsById;
++}
++
++export function matchRedactedArrayItems(
++  incoming: unknown[],
++  original: unknown[],
++  hasEnvironmentReference: (id: string) => boolean,
++) {
++  const originalById = indexArrayItems(original, hasEnvironmentReference);
++  const incomingById = indexArrayItems(incoming, hasEnvironmentReference);
++  const reservedOriginalIndexes = new Set<number>();
++  for (const [id, incomingIdentity] of incomingById) {
++    const originalIdentity = originalById.get(id);
++    if (incomingIdentity.count === 1 && originalIdentity?.count === 1) {
++      reservedOriginalIndexes.add(originalIdentity.index);
++    }
++  }
++  const hasUniqueOriginalIdentity = Array.from(originalById.values()).some(
++    (identity) => identity.count === 1,
++  );
++  // The Form cannot rule out another match when a saved ID is hidden or duplicated.
++  const originalFullyIdentified = originalById.size === original.length;
++  return incoming.map((item, index) => {
++    const id = readArrayItemId(item, hasEnvironmentReference);
++    const originalIdentity = id === undefined ? undefined : originalById.get(id);
++    const incomingIdentity = id === undefined ? undefined : incomingById.get(id);
++    if (incomingIdentity?.count === 1 && originalIdentity?.count === 1) {
++      return { originalItem: originalIdentity.item, certain: originalFullyIdentified };
++    }
++    if (incomingIdentity?.count === 1 && !originalIdentity && hasUniqueOriginalIdentity) {
++      return { originalItem: undefined, certain: originalFullyIdentified };
++    }
++    // Positional fallback must not reuse a secret already reserved for another identified entry.
++    return {
++      originalItem: reservedOriginalIndexes.has(index) ? undefined : original[index],
++      certain: original.length === 0,
++    };
++  });
++}
+diff --git a/ui/src/i18n/locales/en-session-organization.ts b/ui/src/i18n/locales/en-session-organization.ts
+index aa87d909b..cdfa6b7b9 100644
+--- a/ui/src/i18n/locales/en-session-organization.ts
++++ b/ui/src/i18n/locales/en-session-organization.ts
+@@ -123,8 +123,23 @@ const enSessionOrganization = {
+     key: "Key",
+     label: "Label",
+     kind: "Kind",
++    kindLabel: "Session kind: {kind}",
++    kindNames: {
++      direct: "Direct",
++      group: "Group",
++      global: "Global",
++      cron: "Automation",
++      unknown: "Unknown",
++    },
+     updated: "Updated",
+     tokens: "Tokens",
++    rosterOverview: "Loaded roster",
++    rosterSessions: "Loaded sessions",
++    rosterLiveRuns: "Live runs",
++    rosterUnread: "Unread sessions",
++    rosterTokens: "Reported tokens",
++    rosterAtLeast: "At least {count}",
++    contextMeter: "Context usage: {used} of {limit} tokens ({percent}%)",
+     goal: sharedSessions.goal,
+     goalNote: "Goal note",
+     thinking: "Effort",
+diff --git a/ui/src/lib/config/config-draft-model.ts b/ui/src/lib/config/config-draft-model.ts
+index b3e4a61a1..9d628ea92 100644
+--- a/ui/src/lib/config/config-draft-model.ts
++++ b/ui/src/lib/config/config-draft-model.ts
+@@ -17,6 +17,7 @@ import {
+ } from "../config-form-utils.ts";
+ import { parseJson5Text, warmJson5 } from "../json5-runtime.ts";
+ import { configContentConflicts, replayConfigDraftEdits } from "./config-draft-replay.ts";
++import { discardStaleFormRedactions } from "./config-stale-redaction.ts";
+ import {
+   resolveAgentConfigEntryTarget,
+   resolveEditableSnapshotConfig,
+@@ -227,7 +228,22 @@ export function configFormForSubmit(state: RuntimeConfigState): Record<string, u
+     ? (coerceConfigFormValues(state.configForm, schema) as Record<string, unknown>)
+     : state.configForm;
+   // The draft original is include-resolved source; raw only describes the root file.
+-  return pruneEmptyConfigForm(form, state.configFormOriginal);
++  const original = state.configFormOriginal;
++  const pruned = pruneEmptyConfigForm(form, original);
++  const snapshot = state.configSnapshot;
++  const runtime = snapshot?.runtimeConfig ?? snapshot?.config;
++  if (
++    !state.configFormDirty ||
++    snapshot?.valid !== true ||
++    !snapshot.hash ||
++    snapshot.hash !== state.configDraftBaseHash ||
++    !original ||
++    !runtime
++  ) {
++    return pruned;
++  }
++  // Match the submitted row positions, after any empty entries have been pruned.
++  return discardStaleFormRedactions(pruned, original, runtime, state.configUiHints);
+ }
+ 
+ export type ConfigSubmittedDraft = {
+diff --git a/ui/src/lib/config/config-stale-redaction.test.ts b/ui/src/lib/config/config-stale-redaction.test.ts
+new file mode 100644
+index 000000000..09e3fe54d
+--- /dev/null
++++ b/ui/src/lib/config/config-stale-redaction.test.ts
+@@ -0,0 +1,110 @@
++// @vitest-environment node
++import { describe, expect, it, vi } from "vitest";
++import {
++  redactConfigObject,
++  restoreRedactedValues,
++} from "../../../../src/config/redact-snapshot.js";
++import type { ConfigUiHints } from "../../api/types.ts";
++import { REDACTED_SENTINEL } from "../config-form-utils.ts";
++import { serializeFormForSubmit } from "./config-draft-model.ts";
++import { configSnapshot } from "./config-snapshot.test-support.ts";
++import { discardStaleFormRedactions } from "./config-stale-redaction.ts";
++import { loadedConfig } from "./config-suite.test-support.ts";
++
++const hookHints: ConfigUiHints = { "hooks.mappings[].sessionKey": { sensitive: true } };
++
++describe("stale Form redactions", () => {
++  it("drops a renamed Hook row's marker while the Gateway restores a moved row's saved value", async () => {
++    const original = {
++      hooks: {
++        mappings: [
++          { id: "renamed", sessionKey: "synthetic-first-session" },
++          { id: "retained", sessionKey: "synthetic-second-session" },
++        ],
++      },
++    };
++    const saved = redactConfigObject(original, hookHints);
++    let snapshot = configSnapshot(saved);
++    const request = vi.fn(async (method: string, params?: unknown) => {
++      if (method === "config.get") {
++        return snapshot;
++      }
++      if (method === "config.schema") {
++        return { schema: { type: "object" }, uiHints: hookHints };
++      }
++      if (method === "config.set") {
++        const { raw, baseHash } = params as { raw: string; baseHash: string };
++        expect(baseHash).toBe(snapshot.hash);
++        const submitted = JSON.parse(raw);
++        expect(submitted.hooks.mappings).toEqual([
++          { id: "retained", sessionKey: REDACTED_SENTINEL },
++          { id: "new-name" },
++        ]);
++        expect(restoreRedactedValues(submitted, original, hookHints)).toEqual({
++          ok: true,
++          result: { hooks: { mappings: [original.hooks.mappings[1], { id: "new-name" }] } },
++        });
++        snapshot = configSnapshot(submitted, "hash-2");
++        return { config: submitted, hash: snapshot.hash };
++      }
++      return {};
++    });
++    const { runtimeConfig, state } = await loadedConfig(request);
++    await runtimeConfig.ensureSchemaLoaded();
++    runtimeConfig.patchForm(
++      ["hooks", "mappings"],
++      [saved.hooks.mappings[1], { id: "new-name", sessionKey: REDACTED_SENTINEL }],
++    );
++    const currentHash = state.configDraftBaseHash;
++    state.configDraftBaseHash = "retired-revision";
++    expect(JSON.parse(serializeFormForSubmit(state)).hooks.mappings[1].sessionKey).toBe(
++      REDACTED_SENTINEL,
++    );
++    state.configDraftBaseHash = currentHash;
++    await expect(runtimeConfig.save()).resolves.toBe(true);
++    expect(request.mock.calls.filter(([method]) => method === "config.set")).toHaveLength(1);
++
++    const raw = { hooks: { mappings: [{ id: "new-name", sessionKey: REDACTED_SENTINEL }] } };
++    const authored = `// Keep Raw exactly as written.\n${JSON.stringify(raw)}\n`;
++    runtimeConfig.setRaw(authored);
++    expect(serializeFormForSubmit(state)).toBe(authored);
++    expect(restoreRedactedValues(raw, original, hookHints)).toMatchObject({ ok: false });
++  });
++
++  it("leaves incomplete bindings, ambiguous rows and runtime-only saved paths for normal validation", () => {
++    const originalRef = { source: "file", provider: "original", id: REDACTED_SENTINEL };
++    const movedRef = { ...originalRef, provider: "different" };
++    const source = {
++      fallback: REDACTED_SENTINEL,
++      ref: originalRef,
++      rows: [
++        { id: "stable", secret: REDACTED_SENTINEL },
++        { id: REDACTED_SENTINEL, secret: REDACTED_SENTINEL },
++      ],
++      scalarList: [REDACTED_SENTINEL],
++    };
++    const runtime = { ...source, runtimeSecret: REDACTED_SENTINEL };
++    const form = {
++      fallback: { secret: REDACTED_SENTINEL },
++      ref: movedRef,
++      rows: [{ id: "unmatched", secret: REDACTED_SENTINEL }, source.rows[0]],
++      scalarList: [REDACTED_SENTINEL, REDACTED_SENTINEL],
++      runtimeSecret: REDACTED_SENTINEL,
++      label: REDACTED_SENTINEL,
++      newSecret: REDACTED_SENTINEL,
++      explicitValue: "explicit-synthetic-value",
++    };
++    const hints = {
++      "fallback.secret": { sensitive: true },
++      ref: { sensitive: true },
++      "rows[].secret": { sensitive: true },
++      "scalarList[]": { sensitive: true },
++      runtimeSecret: { sensitive: true },
++      newSecret: { sensitive: true },
++      explicitValue: { sensitive: true },
++    };
++    const { newSecret: _discarded, ...expected } = form;
++    expect(discardStaleFormRedactions(form, source, runtime, hints)).toEqual(expected);
++    expect(form.newSecret).toBe(REDACTED_SENTINEL);
++  });
++});
+diff --git a/ui/src/lib/config/config-stale-redaction.ts b/ui/src/lib/config/config-stale-redaction.ts
+new file mode 100644
+index 000000000..c3451f168
+--- /dev/null
++++ b/ui/src/lib/config/config-stale-redaction.ts
+@@ -0,0 +1,101 @@
++import { isRecord } from "@openclaw/normalization-core/record-coerce";
++import { isSecretRefShape } from "../../../../src/config/redact-snapshot.secret-ref.js";
++import { matchRedactedArrayItems } from "../../../../src/config/redacted-array-match.js";
++import type { ConfigUiHints } from "../../api/types.ts";
++import { isSecretConfigField, REDACTED_SENTINEL } from "../config-form-utils.ts";
++
++// The Form has only the redacted values and cannot resolve authored templates.
++const mayBeEnvironmentReference = (id: string) => id.includes("${");
++
++/** Drop only schema-marked placeholders whose absence is proven by both saved projections. */
++export function discardStaleFormRedactions(
++  form: Record<string, unknown>,
++  source: Record<string, unknown>,
++  runtime: Record<string, unknown>,
++  hints: ConfigUiHints,
++): Record<string, unknown> {
++  type Path = Array<string | number>;
++
++  function pruneValue(
++    value: unknown,
++    savedSource: unknown,
++    savedRuntime: unknown,
++    path: Path,
++  ): unknown {
++    if (Array.isArray(value)) {
++      if (
++        (savedSource !== undefined && !Array.isArray(savedSource)) ||
++        (savedRuntime !== undefined && !Array.isArray(savedRuntime))
++      ) {
++        return value;
++      }
++      const sourceMatches = matchRedactedArrayItems(
++        value,
++        savedSource ?? [],
++        mayBeEnvironmentReference,
++      );
++      const runtimeMatches =
++        savedSource === savedRuntime
++          ? sourceMatches
++          : matchRedactedArrayItems(value, savedRuntime ?? [], mayBeEnvironmentReference);
++      // A scalar array marker cannot be dropped without shifting positional ownership.
++      return value.map((item, index) => {
++        const sourceMatch = sourceMatches[index];
++        const runtimeMatch = runtimeMatches[index];
++        return sourceMatch?.certain && runtimeMatch?.certain
++          ? pruneValue(item, sourceMatch.originalItem, runtimeMatch.originalItem, [...path, index])
++          : item;
++      });
++    }
++    if (
++      !isRecord(value) ||
++      isSecretRefShape(value) ||
++      (savedSource !== undefined && (!isRecord(savedSource) || isSecretRefShape(savedSource))) ||
++      (savedRuntime !== undefined && (!isRecord(savedRuntime) || isSecretRefShape(savedRuntime)))
++    ) {
++      // Keep SecretRef bindings and uninspectable saved values for the Gateway's checks.
++      return value;
++    }
++    return pruneRecord(value, savedSource, savedRuntime, path);
++  }
++
++  function pruneRecord(
++    record: Record<string, unknown>,
++    savedSource: Record<string, unknown> | undefined,
++    savedRuntime: Record<string, unknown> | undefined,
++    path: Path,
++  ): Record<string, unknown> {
++    return Object.fromEntries(
++      Object.entries(record).flatMap(([key, value]) => {
++        // A hidden prototype-named key or a malformed reference ID isn't proof of absence.
++        if (key === "__proto__" || key === "id") {
++          return [[key, value]];
++        }
++        const sourceHasKey = savedSource !== undefined && Object.hasOwn(savedSource, key);
++        const runtimeHasKey = savedRuntime !== undefined && Object.hasOwn(savedRuntime, key);
++        const nextPath = [...path, key];
++        if (
++          value === REDACTED_SENTINEL &&
++          !sourceHasKey &&
++          !runtimeHasKey &&
++          isSecretConfigField(nextPath, hints)
++        ) {
++          return [];
++        }
++        return [
++          [
++            key,
++            pruneValue(
++              value,
++              sourceHasKey ? savedSource[key] : undefined,
++              runtimeHasKey ? savedRuntime[key] : undefined,
++              nextPath,
++            ),
++          ],
++        ];
++      }),
++    );
++  }
++
++  return pruneRecord(form, source, runtime, []);
++}
+diff --git a/ui/src/pages/sessions/session-row.tsx b/ui/src/pages/sessions/session-row.tsx
+index 812dcbf45..87fe00b7c 100644
+--- a/ui/src/pages/sessions/session-row.tsx
++++ b/ui/src/pages/sessions/session-row.tsx
+@@ -1,3 +1,4 @@
++import { asNonNegativeFiniteNumber } from "@openclaw/normalization-core/number-coercion";
+ import {
+   normalizeFastMode,
+   normalizeOptionalString,
+@@ -11,9 +12,11 @@ import {
+ } from "../../../../src/shared/session-goal-display.js";
+ import type { AgentIdentityResult, GatewaySessionRow, SessionRunStatus } from "../../api/types.ts";
+ import { AgentRowChip } from "../../components/agent-row-chip.tsx";
++import { CapacityMeter } from "../../components/solid/capacity-meter.tsx";
+ import { Checkbox } from "../../components/solid/checkbox.tsx";
+ import { IconButton, ROW_GLYPH_STROKE } from "../../components/solid/icon-button.tsx";
+-import { sessionIconMask } from "../../components/solid/icon.tsx";
++import { sessionIconMask, type IconName } from "../../components/solid/icon.tsx";
++import { SessionGlyph } from "../../components/solid/session-presentation.tsx";
+ import { SettingsStatus } from "../../components/solid/settings-ui.tsx";
+ import {
+   formatThinkingOverrideLabel,
+@@ -22,14 +25,15 @@ import {
+ } from "../../lib/chat/thinking.ts";
+ import { formatDurationCompact } from "../../lib/format-duration.ts";
+ import { formatUiError } from "../../lib/format-error.ts";
+-import { formatRelativeTimestamp } from "../../lib/format.ts";
++import { formatNumber, formatRelativeTimestamp } from "../../lib/format.ts";
+ import { handleContextMenuEvent } from "../../lib/keyboard-shortcuts.ts";
+ import { handleNavigationClick } from "../../lib/navigation-click.ts";
+ import { formatSessionTokens } from "../../lib/presenter.ts";
+-import { t } from "../../lib/reactive/i18n.ts";
++import { getLocale, t } from "../../lib/reactive/i18n.ts";
+ import { liveValue as createLiveValue } from "../../lib/reactive/live-value.ts";
+ import { resolveSessionDisplayKind, resolveSessionDisplayName } from "../../lib/session-display.ts";
+ import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
++import { resolveSessionContextLimit } from "../../lib/sessions/context-budget.ts";
+ import { SESSION_DRAG_MIME } from "../../lib/sessions/drag.ts";
+ import {
+   resolveSessionPreferredFace,
+@@ -53,7 +57,45 @@ const SESSION_RUN_STATUS_LABELS = {
+   timeout: "sessionsView.statusTimeout",
+ } as const satisfies Record<SessionRunStatus, string>;
+ 
+-function SessionStatusBadge(props: { row: GatewaySessionRow }) {
++const SESSION_KIND_ICONS = {
++  direct: "messageSquare",
++  group: "users",
++  global: "globe",
++  cron: "clock",
++  unknown: "circleQuestionMark",
++} as const satisfies Record<ReturnType<typeof resolveSessionDisplayKind>, IconName>;
++
++function SessionKindGlyph(props: { row: GatewaySessionRow }) {
++  const kind = createMemo(() =>
++    props.row.kind === "unknown" ? "unknown" : resolveSessionDisplayKind(props.row),
++  );
++  return (
++    <span
++      class="session-kind-glyph"
++      role="img"
++      data-session-kind={kind()}
++      aria-label={t("sessionsView.kindLabel", { kind: t(`sessionsView.kindNames.${kind()}`) })}
++    >
++      <SessionGlyph
++        running={false}
++        content={
++          <i
++            class="session-css-icon"
++            aria-hidden="true"
++            style={{ "mask-image": sessionIconMask(SESSION_KIND_ICONS[kind()], 1.75) }}
++          />
++        }
++        badge={
++          <Show when={isSessionRunStateActive(props.row)}>
++            <span class="session-glyph__badge session-kind-glyph__live" aria-hidden="true" />
++          </Show>
++        }
++      />
++    </span>
++  );
++}
++
++function SessionStatusBadge(props: { row: GatewaySessionRow; describe?: boolean }) {
+   const active = () => isSessionRunStateActive(props.row);
+   const idle = () =>
+     props.row.hasActiveRun === false && (!props.row.status || props.row.status === "running");
+@@ -79,13 +121,60 @@ function SessionStatusBadge(props: { row: GatewaySessionRow }) {
+             ? "muted"
+             : "danger";
+   const detail = () => `${t("sessionsView.status")}: ${label()}`;
++  const Badge = () => <SettingsStatus kind={kind()} label={label()} />;
+   // The tooltip needs a focusable trigger for keyboard access.
+   return (
+-    <openclaw-tooltip prop:content={detail()}>
+-      <span tabindex="0" aria-label={detail()}>
+-        <SettingsStatus kind={kind()} label={label()} />
++    <Show when={props.describe} fallback={<Badge />}>
++      <openclaw-tooltip prop:content={detail()}>
++        <span tabindex="0" aria-label={detail()}>
++          <Badge />
++        </span>
++      </openclaw-tooltip>
++    </Show>
++  );
++}
++
++function SessionTokenUsage(props: { row: GatewaySessionRow; showLabel?: boolean }) {
++  const used = createMemo(() => asNonNegativeFiniteNumber(props.row.totalTokens));
++  const limit = createMemo(() => resolveSessionContextLimit(props.row).tokens);
++  const stale = () => props.row.totalTokensFresh === false;
++  const number = (count: number) => {
++    getLocale();
++    return formatNumber(count);
++  };
++  const usedLabel = () => {
++    const count = used();
++    return count === undefined ? t("common.na") : `${stale() ? "~" : ""}${number(count)}`;
++  };
++  const usage = createMemo(() => {
++    const count = used();
++    const context = limit();
++    return count !== undefined && Number.isFinite(context) && context > 0
++      ? { context, percent: Math.min(100, (count / context) * 100) }
++      : null;
++  });
++  return (
++    <span class="session-token-usage">
++      <span>
++        {props.showLabel ? `${t("sessionsView.tokens")} ` : ""}
++        {usedLabel()}
++        {usage() ? ` / ${number(limit())}` : ""}
+       </span>
+-    </openclaw-tooltip>
++      <Show when={usage()}>
++        {(measure) => (
++          <CapacityMeter
++            mode="continuous"
++            percent={measure().percent}
++            tone={stale() ? "stale" : "accent"}
++            label={t("sessionsView.contextMeter", {
++              used: usedLabel(),
++              limit: number(measure().context),
++              percent: number(Math.round(measure().percent)),
++            })}
++          />
++        )}
++      </Show>
++    </span>
+   );
+ }
+ 
+@@ -195,7 +284,11 @@ function sessionDetailItems(
+ }
+ 
+ export function sessionsTableColumnCount(options: SessionsProps): number {
+-  return 4 + Number(options.allAgentsScope) + Number(options.groupBy === "category");
++  return (
++    (options.phoneLayout ? 3 : 6) +
++    Number(options.allAgentsScope) +
++    Number(options.groupBy === "category")
++  );
+ }
+ 
+ function isRowControlTarget(target: EventTarget | null): boolean {
+@@ -349,6 +442,7 @@ export function SessionRows(props: SessionsProps & { row: GatewaySessionRow; row
+           {props.phoneLayout ? (
+             <div class="session-list-cell">
+               <span class="session-list-cell__title">
++                <SessionKindGlyph row={row()} />
+                 {unreadDot()}
+                 <RowLink text={listTitle()} />
+               </span>
+@@ -357,12 +451,19 @@ export function SessionRows(props: SessionsProps & { row: GatewaySessionRow; row
+                 <span aria-hidden="true">·</span>
+                 <span class="session-list-cell__updated">{updated()}</span>
+               </span>
++              <span class="session-list-cell__facts">
++                <SessionStatusBadge row={row()} />
++                <Show when={asNonNegativeFiniteNumber(row().totalTokens) !== undefined}>
++                  <SessionTokenUsage row={row()} showLabel />
++                </Show>
++              </span>
+             </div>
+           ) : (
+             <div
+               class={["session-key-cell", { mono: primaryTitle() === row().key }]}
+               data-tooltip={keyCellTitle()}
+             >
++              <SessionKindGlyph row={row()} />
+               <div class="session-key-cell__text">
+                 <span class="session-key-cell__primary">
+                   {unreadDot()}
+@@ -383,7 +484,15 @@ export function SessionRows(props: SessionsProps & { row: GatewaySessionRow; row
+           </td>
+         ) : undefined}
+         {categoryMode() ? <CategoryCell {...props} row={row()} /> : undefined}
+-        {props.phoneLayout ? undefined : <td>{updated()}</td>}
++        <Show when={!props.phoneLayout}>
++          <td class="session-status-cell">
++            <SessionStatusBadge row={row()} />
++          </td>
++          <td class="session-token-cell">
++            <SessionTokenUsage row={row()} />
++          </td>
++          <td>{updated()}</td>
++        </Show>
+         <td class="session-actions-cell">
+           <div class="session-actions">
+             <IconButton
+@@ -597,7 +706,7 @@ export function SessionRows(props: SessionsProps & { row: GatewaySessionRow; row
+                 ) : undefined}
+               </div>
+               <div class="session-details-panel__badges">
+-                <SessionStatusBadge row={row()} /> <SessionGoalStatus goal={row().goal} />
++                <SessionStatusBadge row={row()} describe /> <SessionGoalStatus goal={row().goal} />
+                 <span class={kindClass()}>{resolveSessionDisplayKind(row())}</span>
+               </div>
+             </div>
+diff --git a/ui/src/pages/sessions/view.test.ts b/ui/src/pages/sessions/view.test.ts
+index 6aef2d113..adfe2c0a0 100644
+--- a/ui/src/pages/sessions/view.test.ts
++++ b/ui/src/pages/sessions/view.test.ts
+@@ -182,14 +182,14 @@ describe("sessions view", () => {
+       let columnCount = 0;
+       for (const allAgentsScope of [true, false]) {
+         renderView(result, { ...sharedProps, allAgentsScope });
+-        columnCount = 4 + Number(allAgentsScope) + Number(categoryGrouping);
++        columnCount = 6 + Number(allAgentsScope) + Number(categoryGrouping);
+         expect(queryAll("thead th")).toHaveLength(columnCount);
+         if (!categoryGrouping) {
+           expectTexts(
+             "thead th",
+             allAgentsScope
+-              ? ["", "Session", "Agent", "Updated", "Actions"]
+-              : ["", "Session", "Updated", "Actions"],
++              ? ["", "Session", "Agent", "Status", "Tokens", "Updated", "Actions"]
++              : ["", "Session", "Status", "Tokens", "Updated", "Actions"],
+           );
+         }
+         expect(queryAll(".session-data-row .session-agent-col")).toHaveLength(
+@@ -481,7 +481,7 @@ describe("sessions view", () => {
+     row!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+ 
+     expect(onToggleDetails).toHaveBeenCalledWith("agent:main:main");
+-    expect(query(".session-token-cell")).toBeNull();
++    expect(query(".session-token-cell .session-context-meter")).not.toBeNull();
+   });
+ 
+   it("renders expanded session details without checkpoint actions", async () => {
+@@ -547,15 +547,118 @@ describe("sessions view", () => {
+       ],
+       { expandedSessionKey: "agent:main:cron:live" },
+     );
+-    expect(
+-      queryAll(
+-        ".session-data-row .settings-status, .settings-count, .sessions-heading-fact, .session-data-row .session-avatar",
+-      ),
+-    ).toHaveLength(0);
++    expectTexts(".session-data-row .session-status-cell", ["Queued", "Idle"]);
++    expect(queryAll(".session-data-row .settings-status__dot")).toHaveLength(2);
+     expect(text(".session-details-panel__badges")).toContain("Queued");
+     expect(text(".session-kind--cron")).toBe("cron");
+   });
+ 
++  it("summarizes the loaded filtered roster across pages with honest partial totals", async () => {
++    const result = buildMultiResult([
++      createRow("agent:main:known", {
++        status: "running",
++        activeRunIds: ["run-one", "run-two", "run-two"],
++        unread: true,
++        totalTokens: 200,
++      }),
++      createRow("agent:main:unquantified", { hasActiveRun: true, totalTokens: 100 }),
++      createRow("agent:main:archive", { archived: true, unread: true }),
++    ]);
++    await renderSettled(
++      { ...result, count: 900, hasMore: true },
++      { pageSize: 1, statusFilter: "all" },
++    );
++    expect(queryAll(".session-data-row")).toHaveLength(1);
++    expectTexts(".sessions-overview-stats dt", [
++      "Loaded sessions",
++      "Live runs",
++      "Unread sessions",
++      "Reported tokens",
++      "Archived",
++    ]);
++    expectTexts(".sessions-overview-stats dd", ["3", "At least 3", "2", "300", "1"]);
++
++    await renderSettled([createRow("agent:main:idle", { hasActiveRun: false, status: "running" })]);
++    expectTexts(".sessions-overview-stats dd", ["1", "0", "0", "n/a"]);
++  });
++
++  it("shows a token count without a meter unless the row also reports a context limit", async () => {
++    await renderSettled([
++      createRow("agent:main:fresh", { updatedAt: 4, totalTokens: 300, contextTokens: 600 }),
++      createRow("agent:main:stale", {
++        updatedAt: 3,
++        totalTokens: 500,
++        contextTokens: 400,
++        totalTokensFresh: false,
++      }),
++      createRow("agent:main:total", { updatedAt: 2, totalTokens: 0 }),
++      createRow("agent:main:limit", { updatedAt: 1, contextTokens: 300 }),
++    ]);
++    expectTexts(".session-token-cell", ["300 / 600", "~500 / 400", "0", "n/a"]);
++    const meters = queryAll<HTMLElement>(".session-token-cell .session-context-meter");
++    expect(meters).toHaveLength(2);
++    expect(meters[0]?.getAttribute("aria-label")).toBe("Context usage: 300 of 600 tokens (50%)");
++    expect(meters[1]?.classList.contains("session-context-meter--stale")).toBe(true);
++    expect(meters[1]?.querySelector<HTMLElement>(".session-context-meter__fill")?.style.width).toBe(
++      "100%",
++    );
++  });
++
++  it("labels the kind glyph and marks only live rows, including an explicitly unknown kind", async () => {
++    const rows = [
++      createRow("agent:main:direct", { updatedAt: 5, status: "running" }),
++      createRow("agent:main:group", {
++        updatedAt: 4,
++        kind: "group",
++        status: "done",
++        hasActiveRun: true,
++      }),
++      createRow("agent:main:cron:scheduled", { updatedAt: 3, status: "queued" }),
++      createRow("global", { updatedAt: 2, kind: "global" }),
++      createRow("agent:main:cron:unclassified", {
++        updatedAt: 1,
++        kind: "unknown",
++        hasActiveRun: true,
++      }),
++    ];
++    await renderSettled(rows);
++
++    const glyphs = [...queryAll<HTMLElement>(".session-data-row .session-kind-glyph")];
++    expect(glyphs.map((glyph) => glyph.getAttribute("aria-label"))).toEqual([
++      "Session kind: Direct",
++      "Session kind: Group",
++      "Session kind: Automation",
++      "Session kind: Global",
++      "Session kind: Unknown",
++    ]);
++    expect(
++      glyphs.every((glyph) => glyph.getAttribute("role") === "img" && glyph.tabIndex < 0),
++    ).toBe(true);
++    expect(
++      glyphs.map((glyph) => Boolean(glyph.querySelector(".session-kind-glyph__live"))),
++    ).toEqual([true, false, true, false, true]);
++    expect(glyphs.at(-1)?.dataset.sessionKind).toBe("unknown");
++    expect(queryAll(".session-kind-glyph .session-glyph__ring")).toHaveLength(0);
++    expectTexts(".session-data-row .session-status-cell", [
++      "Live",
++      "Done",
++      "Queued",
++      "Unknown",
++      "Live",
++    ]);
++
++    await renderSettled(
++      rows.map((row, index): SessionRow => (index === 0 ? { ...row, status: "done" } : row)),
++    );
++    const directGlyph = expectDefined(
++      query('.session-data-row .session-kind-glyph[data-session-kind="direct"]'),
++      "direct session glyph after settlement",
++    );
++    expect(directGlyph.querySelector(".session-kind-glyph__live")).toBeNull();
++    expect(directGlyph.getAttribute("aria-label")).toBe("Session kind: Direct");
++    expect(queryAll(".session-data-row .session-kind-glyph__live")).toHaveLength(2);
++  });
++
+   it("keeps session selects stable and deselects only the current page", async () => {
+     const initial = buildResult(
+       mainSession({ fastMode: true, verboseLevel: "full", reasoningLevel: "custom-mode" }),
+@@ -887,6 +990,24 @@ describe("sessions view at phone width", () => {
+     expect(onSearchChange).toHaveBeenCalledWith("alp");
+   });
+ 
++  it("keeps phone status and token evidence within the session cell", async () => {
++    await renderSettled(mainSession({ status: "running", totalTokens: 10, contextTokens: 20 }), {
++      allAgentsScope: false,
++      expandedSessionKey: "agent:main:main",
++    });
++    flush();
++    expect(queryAll("thead th")).toHaveLength(3);
++    expect(queryAll(".session-data-row > td")).toHaveLength(3);
++    expect(attr(".session-details-row td", "colspan")).toBe("3");
++    expect(attr(".session-list-cell__title .session-kind-glyph", "aria-label")).toBe(
++      "Session kind: Direct",
++    );
++    expect(query(".session-list-cell__title .session-kind-glyph__live")).not.toBeNull();
++    expect(text(".session-list-cell__facts .settings-status")).toBe("Live");
++    expect(text(".session-list-cell__facts .session-token-usage")).toBe("Tokens 10 / 20");
++    expect(query(".session-list-cell__facts .session-context-meter")).not.toBeNull();
++  });
++
+   it("sorts from the filter and shows a changed sort on the trigger", async () => {
+     const onSortChange = vi.fn();
+     document.body.append(container);
+diff --git a/ui/src/pages/sessions/view.tsx b/ui/src/pages/sessions/view.tsx
+index 062dacaa9..2bddb14fe 100644
+--- a/ui/src/pages/sessions/view.tsx
++++ b/ui/src/pages/sessions/view.tsx
+@@ -1,6 +1,10 @@
+-import { parseStrictPositiveInteger } from "@openclaw/normalization-core/number-coercion";
++import {
++  asNonNegativeFiniteNumber,
++  parseStrictPositiveInteger,
++} from "@openclaw/normalization-core/number-coercion";
+ import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
+ import { createDeferred, createMemo, Errored, isPending, Loading, Repeat, Show } from "solid-js";
++import type { GatewaySessionRow } from "../../api/types.ts";
+ import { Checkbox } from "../../components/solid/checkbox.tsx";
+ import { Icon } from "../../components/solid/icon.tsx";
+ import { ContextNewSessionAction } from "../../components/solid/new-session-link.tsx";
+@@ -12,10 +16,13 @@ import {
+   SettingsStatus,
+ } from "../../components/solid/settings-ui.tsx";
+ import { registerSessionMenuEnglish } from "../../i18n/locales/en-session-menu.ts";
++import { registerSessionOrganizationEnglish } from "../../i18n/locales/en-session-organization.ts";
+ import { formatUiError } from "../../lib/format-error.ts";
++import { formatNumber } from "../../lib/format.ts";
+ import { useOptionalApplication } from "../../lib/reactive/context.ts";
+-import { t } from "../../lib/reactive/i18n.ts";
++import { getLocale, t } from "../../lib/reactive/i18n.ts";
+ import { createMediaQuery } from "../../lib/reactive/platform.ts";
++import { isSessionRunStateActive } from "../../lib/session-run-state.ts";
+ import { groupSessionRows } from "../../lib/sessions/grouping.ts";
+ import { sessionsTableColumnCount } from "./session-row.tsx";
+ import { SessionWindow, type SessionEntry } from "./session-window.tsx";
+@@ -25,6 +32,7 @@ import "../../styles/sessions.css";
+ import type { SessionsProps } from "./view-types.ts";
+ 
+ registerSessionMenuEnglish();
++registerSessionOrganizationEnglish();
+ 
+ const PAGE_SIZES = [10, 25, 50, 100] as const;
+ 
+@@ -60,6 +68,78 @@ function SkeletonRows(props: { columnCount: number }) {
+   );
+ }
+ 
++function SessionRosterOverview(props: {
++  rows: readonly GatewaySessionRow[];
++  loaded: boolean;
++  showArchived: boolean;
++}) {
++  const summary = createMemo(() => {
++    const runIds = new Set<string>();
++    let uncountedLiveSessions = 0;
++    let unread = 0;
++    let archived = 0;
++    let tokens: number | null = null;
++    for (const row of props.rows) {
++      if (isSessionRunStateActive(row)) {
++        if (row.activeRunIds?.length) {
++          for (const runId of row.activeRunIds) {
++            runIds.add(runId);
++          }
++        } else {
++          uncountedLiveSessions += 1;
++        }
++      }
++      unread += Number(row.unread === true);
++      archived += Number(row.archived === true);
++      const reported = asNonNegativeFiniteNumber(row.totalTokens);
++      if (reported !== undefined) {
++        tokens = (tokens ?? 0) + reported;
++      }
++    }
++    return {
++      runs: runIds.size + uncountedLiveSessions,
++      uncountedLiveSessions,
++      unread,
++      archived,
++      tokens,
++    };
++  });
++  const value = (count: number | null) => {
++    getLocale();
++    return props.loaded && count !== null ? formatNumber(count) : t("common.na");
++  };
++  const liveRuns = () =>
++    props.loaded && summary().uncountedLiveSessions > 0
++      ? t("sessionsView.rosterAtLeast", { count: value(summary().runs) })
++      : value(summary().runs);
++  return (
++    <dl class="sessions-overview-stats" aria-label={t("sessionsView.rosterOverview")}>
++      <div>
++        <dt>{t("sessionsView.rosterSessions")}</dt>
++        <dd>{value(props.rows.length)}</dd>
++      </div>
++      <div>
++        <dt>{t("sessionsView.rosterLiveRuns")}</dt>
++        <dd>{liveRuns()}</dd>
++      </div>
++      <div>
++        <dt>{t("sessionsView.rosterUnread")}</dt>
++        <dd>{value(summary().unread)}</dd>
++      </div>
++      <div>
++        <dt>{t("sessionsView.rosterTokens")}</dt>
++        <dd>{value(summary().tokens)}</dd>
++      </div>
++      <Show when={props.showArchived}>
++        <div>
++          <dt>{t("sessionsView.archived")}</dt>
++          <dd>{value(summary().archived)}</dd>
++        </div>
++      </Show>
++    </dl>
++  );
++}
++
+ export function SessionsView(props: SessionsProps) {
+   const application = useOptionalApplication();
+   const phoneLayout = createMediaQuery(
+@@ -171,6 +251,11 @@ export function SessionsView(props: SessionsProps) {
+           </>
+         }
+       >
++        <SessionRosterOverview
++          rows={rows()}
++          loaded={props.result !== null}
++          showArchived={props.statusFilter !== "active"}
++        />
+         <Show when={props.transcriptSearch !== null}>
+           <TranscriptSearchResults {...props} readSearch={transcriptSearch} />
+         </Show>
+@@ -381,7 +466,11 @@ function SessionsTable(props: SessionsProps & { readRoster: () => RosterOutcome
+                 <th class="session-agent-col">{t("sessionsView.agent")}</th>
+               ) : undefined}
+               {props.groupBy === "category" ? <th>{t("sessionsView.group")}</th> : undefined}
+-              <SortHeader {...props} column="updated" label={t("sessionsView.updated")} />
++              <Show when={!props.phoneLayout}>
++                <th>{t("sessionsView.status")}</th>
++                <th>{t("sessionsView.tokens")}</th>
++                <SortHeader {...props} column="updated" label={t("sessionsView.updated")} />
++              </Show>
+               <th class="session-actions-col">
+                 <span class="sr-only">{t("sessionsView.actions")}</span>
+               </th>
+diff --git a/ui/src/styles/sessions.css b/ui/src/styles/sessions.css
+index 15d1e583f..93a823138 100644
+--- a/ui/src/styles/sessions.css
++++ b/ui/src/styles/sessions.css
+@@ -489,6 +489,38 @@
+   white-space: nowrap;
+ }
+ 
++.sessions-overview-stats {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
++  gap: var(--space-2);
++  margin-block: 0 var(--space-3);
++}
++
++.sessions-overview-stats > div {
++  min-width: 0;
++  padding: var(--space-2) var(--space-3);
++  border: 1px solid var(--border);
++  border-radius: var(--radius-sm);
++}
++
++.sessions-overview-stats dt {
++  color: var(--muted);
++  font-size: var(--control-ui-text-xs);
++}
++
++.sessions-overview-stats dd {
++  margin: 0;
++  font-size: var(--control-ui-text-md);
++  font-variant-numeric: tabular-nums;
++  font-weight: 600;
++}
++
++.session-token-usage {
++  display: inline-grid;
++  gap: var(--space-1);
++  font-variant-numeric: tabular-nums;
++}
++
+ .sessions-table {
+   min-width: 520px;
+ }
+@@ -550,10 +582,22 @@
+ 
+ .session-key-cell {
+   display: flex;
++  gap: var(--space-1);
+   align-items: center;
+   min-width: 0;
+ }
+ 
++.session-kind-glyph {
++  display: inline-flex;
++  flex: none;
++  color: var(--muted);
++}
++
++.session-kind-glyph__live {
++  color: var(--accent);
++  box-shadow: 0 0 0 1.5px var(--data-table-row-bg, var(--card));
++}
++
+ .sessions-table .session-agent-col {
+   width: 170px;
+   max-width: 170px;
+@@ -1140,7 +1184,7 @@ select.session-group-select {
+     order: 1;
+   }
+ 
+-  .session-list-cell__title > :not(.session-unread-dot) {
++  .session-list-cell__title > :not(.session-unread-dot, .session-kind-glyph) {
+     min-width: 0;
+     overflow: hidden;
+     text-overflow: ellipsis;
+@@ -1189,6 +1233,14 @@ select.session-group-select {
+     flex: none;
+   }
+ 
++  .session-list-cell__facts {
++    display: flex;
++    flex-wrap: wrap;
++    gap: var(--space-1) var(--space-2);
++    align-items: center;
++    font-size: var(--control-ui-text-xs);
++  }
++
+   openclaw-sessions-page .data-table-bulk-bar {
+     flex-wrap: wrap;
+   }

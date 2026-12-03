@@ -1,15 +1,15 @@
-name: ChainChat Settings and Devices browser qualification
+name: ChainChat Threads and Form redaction browser qualification
 
 on:
   push:
-    branches: [codex-validation-native-settings-device-2dfbcf23]
+    branches: [codex-validation-native-roster-redaction-bc1585be]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-settings-device-2dfbcf23'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-roster-redaction-bc1585be'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     env:
@@ -47,11 +47,11 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 2dfbcf23b38307041798cffba634f629fd7076c0
+          test "$(git rev-parse HEAD)" = bc1585beec02a55ec8fa0090ea976da0060c4c7d
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify the bundled Settings and Devices flows
+      - name: Verify the bundled Threads and Form redaction flows
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \
