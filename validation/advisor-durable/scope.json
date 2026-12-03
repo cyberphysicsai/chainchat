@@ -1,0 +1,28 @@
+{
+  "base": "c8fb7d547db1af6a2669e4ff816e52f1915c64d6",
+  "candidate": "16ad011211f3f058afc3ee740d2606f60cebf378",
+  "tree": "db7da1c3dd5b07479b31a34e7659d5d73b9dc13f",
+  "bundleSha256": "eee14728c007338759bdcb1214624d4246d6b39cfa45a449c5639ffad30bd2b7",
+  "files": {
+    "extensions/advisor/index.test.ts": {
+      "blob": "ee5fb59024c61bd8bdf9504192326d332552ca72",
+      "sha256": "e67d61e73017d9a394a296db0bfbda9e40e9f186b76731ed1a78dc81b0fc7e23"
+    },
+    "extensions/advisor/index.ts": {
+      "blob": "38e448d43a109a6b64a9cc463cc1c1bbc3b2dc79",
+      "sha256": "f2736658013fa0804fb0afc4d0c6b856d3f4ca797c4a971d6b4fe7890219aeb1"
+    },
+    "src/agents/embedded-agent-subscribe.handlers.tools.completion.ts": {
+      "blob": "2d3a61437b4df7ab5bc6f5c8dad4c9caf355ba59",
+      "sha256": "4bb62c624c006647a9ea7e213ba9073b388a91a661c328a7d7bae829a67b8307"
+    },
+    "src/agents/session-tool-result-guard.transcript-events.test.ts": {
+      "blob": "9a6006dd9d2af7ddef677eb0338f3630d2a668eb",
+      "sha256": "016e08cd2d780ecd970655bf9831711671d7bf9adc88d0171a0cd5d251a5108d"
+    },
+    "src/agents/session-tool-result-guard.ts": {
+      "blob": "36284a32520d37226cea1ca288859838f3aceece",
+      "sha256": "a0d0d5d8d7d28dfd6085b2d16901dfcf8db584641cc43cc952813c9ee4186a05"
+    }
+  }
+}
