@@ -63,11 +63,44 @@ let browser;
 let client;
 let stage = 'reserve-owned-loopback-and-configure';
 let guardRejected = false;
+const guardDenials = [];
 let gatewayError = false;
 let gatewayFailureKind;
 const calls = [];
 const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'chat.history']);
 const mark = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
+const denialKinds = {
+  reason: ['unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'unexpected-tcp-connection'],
+  operation: ['listen', 'connect'],
+  kind: ['broker-pipe', 'other-pipe', 'ipv4-loopback', 'ipv6-loopback', 'localhost', 'other-address', 'unspecified'],
+  portClass: ['fixture-port', 'ephemeral', 'other-port', 'unspecified'],
+  actor: ['gateway-cli', 'spawn-broker', 'other'],
+  shape: ['options', 'positional', 'other'],
+};
+function collectGuardDenial(line) {
+  const marker = 'CHAINCHAT_FIXTURE_NETWORK_BLOCKED ';
+  const start = line.indexOf(marker);
+  if (start < 0) return;
+  guardRejected = true;
+  if (guardDenials.length >= 4) return;
+  const encoded = line.slice(start + marker.length);
+  if (encoded.length > 1200) return;
+  let received;
+  try { received = JSON.parse(encoded); } catch { return; }
+  if (received == null || typeof received !== 'object') return;
+  const typed = {};
+  for (const [key, values] of Object.entries(denialKinds)) {
+    if (!values.includes(received[key])) return;
+    typed[key] = received[key];
+  }
+  typed.frames = (Array.isArray(received.frames) ? received.frames : []).slice(0, 3).flatMap(frame =>
+    frame && typeof frame.name === 'string' && /^[a-zA-Z0-9_.-]{1,96}\.(?:mjs|js)$/u.test(frame.name) &&
+      Number.isInteger(frame.line) && frame.line > 0 && frame.line < 10_000_000 &&
+      Number.isInteger(frame.column) && frame.column > 0 && frame.column < 10_000_000
+      ? [{ name: frame.name, line: frame.line, column: frame.column }] : []);
+  guardDenials.push(typed);
+  mark('fixture-network-guard-denial', typed);
+}
 async function waitFor(predicate, milliseconds = 30_000) {
   const deadline = performance.now() + milliseconds;
   while (performance.now() < deadline) {
@@ -116,12 +149,16 @@ try {
   });
   gateway.on('error', () => { gatewayError = true; });
   for (const stream of [gateway.stdout, gateway.stderr]) {
-    stream.on('data', bytes => {
-      const chunk = bytes.toString();
-      guardRejected ||= chunk.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED');
+    let pendingLine = '';
+    stream.setEncoding('utf8');
+    stream.on('data', chunk => {
+      const lines = (pendingLine + chunk).split(/\r?\n/u);
+      pendingLine = lines.pop().slice(-2_048);
+      for (const line of lines) collectGuardDenial(line);
       if (/invalid config|configuration is invalid|unknown configuration/iu.test(chunk)) gatewayFailureKind = 'config';
       if (/heap out of memory|allocation failed/iu.test(chunk)) gatewayFailureKind = 'memory';
     });
+    stream.on('end', () => collectGuardDenial(pendingLine));
   }
   await waitFor(() => fetch(origin + '/readyz', {
     signal: AbortSignal.timeout(600), redirect: 'error',
@@ -298,7 +335,7 @@ try {
     realGateway: true, packagedControlUi: true, savedPrefixMessages: 2, branchOnlyMessages: 1,
     renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0 });
 } catch (error) {
-  mark('threads-fork-stopped', { stage, gatewayError, guardRejected, gatewayFailureKind,
+  mark('threads-fork-stopped', { stage, gatewayError, guardRejected, guardDenials, gatewayFailureKind,
     kind: error?.code === 'ERR_ASSERTION' ? 'assertion' : error?.name === 'TimeoutError' ? 'timeout' : 'runtime',
     hello: UI.hello, pageErrors: UI.pageErrors, blocked: UI.blocked,
     createReplies: calls.filter(call => call.method === 'sessions.create').length });
