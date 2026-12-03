@@ -33,7 +33,7 @@ function Assert-Hash([string]$Name, [string]$Expected) {
 }
 
 $tmp = (Get-PlainPath $env:RUNNER_TEMP).TrimEnd('\')
-$installRoot = Get-PlainPath (Join-Path $tmp 'cc-gpt-live-install')
+$installRoot = Get-PlainPath (Join-Path $tmp 'cc-l31-install')
 $expectedRelease = Join-Path $installRoot 'releases\2.0.3'
 $current = Get-PlainPath $Release
 if ($current -ne $expectedRelease -or (Split-Path -Parent $installRoot) -ne $tmp) {
@@ -142,7 +142,7 @@ try {
         if ($resolvedScratch -ne $scratch -or (Split-Path -Parent $resolvedScratch) -ne $folder -or
             (Split-Path -Leaf $resolvedScratch) -ne ('cc-gpt-live-broker-' + $id) -or
             (Split-Path -Parent $resolvedInstall) -ne $tmp -or
-            (Split-Path -Leaf $resolvedInstall) -ne 'cc-gpt-live-install') {
+            (Split-Path -Leaf $resolvedInstall) -ne 'cc-l31-install') {
             throw 'A GPT-Live cleanup target fell outside the owned fixture.'
         }
         Remove-Item -LiteralPath $resolvedScratch -Recurse -Force

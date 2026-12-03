@@ -56,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python -B validation/l135/artifact_inputs.py fetch (Join-Path $env:RUNNER_TEMP 'cc-gpt-live-inputs')
+          python -B validation/l135/artifact_inputs.py fetch (Join-Path $env:RUNNER_TEMP 'cc-l135-inputs')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Attest and install the exact Windows artifact without launching
         shell: pwsh
@@ -67,11 +67,11 @@ jobs:
           New-Item -ItemType Directory -Path $temp | Out-Null
           if ((Resolve-Path -LiteralPath $temp).Path.Length -gt 54) { throw 'Runner temporary path is too long for Setup.' }
           $env:TEMP = $env:TMP = $env:TMPDIR = $temp
-          $inputs = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-inputs'
+          $inputs = Join-Path $env:RUNNER_TEMP 'cc-l135-inputs'
           $zip = Join-Path $inputs 'canonical-installers.zip'
           $fork = Join-Path $inputs 'runtime/openclaw-2026.11.13.tgz'
-          $cache = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-runtime-cache'
-          $root = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-install'
+          $cache = Join-Path $env:RUNNER_TEMP 'chainchat-61e1e2f2-runtime-cache'
+          $root = Join-Path $env:RUNNER_TEMP 'cc-l31-install'
           python -B validation/l135/prepare.py $zip --combined-fork $fork
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B validation/l135/artifact_inputs.py warm $zip $cache --install-root $root
@@ -91,7 +91,7 @@ jobs:
           $entry = node -e $lookup
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $chrome = Join-Path $env:PLAYWRIGHT_BROWSERS_PATH 'chromium-1248/chrome-win64/chrome.exe'
-          $release = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-install/releases/2.0.3'
+          $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           & ../../distribution/validation/gpt-live-broker/run-hosted.ps1 -Release $release -PlaywrightEntry $entry -Chrome $chrome -JobMonitor '../../distribution/validation/monitor_windows_build.py'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
