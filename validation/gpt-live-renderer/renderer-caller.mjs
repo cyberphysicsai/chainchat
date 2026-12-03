@@ -134,7 +134,8 @@ export async function prepareStockRenderer({
         return stream;
       };
       document.addEventListener("click", (event) => {
-        const name = event.target.closest?.("button")?.getAttribute("aria-label");
+        const button = event.composedPath().find((element) => element instanceof HTMLButtonElement);
+        const name = button?.getAttribute("aria-label");
         if (event.isTrusted && ["Start voice input", "Tap to talk", "Stop voice input"].includes(name)) {
           facts.trustedGestures.push(name);
         }
@@ -392,16 +393,42 @@ export async function prepareStockRenderer({
           params.mode === "steer" && params.text === text)).result;
       },
       async stop() {
-        await stopped.click();
-        await waitCall("talk.client.close", ({ params }) => params.sessionKey === session.key && params.voiceSessionId === voiceSessionId);
-        await page.waitForFunction(() => {
+        const stopEvidence = { stage: "find-native-control", visible: false, enabled: false, clickResolved: false,
+          signedScopedSuccess: false, local: null };
+        const readLocal = () => page.evaluate(() => {
           const facts = window.ownedRendererMedia;
-          return facts?.tracks.length > 0 && facts.tracks.every((track) => track.readyState === "ended") &&
-            facts.peers.length === 1 && facts.peers[0].connectionState === "closed" &&
-            facts.trustedGestures.includes("Start voice input") && facts.trustedGestures.includes("Stop voice input");
+          const tracks = facts?.tracks ?? [];
+          const peers = facts?.peers ?? [];
+          return {
+            audioTracks: Math.min(tracks.length, 8), allAudioEnded: tracks.length > 0 && tracks.every((t) => t.readyState === "ended"),
+            peers: Math.min(peers.length, 8), peerClosed: peers.length === 1 && peers[0].connectionState === "closed",
+            channelClosed: facts?.channel?.readyState === "closed",
+            trustedStart: facts?.trustedGestures.includes("Start voice input") === true,
+            trustedStop: facts?.trustedGestures.includes("Stop voice input") === true,
+          };
         });
-        assert.ok(!calls.some(({ method }) => ["talk.session.create", "talk.session.appendAudio", "chat.send", "agent"].includes(method)));
-        assert.equal(blocked + pageErrors + calleeErrors, 0);
+        try {
+          await stopped.waitFor({ timeout: 8_000 });
+          stopEvidence.visible = await stopped.isVisible();
+          stopEvidence.enabled = await stopped.isEnabled();
+          stopEvidence.stage = "click-native-control";
+          await stopped.click({ timeout: 8_000 });
+          stopEvidence.clickResolved = true;
+          stopEvidence.stage = "wait-for-signed-scoped-ack";
+          await waitCall("talk.client.close", (call) => matchesScopedVoiceClose(call, session.key, voiceSessionId));
+          stopEvidence.signedScopedSuccess = true;
+          stopEvidence.stage = "wait-for-local-media-release";
+          await until(async () => {
+            stopEvidence.local = await readLocal();
+            return isClosedRendererMedia(stopEvidence.local);
+          }, "individual local voice controls and media released", 10_000);
+          assert.ok(!calls.some(({ method }) => ["talk.session.create", "talk.session.appendAudio", "chat.send", "agent"].includes(method)));
+          assert.equal(blocked + pageErrors + calleeErrors, 0);
+          stopEvidence.stage = "passed";
+        } finally {
+          stopEvidence.local = await readLocal().catch(() => stopEvidence.local);
+          console.log(JSON.stringify({ installedRendererStop: true, ...stopEvidence, blocked, pageErrors, calleeErrors }));
+        }
       },
       close: () => browser.close(),
     };
@@ -410,6 +437,19 @@ export async function prepareStockRenderer({
     await browser.close();
     throw new Error("Installed browser renderer did not establish guarded state");
   }
+}
+
+export function matchesScopedVoiceClose(call, sessionKey, voiceSessionId) {
+  return typeof sessionKey === "string" && sessionKey.length > 0 &&
+    typeof voiceSessionId === "string" && voiceSessionId.length > 0 &&
+    call.method === "talk.client.close" && call.ok === true && call.result?.ok === true &&
+    call.params?.sessionKey === sessionKey && call.params?.voiceSessionId === voiceSessionId;
+}
+
+export function isClosedRendererMedia(facts) {
+  return Boolean(facts && facts.audioTracks > 0 && facts.allAudioEnded === true &&
+    facts.peers === 1 && facts.peerClosed === true && facts.channelClosed === true &&
+    facts.trustedStart === true && facts.trustedStop === true);
 }
 
 async function readSelectedAudioStats(page, callee) {

@@ -11,7 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { createRendererProvider } from "./renderer-provider.mjs";
+import { createRendererProvider, isConfirmedProviderRetirement } from "./renderer-provider.mjs";
 import { prepareStockRenderer } from "./renderer-caller.mjs";
 
 const [releaseArg, scratchArg, mode, playwrightArg, chromiumArg, chromiumSha] = process.argv.slice(2);
@@ -955,8 +955,14 @@ try {
   captured.completed++;
 
   progress("verify-browser-voice-retirement");
-  await mediaPeers.stop();
-  await waitFor(liveProvider.retired, "the exact provider sideband to close", 20_000);
+  try {
+    await mediaPeers.stop();
+    progress("verify-acknowledged-provider-sideband-close");
+    await waitFor(() => isConfirmedProviderRetirement(liveProvider.retirement()),
+      "the exact provider sideband's graceful close and completed socket retirement", 20_000);
+  } finally {
+    console.log(JSON.stringify({ installedRendererProviderRetirement: true, ...liveProvider.retirement() }));
+  }
   assert.equal(liveProvider.facts.refused, 0);
   assert.ok([0, 1].includes(liveProvider.facts.hangup));
   assert.ok(boundaryRecords.filter(({ category }) => category === "offline-catalog-refused")
@@ -1000,7 +1006,7 @@ try {
     actualChromiumLoopbackAudioBothWays: true, replayDenied: true, providerBoundary: liveProvider.facts,
     sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: 1, callerSteerDelivered: true,
     separateAdminAndTalkConnectionsDenied: true, finalFromSameRunAfterBrowserSteering: true,
-    exactVoiceClosedAndTracksReleased: true,
+    exactVoiceClosedAndTracksReleased: true, providerSidebandRetirement: liveProvider.retirement(),
     verifiedScratchTimechains: 2, modelRequests: captured.modelPosts,
     nodeDeniedNetwork: 0, unexpectedBrowserDocuments: 0, refusedBrowserProxyRequests: captured.proxyDenials,
     scope: "stock-renderer-browser-caller-real-installed-gateway",
