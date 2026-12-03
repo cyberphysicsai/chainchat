@@ -1,8 +1,8 @@
-name: ChainChat 33c4a14 Windows managed Chat and Talk qualification
+name: ChainChat Windows managed automatic session naming qualification
 
 on:
   push:
-    branches: [codex-validation-native-l31-poi-talk-33c4a14]
+    branches: [codex-validation-native-l31-local-title-67386c09]
 
 permissions:
   actions: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   installed-talk-relay:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-poi-talk-33c4a14'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-local-title-67386c09'
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -26,22 +26,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15756449616 | ConvertFrom-Json
+          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15762700756 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($metadata.name -cne 'chainchat-poi-thread-33c4a14-windows-qualification-installer' -or
-              $metadata.digest -cne 'sha256:2d4feb4c8868fd03aa32cb7171834d6b34ae30290d1c18d1f8cf1eef7004aae6' -or $metadata.expired -ne $false -or
+          if ($metadata.name -cne 'chainchat-poi-thread-67386c0-windows-qualification-installer' -or
+              $metadata.digest -cne 'sha256:0df18a7fe180c5e5ebdc35071501827c4be5d5e040c7ea0a51b9f0783577d18d' -or $metadata.expired -ne $false -or
               $metadata.workflow_run.head_branch -cne 'codex-validation-native-poi-thread-package' -or
-              $metadata.workflow_run.id -ne 47165500997 -or
-              $metadata.workflow_run.head_sha -cne 'd2436545cb9349d58be31f13c2f9183dc1b674f3') {
+              $metadata.workflow_run.id -ne 47175165358 -or
+              $metadata.workflow_run.head_sha -cne '8f8485274e37b0495320002c6910aa756ee6a726') {
             throw 'The Windows build does not match the reviewed installer artifact.'
           }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-poi-thread-33c4a14-windows-qualification-installer
+          name: chainchat-poi-thread-67386c0-windows-qualification-installer
           path: ${{ runner.temp }}/cc-l31-assets
           github-token: ${{ github.token }}
           repository: cyberphysicsai/chainchat
-          run-id: '47165500997'
+          run-id: '47175165358'
       - name: Verify the executable and install in scratch without launching
         id: install
         run: |
@@ -67,34 +67,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $setup --quiet --no-launch --install-root $root --cache-dir $cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify skill-equipped Chat and Talk in the installed Gateway
+      - name: Verify an approved unnamed chat and its local title
         id: active
         run: |
           $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
           ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode active
+            -RuntimePins $runtime -RuntimePinsSha256 'e59a7c55e3e920ca25ac0d9c9cefc28ad16fac9c64d94559bf52e29ca1a75aef' -Mode unnamed-active
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify managed turns refuse before inference when enforcement is unavailable
+      - name: Verify an unnamed chat stays local when PoI is unavailable
         id: unavailable
         if: ${{ always() && steps.install.outcome == 'success' }}
         run: |
           $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
           ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode enforcement-unavailable
+            -RuntimePins $runtime -RuntimePinsSha256 'e59a7c55e3e920ca25ac0d9c9cefc28ad16fac9c64d94559bf52e29ca1a75aef' -Mode unnamed-enforcement-unavailable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.active.outputs.l31_receipts != '' }}
         with:
-          name: chainchat-33c4a14-windows-l31-poi-active
+          name: chainchat-67386c09-windows-l31-local-title-active
           path: ${{ steps.active.outputs.l31_receipts }}
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.unavailable.outputs.l31_receipts != '' }}
         with:
-          name: chainchat-33c4a14-windows-l31-poi-unavailable
+          name: chainchat-67386c09-windows-l31-local-title-unavailable
           path: ${{ steps.unavailable.outputs.l31_receipts }}
           if-no-files-found: error
           retention-days: 7

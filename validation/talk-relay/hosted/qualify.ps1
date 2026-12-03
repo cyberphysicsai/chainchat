@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$JobMonitor,
     [Parameter(Mandatory)][string]$RuntimePins,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$RuntimePinsSha256,
-    [Parameter(Mandatory)][ValidateSet('active', 'enforcement-unavailable')][string]$Mode
+    [Parameter(Mandatory)][ValidateSet('active', 'enforcement-unavailable', 'unnamed-active', 'unnamed-enforcement-unavailable')][string]$Mode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -119,7 +119,7 @@ if ($env:GITHUB_OUTPUT) {
 
 $log = Join-Path $report 'talk-relay-delegation.log'
 $job = Join-Path $report 'job.jsonl'
-& $python -I -B $monitor --stage ('hosted-windows-33c4a142-poi-' + $Mode) `
+& $python -I -B $monitor --stage ('hosted-windows-67386c09-poi-' + $Mode) `
     --cwd $scratch --env-file $envFile --log $log --start-mib 5632 --floor-mib 2304 `
     --job-cap-mib 3072 --baseline-seconds 6 --timeout-seconds 245 -- $node $fixture $current $scratch $Mode |
     Tee-Object -FilePath $job
@@ -139,7 +139,11 @@ foreach ($child in @($scratch, $code)) {
 }
 [ordered]@{ scratchRemoved = !(Test-Path -LiteralPath $scratch); privateCodeRemoved = !(Test-Path -LiteralPath $code) } |
     ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding utf8NoBOM
-$marker = if ($Mode -eq 'active') { '"exactInstalledTalkRelayDelegation":true' } else { '"exactInstalledPoiUnavailableRefused":true' }
+$marker = switch -Wildcard ($Mode) {
+    'unnamed-*' { '"exactInstalledManagedLocalTitle":true' }
+    'active' { '"exactInstalledTalkRelayDelegation":true' }
+    'enforcement-unavailable' { '"exactInstalledPoiUnavailableRefused":true' }
+}
 if ($terminal.state -eq 'completed' -and @(Select-String -LiteralPath $log -SimpleMatch $marker).Count -ne 1) {
     throw 'Installed PoI qualification did not record the unique pass marker for this case.'
 }

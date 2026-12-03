@@ -14,8 +14,9 @@ import { promisify } from "node:util";
 
 const [releaseArg, scratchArg, mode] = process.argv.slice(2);
 assert.ok(releaseArg && scratchArg && process.argv.length === 5);
-assert.ok(mode === "active" || mode === "enforcement-unavailable");
-const enforcementUnavailable = mode === "enforcement-unavailable";
+assert.ok(["active", "enforcement-unavailable", "unnamed-active", "unnamed-enforcement-unavailable"].includes(mode));
+const unnamedSession = mode.startsWith("unnamed-");
+const enforcementUnavailable = mode.endsWith("enforcement-unavailable");
 const [release, scratch] = await Promise.all([fs.realpath(releaseArg), fs.realpath(scratchArg)]);
 assert.equal(process.platform, "win32");
 assert.match(path.basename(scratch), /^cc-talk-delegation-[0-9a-f]{32}$/u);
@@ -29,22 +30,23 @@ async function hashFile(file) {
   for await (const chunk of createReadStream(file)) digest.update(chunk);
   return digest.digest("hex");
 }
-const source = "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0";
-const sourceTree = "8e1f6060ff93f51aeab3937e194869c2836c045b";
+const source = "67386c09e4f642a2b2951ae8bd061146bfbd69ee";
+const sourceTree = "c873b5dec7d0127d553829db6c68ade4c8d6ded8";
 const skillTree = "b74f5d5318e96e0b31efc678ef14753a0787d71b";
 const skillRevision = "7fb41d7087aacc23e390441458e680d63c27d15a";
 const artifact = JSON.parse(await fs.readFile(new URL("./candidate-runtime.json", import.meta.url), "utf8"));
 assert.equal(artifact.source, source);
 assert.equal(artifact.tree, sourceTree);
 assert.equal(artifact.skillTree, skillTree);
-assert.equal(artifact.workflowRun, 47165500997);
+assert.equal(artifact.workflowRun, 47175165358);
 assert.ok(Number.isSafeInteger(artifact.artifactId) && artifact.artifactId > 0);
 const requiredFiles = [
   "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
   "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
   "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
-  "node_modules/openclaw/dist/attempt-DdvJUQYd.mjs",
-  "node_modules/openclaw/dist/chainchat-desktop-policy-DvL248v8.mjs",
+  "node_modules/openclaw/dist/attempt-CNf1ifaB.mjs",
+  "node_modules/openclaw/dist/chainchat-desktop-policy-Cv-4WrzE.mjs",
+  "node_modules/openclaw/dist/dashboard-session-title-CtvOGUnq.mjs",
   "chainchat/skill/proof-of-interaction/timechain.py",
   ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
     .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
@@ -144,7 +146,9 @@ const voiceToken = randomUUID();
 const modelToken = randomUUID();
 const agentId = "talk-delegation-fixture";
 const controlAgentId = "talk-poi-text-control";
-const controlQuestion = "Reply briefly for the isolated Talk PoI text control. Do not use tools.";
+const titleCanary = "zyzzyva-vermiculate-6f84b5";
+const controlQuestion = "Reply briefly for the isolated Talk PoI text control. Do not use tools." +
+  (unnamedSession ? " The synthetic content canary is " + titleCanary + "." : "");
 const controlReply = "The isolated PoI text control completed.";
 const unavailableMessage = "ChainChat could not verify Proof of Interaction for this agent turn. The model request was stopped.";
 const poiFacts = { status: false, readiness: false, malformedReadinessDenied: false,
@@ -466,7 +470,7 @@ const peer = createServer(async (request, response) => {
       system.includes('"conversationLabelSource"') && titleEnvelope;
     console.log(JSON.stringify({ fixtureModelRouteObserved: dashboardTitle ? "dashboard-title" : "other",
       titleEnvelope, selectedModel: body.model === selectedModel }));
-    assert.equal(dashboardTitle, false, "An explicitly named fixture session requested background model naming");
+    assert.equal(dashboardTitle, false, "A managed fixture session requested background model naming");
     assert.equal(enforcementUnavailable, false, "An unavailable PoI turn reached model inference");
     const userText = userMessages.join("\n");
     const job = userText.includes(controlQuestion) ? "ordinary-control"
@@ -866,6 +870,17 @@ try {
     return session;
   }
 
+  const waitForPoIBlock = (runId, sessionKey) => waitFor(() => {
+    const terminal = events.find(({ event, payload }) => event === "chat" &&
+      payload?.sessionKey === sessionKey && payload.runId === runId &&
+      ["error", "final", "aborted"].includes(payload.state))?.payload;
+    if (!terminal) return false;
+    const detail = terminal.state === "error" ? terminal.errorMessage : messageText(terminal.message?.content);
+    assert.ok(typeof detail === "string" && detail.includes(unavailableMessage), "The correlated turn did not report the desktop PoI fault");
+    assert.equal(captured.modelPosts, 0);
+    return true;
+  }, "correlated native PoI refusal", 30_000);
+
   async function verifyDiscoveredSkill(id, session) {
     const result = await owner("skills.status", { agentId: id, sessionKey: session.key });
     const rows = result.skills.filter(({ name }) => name === skillName);
@@ -884,7 +899,61 @@ try {
     discoverableSkillAgents.add(id);
   }
 
-  if (enforcementUnavailable) {
+  if (unnamedSession) {
+    progress("unnamed-dashboard-session");
+    // Normal Dashboard flow: create without a label, display name, initial message or title hint.
+    const control = await owner("sessions.create", { agentId: controlAgentId, model: providerRef(selectedModel) });
+    assert.ok(control.key.startsWith("agent:" + controlAgentId + ":dashboard:") &&
+      control.sessionId && control.runStarted !== true);
+    const readTitleRow = async () => {
+      const list = await owner("sessions.list", { agentId: controlAgentId, rowMode: "dashboard",
+        source: "dashboard", limit: 10, includeDerivedTitles: false, includeLastMessage: false });
+      const row = list.sessions.find(({ key }) => key === control.key);
+      if (row) assert.equal(row.sessionId, control.sessionId);
+      return row;
+    };
+    const before = await waitFor(readTitleRow, "the untitled Dashboard row", 10_000);
+    assert.equal(before.displayName, undefined, "The session must have no stored title before its first user turn");
+    assert.equal(before.label, undefined);
+    if (!enforcementUnavailable) await verifyDiscoveredSkill(controlAgentId, control);
+    progress("unnamed-dashboard-first-turn");
+    const run = await owner("chat.send", {
+      sessionKey: control.key, sessionId: control.sessionId, message: controlQuestion,
+      idempotencyKey: randomUUID(), deliver: false,
+    });
+    assert.ok(run.runId);
+    if (enforcementUnavailable) {
+      await waitForPoIBlock(run.runId, control.key);
+    } else {
+      await waitFor(() => events.some(({ event, payload }) => event === "chat" &&
+        payload?.runId === run.runId && payload.sessionKey === control.key && payload.state === "final" &&
+        messageText(payload.message?.content).includes(controlReply)), "correlated unnamed ordinary PoI final");
+      assert.equal(poiFacts.controlWire, true);
+    }
+    progress("unnamed-dashboard-title-readback");
+    // These finite words come from the package's session-slug.ts title generator.
+    const adjectives = new Set(("amber briny brisk calm clear cool crisp dawn delta ember faint fast fresh gentle glow good " +
+      "grand keen kind lucky marine mellow mild neat nimble nova oceanic plaid quick quiet rapid salty sharp swift tender " +
+      "tidal tidy tide vivid warm wild young").split(" "));
+    const nouns = new Set("barnacle claw crab crayfish krill langoustine lobster prawn shrimp shell".split(" "));
+    const titleRow = await waitFor(async () => {
+      const row = await readTitleRow();
+      if (typeof row?.displayName === "string") return row;
+      await delay(400);
+      return false;
+    }, "the stored local title", 30_000);
+    const parts = titleRow.displayName.split("-");
+    assert.ok(parts.length === 2 && adjectives.has(parts[0]) && nouns.has(parts[1]) &&
+      !titleRow.displayName.includes(titleCanary), "Background naming must use the stock, content-independent local title");
+    assert.equal(titleRow.label, undefined);
+    assert.equal((await readTitleRow()).displayName, titleRow.displayName, "Reading again must preserve the stored title");
+    assert.equal(captured.modelPosts, enforcementUnavailable ? 0 : 1, "No independent title inference is allowed");
+    assert.equal(captured.relayConnections, 0);
+    assert.equal(captured.blockedMethod, 0);
+    assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")));
+    console.log(JSON.stringify({ exactInstalledManagedLocalTitle: true, mode, releaseSource: manifest.source,
+      verifiedStoredLocalTitle: true, correlatedOrdinaryTurn: true, modelPosts: captured.modelPosts }));
+  } else if (enforcementUnavailable) {
     progress("poi-unavailable-ordinary-chat");
     const control = await createExplicitlyNamedSession(controlAgentId, "Isolated PoI Chat control");
     const blockedChat = await owner("chat.send", {
@@ -892,16 +961,6 @@ try {
       idempotencyKey: randomUUID(), deliver: false,
     });
     assert.ok(blockedChat.runId);
-    const waitForPoIBlock = (runId, sessionKey) => waitFor(() => {
-      const terminal = events.find(({ event, payload }) => event === "chat" &&
-        payload?.sessionKey === sessionKey && payload.runId === runId &&
-        ["error", "final", "aborted"].includes(payload.state))?.payload;
-      if (!terminal) return false;
-      const detail = terminal.state === "error" ? terminal.errorMessage : messageText(terminal.message?.content);
-      assert.ok(typeof detail === "string" && detail.includes(unavailableMessage), "The correlated turn did not report the desktop PoI fault");
-      assert.equal(captured.modelPosts, 0);
-      return true;
-    }, "correlated native PoI refusal", 30_000);
     await waitForPoIBlock(blockedChat.runId, control.key);
     assert.equal(captured.relayConnections, 0);
 

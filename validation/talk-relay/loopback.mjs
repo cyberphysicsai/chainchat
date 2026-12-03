@@ -47,11 +47,15 @@ const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-w
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
 const watchedRuntimeModules = new Map([
-  ["attempt-DdvJUQYd.mjs", "embedded-attempt"],
-  ["chainchat-desktop-policy-DvL248v8.mjs", "desktop-policy"],
-  ["builtin-openclaw-CiMRXfJO.mjs", "builtin-harness"],
-  ["embedded-agent-CFcM_-x1.mjs", "embedded-agent"],
-  ["selection-CurCVqWq.mjs", "harness-selection"],
+  ["attempt-CNf1ifaB.mjs", "embedded-attempt"],
+  ["chainchat-desktop-policy-Cv-4WrzE.mjs", "desktop-policy"],
+  ["dashboard-session-title-CtvOGUnq.mjs", "dashboard-session-title"],
+  ["builtin-openclaw-Ddf7Rh-t.mjs", "builtin-harness"],
+  ["builtin-openclaw-DqmK9br2.mjs", "builtin-harness"],
+  ["embedded-agent-BJuOUng3.mjs", "embedded-agent"],
+  ["embedded-agent-CrlBfsgg.mjs", "embedded-agent"],
+  ["selection-Cf5OW3kV.mjs", "harness-selection"],
+  ["selection-DQ6UKLuJ.mjs", "harness-selection"],
 ]);
 const loadedRuntimeModules = new Set();
 if (gatewayMain) registerHooks({
@@ -106,7 +110,8 @@ if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
       canonicalRoot: Boolean(actualPlugin && path.isAbsolute(actualPlugin) && path.relative(expectedPlugin, actualPlugin) === ""),
     };
     const stack = (new Error().stack ?? "").replaceAll("\\", "/");
-    const callers = ["attempt-DdvJUQYd", "runtime-plugins-CVoDCwMd", "prepared-model-runtime.facts-BYu9i4nc",
+    const callers = ["attempt-CNf1ifaB", "runtime-plugins-DpR8_mDo", "runtime-plugins-kMns_V8W",
+      "prepared-model-runtime.facts-B-iA43yL", "prepared-model-runtime.facts-D8hQUKKC",
       "agent-session-loop", "agent-harness", "openai-completions", "undici"].filter((kind) => stack.includes(kind));
     process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective, desktopEnv, callers }) + "\n");
   } catch {
