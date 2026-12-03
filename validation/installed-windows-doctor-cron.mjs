@@ -181,6 +181,52 @@ const stockRows = () => withReadOnly(owned.database, db => {
   assert.ok(rows.every(row => row.store_key === owned.store), 'Unexpected Cron partition.');
   return rows;
 });
+function reportPausedRowChecks(rows, setup) {
+  const original = setup[0];
+  const persisted = rows.find(row => row.job_id === original.job_id);
+  const originalJob = JSON.parse(original.job_json);
+  const persistedJob = persisted ? JSON.parse(persisted.job_json) : null;
+  const changedDefinitionKeys = new Set([
+    ...Object.keys(originalJob), ...Object.keys(persistedJob ?? {}),
+  ].filter(key => !isDeepStrictEqual(originalJob[key], persistedJob?.[key])));
+  report('first-doctor-stock-row-checks', {
+    present: Boolean(persisted), enabledUnchanged: persisted?.enabled === original.enabled,
+    storeUnchanged: persisted?.store_key === original.store_key,
+    definitionBytesEqual: persisted?.job_json === original.job_json,
+    definitionEqual: isDeepStrictEqual(persistedJob, originalJob),
+    stateBytesEqual: persisted?.state_json === original.state_json,
+    stateEqual: Boolean(persisted) && isDeepStrictEqual(
+      JSON.parse(persisted.state_json ?? 'null'), JSON.parse(original.state_json ?? 'null'),
+    ),
+    changedDefinitionFieldCount: changedDefinitionKeys.size,
+    ownerChanged: changedDefinitionKeys.has('owner'),
+    agentIdChanged: changedDefinitionKeys.has('agentId'),
+    deleteAfterRunChanged: changedDefinitionKeys.has('deleteAfterRun'),
+    deliveryChanged: changedDefinitionKeys.has('delivery'),
+    payloadChanged: changedDefinitionKeys.has('payload'),
+    scheduleChanged: changedDefinitionKeys.has('schedule'),
+  });
+  const cases = ['primary-fallback', 'completion-fallback', 'explicit-primary', 'explicit-completion'];
+  for (const [index, [id, , delivery]] of entries.entries()) {
+    const row = rows.find(candidate => candidate.job_id === id);
+    const authored = jobs[index];
+    const job = row ? JSON.parse(row.job_json) : null;
+    const state = row?.state_json ? JSON.parse(row.state_json) : {};
+    report('first-doctor-paused-row-checks', {
+      case: cases[index], present: Boolean(row), columnDisabled: row?.enabled === 0,
+      jobDisabled: job?.enabled === false, notifyRemoved: Boolean(job) && !Object.hasOwn(job, 'notify'),
+      deliveryExact: isDeepStrictEqual(job?.delivery, delivery),
+      deliveryModeMatches: job?.delivery?.mode === delivery.mode,
+      primaryTargetMatches: job?.delivery?.to === delivery.to,
+      completionMatches: isDeepStrictEqual(job?.delivery?.completionDestination, delivery.completionDestination),
+      nameMatches: job?.name === authored.name,
+      scheduleMatches: isDeepStrictEqual(job?.schedule, authored.schedule),
+      payloadMatches: isDeepStrictEqual(job?.payload, authored.payload),
+      noRunState: Boolean(row) && state.lastRunAtMs == null && state.runningAtMs == null,
+    });
+  }
+}
+
 function verifyPausedRows(rows, setup) {
   const setupIds = new Set(setup.map(row => row.job_id));
   const before = rows.filter(row => setupIds.has(row.job_id));
@@ -279,6 +325,7 @@ try {
   report('first-doctor-row-counts', { expectedSetupJobs: setupRows.length, readBackJobs: firstRows.length,
     originalSetupJobPresent: firstRows.some(row => row.job_id === setupRows[0].job_id),
     allLegacyJobsPresent: jobs.every(job => firstRows.some(row => row.job_id === job.id)) });
+  reportPausedRowChecks(firstRows, setupRows);
   verifyPausedRows(firstRows, setupRows);
   report('first-doctor-durable-readback', { pausedMigrated: 4, stockSetupRows: 1, cronRuns: 0,
     legacyConfigKeyRemoved: true, archiveByteExact: true });
