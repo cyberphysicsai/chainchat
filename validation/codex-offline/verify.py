@@ -111,9 +111,34 @@ def seed_rollout(codex_home, workspace, instant):
 
 
 FIREWALL_STAGES = {
-    "firewall-hosted-guard", "firewall-scratch-path", "firewall-cleanup", "firewall-active-profiles",
-    "firewall-allow-bypass", "firewall-install", "firewall-active-rules",
+    "firewall-hosted-guard", "firewall-scratch-path", "firewall-active-profiles", "firewall-allow-bypass",
+    "firewall-active-rules", "firewall-install-persistent", "firewall-install-active",
+    "firewall-install-admission", "firewall-install-inbound", "firewall-install-outbound",
+    "firewall-cleanup-admission", "firewall-cleanup-persistent", "firewall-cleanup-ownership",
+    "firewall-cleanup-remove", "firewall-cleanup-persistent-readback", "firewall-cleanup-active-readback",
 }
+FIREWALL_DETAILS = {
+    "path-shape", "path-custody", "path-reparse", "services", "profiles", "profile-policy", "rule-custody",
+    "active-count", "active-enforcement", "active-filters", "authenticated-bypass", "host", "admin",
+    "cleanup-admission", "cleanup-ambiguous", "cleanup-missing-admission", "cleanup-readback",
+    "install-collision", "unclassified",
+}
+
+
+def firewall_failure(raw, mode):
+    marker = re.fullmatch(
+        r"([a-z-]{1,64})\|(parameter-binding|cim|unauthorized|io|script)\|(-?\d{1,10})\|(-?\d{1,3})\|([a-z-]{1,40})",
+        raw,
+    )
+    if marker:
+        stage, kind, hresult, cim_status, detail = marker.groups()
+        if stage in FIREWALL_STAGES and detail in FIREWALL_DETAILS:
+            failure = CheckFailed(stage)
+            failure.firewall_diagnostics = {
+                "kind": kind, "hresult": int(hresult), "cimStatus": int(cim_status), "detail": detail,
+            }
+            return failure
+    return CheckFailed(f"firewall-{mode.lower()}-unconfirmed")
 
 
 def firewall_command(system, script, binary, nonce, mode):
@@ -125,8 +150,8 @@ def firewall_command(system, script, binary, nonce, mode):
     except subprocess.TimeoutExpired:
         raise CheckFailed(f"firewall-{mode.lower()}-timeout") from None
     line = result.stdout.decode("ascii", errors="replace").strip()
-    need(result.returncode == 0 and line == "firewall-ok",
-         line if line in FIREWALL_STAGES else f"firewall-{mode.lower()}-unconfirmed")
+    if result.returncode != 0 or line != "firewall-ok":
+        raise firewall_failure(line, mode)
 
 
 @contextmanager
@@ -414,7 +439,10 @@ def failure_receipt(error):
     reason = str(error) if isinstance(error, CheckFailed) else getattr(error, "strerror", None)
     if not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,80}", reason):
         reason = "unexpected-failure"
-    return {"failure": reason, "win32": getattr(error, "winerror", None) or getattr(error, "errno", None)}
+    receipt = {"failure": reason, "win32": getattr(error, "winerror", None) or getattr(error, "errno", None)}
+    if diagnostics := getattr(error, "firewall_diagnostics", None):
+        receipt["firewallDiagnostics"] = diagnostics
+    return receipt
 
 
 if __name__ == "__main__":

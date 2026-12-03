@@ -42,7 +42,7 @@ function Assert-ActiveProfiles {
 
 function Find-ExactRules([string]$Store, [string]$Name) {
     if ($Store -eq 'ActiveStore') {
-        Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStoreSource |
+        Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore |
             Where-Object { $_.Name -ceq $Name }
     } else {
         Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Name -ceq $Name }
@@ -109,7 +109,7 @@ try {
     $admission = Join-Path $scratch "firewall-admission-$RunNonce"
 
     if ($Mode -eq 'Cleanup') {
-        $stage = 'firewall-cleanup'
+        $stage = 'firewall-cleanup-admission'
         $admitted = Test-Path -LiteralPath $admission -PathType Leaf
         if ($admitted) {
             $item = Get-Item -LiteralPath $admission
@@ -118,15 +118,20 @@ try {
         }
         foreach ($direction in $directions) {
             $name = "$prefix.$direction"
+            $stage = 'firewall-cleanup-persistent'
             $matches = @(Find-ExactRules 'PersistentStore' $name)
             if ($matches.Count -gt 1) { throw 'cleanup-ambiguous' }
             if ($matches.Count -eq 1) {
+                $stage = 'firewall-cleanup-ownership'
                 if (-not $admitted) { throw 'cleanup-missing-admission' }
                 Assert-OwnedRule $matches[0] $direction
+                $stage = 'firewall-cleanup-remove'
                 Remove-NetFirewallRule -InputObject $matches[0] -Confirm:$false
             }
-            if (@(Find-ExactRules 'PersistentStore' $name).Count -or
-                @(Find-ExactRules 'ActiveStore' $name).Count) { throw 'cleanup-readback' }
+            $stage = 'firewall-cleanup-persistent-readback'
+            if (@(Find-ExactRules 'PersistentStore' $name).Count) { throw 'cleanup-readback' }
+            $stage = 'firewall-cleanup-active-readback'
+            if (@(Find-ExactRules 'ActiveStore' $name).Count) { throw 'cleanup-readback' }
         }
     } else {
         $stage = 'firewall-active-profiles'
@@ -134,13 +139,15 @@ try {
         $stage = 'firewall-allow-bypass'
         Assert-NoAuthenticatedBypass
         if ($Mode -eq 'Install') {
-            $stage = 'firewall-install'
             foreach ($direction in $directions) {
                 $name = "$prefix.$direction"
-                if (@(Find-ExactRules 'PersistentStore' $name).Count -or
-                    @(Find-ExactRules 'ActiveStore' $name).Count) { throw 'install-collision' }
+                $stage = 'firewall-install-persistent'
+                if (@(Find-ExactRules 'PersistentStore' $name).Count) { throw 'install-collision' }
+                $stage = 'firewall-install-active'
+                if (@(Find-ExactRules 'ActiveStore' $name).Count) { throw 'install-collision' }
             }
             # Prove both exact names were absent before any rule creation can occur.
+            $stage = 'firewall-install-admission'
             $marker = [IO.File]::Open($admission, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
             try {
                 $bytes = [Text.Encoding]::ASCII.GetBytes($RunNonce)
@@ -166,6 +173,7 @@ try {
                     RemoteAddress = 'Any'
                     InterfaceType = 'Any'
                 }
+                $stage = 'firewall-install-' + $direction.ToLowerInvariant()
                 New-NetFirewallRule @rule | Out-Null
             }
         }
@@ -174,6 +182,27 @@ try {
     }
     [Console]::Out.WriteLine('firewall-ok')
 } catch {
-    [Console]::Out.WriteLine($stage)
+    $failure = $_.Exception
+    $kind = 'script'
+    $cimStatus = -1
+    if ($failure -is [System.Management.Automation.ParameterBindingException]) {
+        $kind = 'parameter-binding'
+    } elseif ($failure.GetType().Name -eq 'CimException') {
+        $kind = 'cim'
+        $cimStatus = [int]$failure.StatusCode
+    } elseif ($failure -is [UnauthorizedAccessException]) {
+        $kind = 'unauthorized'
+    } elseif ($failure -is [IO.IOException]) {
+        $kind = 'io'
+    }
+    $detail = 'unclassified'
+    if ($failure.Message -cin @('path-shape', 'path-custody', 'path-reparse', 'services', 'profiles',
+                               'profile-policy', 'rule-custody', 'active-count', 'active-enforcement',
+                               'active-filters', 'authenticated-bypass', 'host', 'admin', 'cleanup-admission',
+                               'cleanup-ambiguous', 'cleanup-missing-admission', 'cleanup-readback',
+                               'install-collision')) {
+        $detail = $failure.Message
+    }
+    [Console]::Out.WriteLine("$stage|${kind}|$($failure.HResult)|$cimStatus|$detail")
     exit 1
 }
