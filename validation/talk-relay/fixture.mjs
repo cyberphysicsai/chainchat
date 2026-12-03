@@ -529,6 +529,25 @@ const peer = createServer(async (request, response) => {
     }
   }
 });
+function validateVoiceSessionUpdate(session, initialDetection) {
+  const detection = session?.audio?.input?.turn_detection;
+  assert.equal(session?.type, "realtime");
+  assert.equal(detection?.type, "server_vad");
+  assert.equal(typeof detection.create_response, "boolean");
+  if (!initialDetection) {
+    assert.ok(Array.isArray(session.tools) &&
+      session.tools.filter((tool) => tool.name === consult).length === 1,
+    "The initial realtime configuration must advertise its consult exactly once");
+    return { ...detection };
+  }
+  // The stock GA bridge suppresses and restores auto-responses with a partial VAD-only update.
+  assert.deepEqual(session, {
+    type: "realtime",
+    audio: { input: { turn_detection: { ...initialDetection, create_response: detection.create_response } } },
+  }, "Only the initial configuration may change tools or other session fields");
+  return initialDetection;
+}
+
 const realtime = new WebSocketServer({ server: peer, path: "/realtime", maxPayload: 1024 * 1024 });
 realtime.on("error", (error) => { fault ??= error; });
 realtime.on("connection", (client, request) => {
@@ -543,12 +562,12 @@ realtime.on("connection", (client, request) => {
     return;
   }
   client.on("error", (error) => { fault ??= error; });
+  let voiceDetection;
   client.on("message", (data) => {
     try {
       const message = JSON.parse(data.toString());
       if (message.type === "session.update") {
-        const names = message.session?.tools?.map((tool) => tool.name) ?? [];
-        assert.ok(names.includes(consult), "The realtime configuration did not advertise its consult");
+        voiceDetection = validateVoiceSessionUpdate(message.session, voiceDetection);
         client.send(JSON.stringify({ type: "session.updated" }));
       }
       if (message.type === "conversation.item.create" && message.item?.type === "function_call_output") {
