@@ -61,7 +61,7 @@ jobs:
             }
           }
           Assert-PinnedLf 'candidate-pins.json' '522c7c811cc953f67014765921a93fd349ac0d0d74730eebd438b6ec74451576'
-          Assert-PinnedLf 'qualify.ps1' '6e2658c027c35d44a59df67d5edcde4c80fdb20275ed78a8a3ca5548182b8564'
+          Assert-PinnedLf 'qualify.ps1' '3785f06e12526ce0f6224787a3ebef9b3d4dfbc29dd3f3e0ac07c26ec3d32d20'
           Assert-PinnedLf 'smoke.mjs' '9b0d3c222cc6709ba2a957a8afcbfba82702adb472013b0db46bb60b5417e400'
           Assert-PinnedLf 'verified-runtime.json' $env:CC_L31_RUNTIME_RECEIPT_SHA256
           Assert-PinnedLf 'verified-package.json' $env:CC_L31_PACKAGE_RECEIPT_SHA256

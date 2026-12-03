@@ -75,7 +75,7 @@ Assert-FileDigest $node $runtime.files['node/node.exe']
 Assert-FileDigest $python $runtime.files['python/python.exe']
 Assert-FileDigest (Join-Path $current 'openclaw-fork.tgz') $runtime.files['openclaw-fork.tgz']
 
-$name = 'cc-l31-webrtc-approval-' + [Guid]::NewGuid().ToString('N')
+$name = 'cc-l31-webrtc-' + [Guid]::NewGuid().ToString('N')
 $folder = (New-Item -ItemType Directory -Path (Join-Path $tmp $name)).FullName
 $report = (New-Item -ItemType Directory -Path (Join-Path $folder 'receipts')).FullName
 $code = (New-Item -ItemType Directory -Path (Join-Path $folder 'fixture-code')).FullName
