@@ -189,6 +189,40 @@ const configPath = path.join(state, "openclaw.json");
 const captured = { modelPosts: 0, received: 0, completed: 0, blockedMethod: 0, proxyDenials: 0, startedRead: 0 };
 const events = [];
 const unrelatedEvents = [];
+let observedVoiceSessionId;
+let newerUtteranceAt;
+const nativeSteerLogReasons = new Set();
+const nativeSteerReasons = new Map([
+  ["OpenClaw could not confirm that input. It was not sent again; check the conversation before retrying.", "delivery-unconfirmed"],
+  ["No active Talk consult is available to steer", "owner-missing"],
+  ["The active Talk consult is no longer current", "owner-retired"],
+  ["The active Talk consult admission is no longer current", "admission-retired"],
+  ["The active Talk consult backend is no longer current", "backend-retired"],
+  ["The active Talk consult caller authority no longer matches", "authority-projection"],
+  ["The original Talk caller authority no longer matches", "authority-stale"],
+  ["The original Talk run is no longer current", "run-stale"],
+  ["Talk chat caller authority is unavailable", "caller-unavailable"],
+  ["This agent runtime cannot safely accept scoped voice steering. Check status, cancel the run, or start a new explicit request.", "runtime-authority-mismatch"],
+  ["This agent runtime cannot safely accept scoped voice steering. Check status, cancel the run, or start a new explicit request. Update the runtime when guarded injection is supported.", "runtime-unsupported"],
+  ["OpenClaw is compacting the active run and cannot accept voice steering yet.", "compacting"],
+  ["OpenClaw has an active run, but it is not currently accepting steering.", "runtime-not-accepting"],
+  ["OpenClaw could not steer the active run.", "undifferentiated-refusal"],
+  ["Got it. I steered the active run.", "accepted-while-owner-retired"],
+  ["GPT-Live session ended with a provider or connection failure", "provider-ended"],
+  ["Realtime delegation steering failed", "unknown-steering-failure"],
+]);
+
+function describeOwnerSteerEvents() {
+  if (!observedVoiceSessionId) return [];
+  return events.flatMap(({ event, payload }) => {
+    if (event !== "talk.event" || payload?.voiceSessionId !== observedVoiceSessionId) return [];
+    const talk = payload.talkEvent;
+    if (talk?.type === "session.error") return [{ type: "session.error",
+      reason: nativeSteerReasons.get(talk.payload?.message) ?? "unclassified", final: talk.final === true }];
+    return ["session.ready", "session.closed"].includes(talk?.type) ? [{ type: talk.type,
+      final: talk.final === true }] : [];
+  }).slice(-8);
+}
 const clients = [];
 const modelRequests = new Map();
 const steeringBoundary = {
@@ -330,6 +364,12 @@ function collectStartupLine(line) {
     boundaryRecords.push(output);
     console.log(JSON.stringify({ talkBoundary: output }));
     return;
+  }
+  const providerErrorPrefix = "talk Gateway control provider error: ";
+  const providerErrorAt = line.indexOf(providerErrorPrefix);
+  if (providerErrorAt >= 0 && nativeSteerLogReasons.size < 12) {
+    const suffix = line.slice(providerErrorAt + providerErrorPrefix.length).trim();
+    nativeSteerLogReasons.add(nativeSteerReasons.get(suffix) ?? "unclassified");
   }
   captureChainChatLoadError(line);
   const trace = /startup trace: plugins\.gateway-load\.plugin\.(chainchat|openai) /u.exec(line);
@@ -916,6 +956,7 @@ try {
   assert.equal(voice.transport, "webrtc");
   assert.equal(voice.clientControl?.owner, "gateway");
   assert.equal(liveProvider.facts.create, 0);
+  observedVoiceSessionId = voice.voiceSessionId;
 
   progress("connect-owned-loopback-webrtc");
   mediaPeers = await launchMediaPeers({ playwright, chromium, gatewayOrigin,
@@ -981,6 +1022,7 @@ try {
   steeringBoundary.sameSessionBeforeLatest = active.ok && active.active && active.sessionId === status.sessionId &&
     active.sessionKey === status.sessionKey;
   assert.ok(steeringBoundary.sameSessionBeforeLatest && !ownerContinuation.closedEarly);
+  newerUtteranceAt = performance.now();
   liveProvider.spokenTask(latestQuestion, "fixture_latest", 200);
   steeringBoundary.latestSpeechSent = true;
   await delay(1650);
@@ -1087,6 +1129,9 @@ try {
     }));
     console.error(JSON.stringify({ failedStage: stage, errorName: error?.name, providerFacts: liveProvider?.facts,
       steeringBoundary, earlyModelClosures: Object.fromEntries([...modelRequests].map(([kind, response]) => [kind, response.closedEarly])),
+      nativeVoiceOwnerEvents: describeOwnerSteerEvents(), nativeSteerLogReasons: [...nativeSteerLogReasons],
+      millisecondsFromLatestSpeech: newerUtteranceAt === undefined ? null :
+        Math.min(60_000, Math.round(performance.now() - newerUtteranceAt)),
       sidebandCloseSent: liveProvider?.frames.some(({ type }) => type === "session.close") ?? false,
       sidebandRetired: liveProvider?.retired() ?? false }));
   }
