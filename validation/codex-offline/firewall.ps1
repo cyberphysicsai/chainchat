@@ -193,6 +193,11 @@ function Assert-ActiveRule([string]$Direction) {
         remoteMachine = Get-FilterFact $security RemoteMachine RemoteMachines Any
         package = Get-FilterFact $application Package Package Any -Scalar
     }
+    if ($application.Count -eq 1 -and $application[0] -is [Microsoft.Management.Infrastructure.CimInstance]) {
+        $package = $application[0].PSBase.CimInstanceProperties['Package']
+        # A present null package SID means the rule has no package restriction.
+        if ($null -ne $package -and $null -eq $package.Value) { $fields.package.matched = $true }
+    }
     if (@($fields.Values | Where-Object { -not $_.matched }).Count) {
         $script:activeFilterFacts = @{ direction = $Direction; counts = $counts; fields = $fields }
         throw 'active-filters'
