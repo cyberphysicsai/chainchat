@@ -86,6 +86,15 @@ let admin;
 let blockedAttempt = false;
 let childError = false;
 let spawnStatus = 'not-started';
+let readinessAttempts = 0;
+let lastReadiness = 'not-attempted';
+const networkDenials = new Set();
+const knownNetworkDenials = new Set([
+  'unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'unexpected-tcp-connection',
+  'github-transport-target', 'github-transport-credential', 'github-transport-verification-subject',
+  'github-transport-private-item',
+]);
+const deniedNetworkMarker = /^CHAINCHAT_FIXTURE_NETWORK_BLOCKED ([a-z-]{1,60})$/u;
 const startupTags = new Set();
 const startupPatterns = [
   ['agent-roster-default', /multi-agent rosters require agents\.ownership/u],
@@ -209,11 +218,18 @@ try {
   for (const stream of [gateway.stdout, gateway.stderr]) {
     let receiptTail = '';
     stream.on('data', bytes => {
-      receiptTail = (receiptTail + bytes.toString('utf8')).slice(-3000);
-      blockedAttempt ||= receiptTail.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED');
-      if (stage !== 'start owned packaged Gateway') return;
-      for (const [label, pattern] of startupPatterns) {
-        if (pattern.test(receiptTail)) startupTags.add(label);
+      const lines = (receiptTail + bytes.toString('utf8')).split(/\r?\n/u);
+      receiptTail = lines.pop().slice(-3000);
+      for (const line of lines) {
+        if (line.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED')) {
+          const denial = deniedNetworkMarker.exec(line.trim())?.[1];
+          blockedAttempt = true;
+          networkDenials.add(knownNetworkDenials.has(denial) ? denial : 'unclassified-marker');
+        }
+        if (stage !== 'start owned packaged Gateway') continue;
+        for (const [label, pattern] of startupPatterns) {
+          if (pattern.test(line)) startupTags.add(label);
+        }
       }
     });
   }
@@ -221,7 +237,18 @@ try {
   let ready = false;
   while (!ready && Date.now() < deadline) {
     assert.ok(running() && !blockedAttempt, 'The owned Gateway stopped or hit its isolation boundary');
-    ready = await httpsRead(httpsOrigin + '/readyz', ca).then(response => response.status === 200).catch(() => false);
+    readinessAttempts += 1;
+    ready = await httpsRead(httpsOrigin + '/readyz', ca).then(response => {
+      lastReadiness = response.status === 200 ? 'ready' : response.status === 503 ? 'not-ready' : 'unexpected-status';
+      return response.status === 200;
+    }).catch(error => {
+      lastReadiness = error?.code === 'ECONNREFUSED' ? 'connection-refused'
+        : error?.code === 'ERR_TLS_CERT_ALTNAME_INVALID' ? 'certificate-name'
+        : ['SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+          'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED'].includes(error?.code) ? 'certificate-chain'
+          : 'other-transport-error';
+      return false;
+    });
     if (!ready) await delay(100);
   }
   assert.ok(ready, 'The owned Gateway did not become ready');
@@ -292,7 +319,8 @@ try {
     : gateway.exitCode === null ? 'running' : gateway.exitCode === 0 ? 'zero' : 'nonzero';
   mark('github preview fixture failed', { stage, blockedAttempt,
     gatewayRefused: typeof error?.gatewayCode === 'string', assertion: error?.name === 'AssertionError',
-    spawnStatus, gatewayExit, startupTags: [...startupTags].sort() });
+    spawnStatus, gatewayExit, startupTags: [...startupTags].sort(),
+    networkDenials: [...networkDenials].sort(), readinessAttempts, lastReadiness });
   process.exitCode = 1;
 } finally {
   const cleanup = await Promise.allSettled([admin?.stop(), browserFence?.close()]);
