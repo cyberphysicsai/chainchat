@@ -1,16 +1,16 @@
 {
   "base": "d2b560e2b26135dfb32f7e7182d6953b988dd2c4",
-  "candidate": "ff37c82d6645340cedea5c4a979aca5256e2352a",
-  "tree": "fdd4b89998db7a688bfa5b88de4f1f1306b7d57b",
-  "bundleSha256": "7ffc63a1c14e5e898dbb4571ef20381b83a5a6a54bdac2fb893d8f18607e3545",
+  "candidate": "6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0",
+  "tree": "58c44fdf708f4d6bb7fbb9bc3497cab4187ab687",
+  "bundleSha256": "4705f1094047addb862d89eeaf8a4e089583cb4724a7be84bf21c1ee9a532851",
   "files": {
     "src/gateway/talk/client-agent-consult.ts": {
       "blob": "41495a8db92a4ec27abf1908e937226ff845217a",
       "sha256": "cde0b226fcc235a328a903c29d0f105991cb5604eec424c4e7806beeb790439e"
     },
     "src/gateway/talk/client-authority.test.ts": {
-      "blob": "764ca1237c2d52b015e2279dbe177a153cc2ef72",
-      "sha256": "816a261e8042d03f2fd9b79d4847a320097957d053202e4f4763ce619b0dfc95"
+      "blob": "3fda037ff9c94c9c6ad7b149f55f7658f81857ca",
+      "sha256": "fd62e0055e8db10f7470e629e0efc58cf5903d65ec9314ef7261340e106db53b"
     }
   }
 }
