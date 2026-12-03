@@ -9,7 +9,7 @@ const expectedPaths = [
   'tools.toolSearch.enabled', 'tools.toolSearch.mode',
 ];
 const disabled = {
-  tools: { codeMode: { enabled: false }, toolSearch: { enabled: false, mode: 'code' } },
+  tools: { codeMode: { enabled: false }, toolSearch: { enabled: false, mode: 'directory' } },
   desktop: { host: { enabled: false } },
   cloudWorkers: { desktop: false },
 };
