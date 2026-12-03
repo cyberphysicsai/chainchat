@@ -2,3 +2,6 @@ native-distribution/openclaw-chainchat.bundle -text
 validation/monitor_windows_build.py -text
 validation/native-claude-windows-profile-packaged-fixture/prepare.py -text
 validation/native-claude-windows-profile-packaged-fixture/read.mjs -text
+validation/codex-offline/verify.py text eol=lf
+validation/codex-combined/firewall.ps1 text eol=lf
+validation/codex-combined/plugin-files.json text eol=lf
