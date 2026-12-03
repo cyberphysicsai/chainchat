@@ -14,4 +14,4 @@ After installer qualification, use a hosted Windows x64 job with the reconstruct
 
 The Windows wrapper builder only packages the synthetic successor. The runtime, extension, UI, and skill digests are preserved. The HTTPS proxy serves the exact test metadata and three committed asset files over loopback. Its TLS trust is scoped to the fixture environment. Budget four GiB of free scratch for the two installed trees, cache, and staging. The old handoff proof has no measured memory receipt, so run this lane serially.
 
-Local validation covered the read-only artifact check and Python and Node syntax. The hosted fixture has yet to execute.
+On a failed browser run, the receipt reports the last named stage, a failure category, and bounded counts for the owned browser's connections, update RPCs, and errors. Browser probes report only fixed readiness flags. Captured subprocess output, URLs, paths, and credentials never enter the receipt. A separate cleanup result preserves the first failure.

@@ -9,9 +9,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
+from browser_diagnostics import browser_command
 from fixture_https import release_fixture
 from https_probe import VERIFY_CATEGORIES
 from prepare import (CURRENT, MANIFEST, NODE, PYTHON, PYTHON_ARCHIVE_NAME, PYTHON_ARCHIVE_SHA256,
@@ -64,9 +66,14 @@ def checked(command, cwd, env, timeout):
 
 def verify_fixture_https(python, cwd, environment):
     probe = Path(__file__).with_name("https_probe.py")
-    response = subprocess.run([str(python), "-I", "-B", str(probe)], cwd=cwd, env=environment,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=15)
+    try:
+        response = subprocess.run([str(python), "-I", "-B", str(probe)], cwd=cwd, env=environment,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        outcome = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "process-launch-failed"
+        print(json.dumps({"phase": "fixture-https-preflight", "outcome": outcome}), flush=True)
+        raise StageQualificationError("The fixture HTTPS preflight could not finish.") from None
     try:
         raw = json.loads(response.stdout) if len(response.stdout) <= 2048 else {}
     except (ValueError, RecursionError):
@@ -241,36 +248,63 @@ def run_case(args, scratch):
 
         print("Confirm Apply in the installed browser and verify the replacement.", flush=True)
         with (scratch / "owned-gateway.log").open("wb") as log:
-            supervisor = subprocess.Popen([str(python), "-I", "-B", str(prior / "launcher.py"),
-                                           "--root", str(root), "--supervise-gateway", CURRENT],
-                                          env=child_env, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            supervisor = None
+            phase = "predecessor-process-launch"
             try:
+                supervisor = subprocess.Popen([str(python), "-I", "-B", str(prior / "launcher.py"),
+                                               "--root", str(root), "--supervise-gateway", CURRENT],
+                                              env=child_env, cwd=root, stdin=subprocess.DEVNULL,
+                                              stdout=log, stderr=log)
+                phase = "predecessor-process-ownership"
                 owner = await_owner(root, supervisor)
                 with GatewayLifetime(owner["gatewayPid"]) as predecessor:
                     driver = Path(__file__).with_name("installed-apply.mjs")
-                    result = json.loads(checked([prior / "node/node.exe", driver, root, args.playwright, args.chromium],
-                                                root, child_env, 500))
+                    phase = "browser-driver"
+                    result = browser_command([prior / "node/node.exe", driver, root, args.playwright, args.chromium],
+                                             root, child_env, 500)
+                    phase = "serial-replacement-proof"
                     assert result["originalPid"] == owner["gatewayPid"] and result["source"] == SOURCE
                     assert result["oneApply"] and result["reconciledAfterReconnect"] and result["nativeReadyAndServing"]
                     with GatewayLifetime(result["successorPid"]) as replacement:
                         _, exit_time = predecessor.times()
                         creation, _ = replacement.times()
                         assert predecessor.exit_code() == 0 and 0 < exit_time <= creation
+                phase = "state-and-proxy-preservation"
                 assert (fingerprint(chain), fingerprint(seed), sha_file(config)) == (before_chain, before_seed, config_hash)
                 assert all(traffic[name] == 1 for name in (SETUP_TEMPLATE.format(SUCCESSOR),
                            SETUP_TEMPLATE.format(SUCCESSOR) + ".sha256", "installers-manifest.json"))
                 assert traffic["metadata"] >= 2 and traffic["denied"] == 0
+                phase = "owned-gateway-retirement"
                 assert retire(root, supervisor, native)
                 print(json.dumps({"exactIntegratedL135": True, "stage": "native launcher", "oneApply": True,
                                   "serialProcessHandoff": True, "reconnectStatus": True, "poiReady": True,
                                   "timechainAndConfigPreserved": True, "cleanRetirement": True, "source": SOURCE}))
+            except StageQualificationError:
+                raise
+            except Exception as error:
+                reason = ("assertion" if isinstance(error, AssertionError) else
+                          "timeout" if isinstance(error, subprocess.TimeoutExpired) else
+                          "process-error" if isinstance(error, (OSError, subprocess.CalledProcessError)) else
+                          "invalid-json" if isinstance(error, json.JSONDecodeError) else "unclassified")
+                print(json.dumps({"phase": phase, "outcome": "failed", "reason": reason}), flush=True)
+                raise StageQualificationError("The installed managed-update acceptance failed after staging.") from None
             finally:
-                if supervisor.poll() is None:
+                preserving_failure = sys.exc_info()[0] is not None
+                if supervisor is not None and supervisor.poll() is None:
                     # Only the Popen-owned supervisor of this fresh fixture is eligible for failure cleanup.
                     executable = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
-                    subprocess.run([str(executable), "/PID", str(supervisor.pid), "/T", "/F"], cwd=scratch,
-                                   env=child_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-                    supervisor.wait(timeout=20)
+                    cleanup = "terminated"
+                    try:
+                        subprocess.run([str(executable), "/PID", str(supervisor.pid), "/T", "/F"], cwd=scratch,
+                                       env=child_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+                        supervisor.wait(timeout=20)
+                    except subprocess.TimeoutExpired:
+                        cleanup = "timeout"
+                    except OSError:
+                        cleanup = "process-error"
+                    print(json.dumps({"phase": "owned-supervisor-cleanup", "outcome": cleanup}), flush=True)
+                    if cleanup != "terminated" and not preserving_failure:
+                        raise StageQualificationError("The owned Gateway supervisor cleanup failed.") from None
 
 
 def main():
@@ -281,8 +315,17 @@ def main():
     args = parser.parse_args()
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     assert shutil.disk_usage(temp).free >= 4 * 1024**3, "The fixture needs four GiB of disposable scratch space."
-    with tempfile.TemporaryDirectory(prefix="cc-l135-", dir=temp) as owned:
-        run_case(args, Path(owned))
+    owned = tempfile.TemporaryDirectory(prefix="cc-l135-", dir=temp)
+    try:
+        run_case(args, Path(owned.name))
+    finally:
+        preserving_failure = sys.exc_info()[0] is not None
+        try:
+            owned.cleanup()
+        except OSError:
+            print(json.dumps({"phase": "owned-scratch-cleanup", "outcome": "filesystem-error"}), flush=True)
+            if not preserving_failure:
+                raise StageQualificationError("The owned managed-update scratch cleanup failed.") from None
 
 
 if __name__ == "__main__":
