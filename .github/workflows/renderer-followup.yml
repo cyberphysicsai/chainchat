@@ -1,15 +1,15 @@
-name: ChainChat Settings, Security and Devices browser qualification
+name: ChainChat assistant GitHub references qualification
 
 on:
   push:
-    branches: [codex-validation-native-settings-security-devices-dfc2a0a]
+    branches: [codex-validation-native-github-checkout-83ee784]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-settings-security-devices-dfc2a0a'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-github-checkout-83ee784'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     env:
@@ -47,11 +47,11 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = dfc2a0a76193454e5bbaffc55086554f68360e61
+          test "$(git rev-parse HEAD)" = 83ee78450b9022ecfa7f5a6c26f30d4d3cac18dc
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify the bundled Settings, Security and Devices flows
+      - name: Verify scoped links in the bundled primary Chat
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \

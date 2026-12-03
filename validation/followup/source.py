@@ -14,6 +14,7 @@ FOLLOWUP = "2dfbcf23b38307041798cffba634f629fd7076c0"
 THREADS = "b1fa0cab2947dcb6ebf4f76475d51d5439819bdf"
 CANDIDATE = "bc1585beec02a55ec8fa0090ea976da0060c4c7d"
 SETTINGS = "dfc2a0a76193454e5bbaffc55086554f68360e61"
+LINKS = "83ee78450b9022ecfa7f5a6c26f30d4d3cac18dc"
 
 
 def file_digest(name):
@@ -25,6 +26,7 @@ def verify_source(checkout, should_import):
     followup = json.loads((HERE / "source-scope.json").read_bytes())
     current = json.loads((HERE / "roster-redaction-source-scope.json").read_bytes())
     settings = json.loads((HERE / "settings-security-device-source-scope.json").read_bytes())
+    links = json.loads((HERE / "checkout-source-scope.json").read_bytes())
     assert (prior["baseCommit"], prior["candidateCommit"], followup["base"], followup["candidate"]) == (
         BASE, RENDERER, RENDERER, FOLLOWUP,
     )
@@ -35,6 +37,10 @@ def verify_source(checkout, should_import):
         CANDIDATE, SETTINGS, current["tree"],
     )
     assert len(settings["files"]) == 20
+    assert (links["base"], links["candidate"], links["baseTree"]) == (
+        SETTINGS, LINKS, settings["tree"],
+    )
+    assert len(links["files"]) == 21
     assert followup["baseTree"] == prior["candidateTree"]
     assert followup["skillTree"] == prior["skillTree"]
     assert followup["lockSha256"] == prior["lockSha256"]
@@ -42,6 +48,7 @@ def verify_source(checkout, should_import):
     assert file_digest("renderer-followup.patch") == followup["patchSha256"]
     assert file_digest("roster-redaction.patch") == current["patchSha256"]
     assert file_digest("settings-security-devices.patch") == settings["patchSha256"]
+    assert file_digest("checkout-links.patch") == links["patchSha256"]
 
     def git(*args):
         return subprocess.check_output(["git", "--no-optional-locks", "-C", str(checkout), *args])
@@ -70,8 +77,10 @@ def verify_source(checkout, should_import):
         import_bundle("renderer-bc1585be.bundle", current["bundleSha256"], FOLLOWUP, CANDIDATE)
         assert ref("HEAD^{tree}") == current["tree"]
         import_bundle("renderer-dfc2a0a.bundle", settings["bundleSha256"], CANDIDATE, SETTINGS)
+        assert ref("HEAD^{tree}") == settings["tree"]
+        import_bundle("renderer-83ee784.bundle", links["bundleSha256"], SETTINGS, LINKS)
 
-    assert ref("HEAD") == SETTINGS
+    assert ref("HEAD") == LINKS
     assert ref(f"{BASE}^{{tree}}") == prior["baseTree"]
     assert ref(f"{RENDERER}^") == BASE
     assert ref(f"{RENDERER}^{{tree}}") == followup["baseTree"]
@@ -81,9 +90,11 @@ def verify_source(checkout, should_import):
     assert ref(f"{CANDIDATE}^") == THREADS
     assert ref(f"{CANDIDATE}~2") == FOLLOWUP
     assert ref(f"{CANDIDATE}^{{tree}}") == current["tree"]
-    assert ref("HEAD^") == settings["parent"]
-    assert ref("HEAD~4") == CANDIDATE
-    assert ref("HEAD^{tree}") == settings["tree"]
+    assert ref(f"{SETTINGS}^") == settings["parent"]
+    assert ref(f"{SETTINGS}~4") == CANDIDATE
+    assert ref(f"{SETTINGS}^{{tree}}") == settings["tree"]
+    assert ref("HEAD^") == SETTINGS
+    assert ref("HEAD^{tree}") == links["tree"]
     assert ref("HEAD:pnpm-lock.yaml") == prior["lockBlob"]
     assert hashlib.sha256(git("show", "HEAD:pnpm-lock.yaml")).hexdigest() == followup["lockSha256"]
     assert ref("HEAD:extensions/chainchat/skill/proof-of-interaction") == followup["skillTree"]
@@ -93,14 +104,15 @@ def verify_source(checkout, should_import):
         (BASE, RENDERER, prior["files"]), (RENDERER, FOLLOWUP, followup["files"]),
         (FOLLOWUP, CANDIDATE, current["files"]),
         (CANDIDATE, SETTINGS, settings["files"]),
+        (SETTINGS, LINKS, links["files"]),
     ):
         names = git("diff", "--name-only", "--no-renames", "-z", base, candidate).decode("utf-8")
         assert names.split("\0")[:-1] == list(files)
         for name, expected in files.items():
             assert ref(f"{candidate}:{name}") == expected["blob"], name
             assert hashlib.sha256(git("show", f"{candidate}:{name}")).hexdigest() == expected["sha256"], name
-    return {"source": SETTINGS, "tree": settings["tree"], "base": CANDIDATE,
-            "lockSha256": followup["lockSha256"], "deltaSha256": settings["patchSha256"]}
+    return {"source": LINKS, "tree": links["tree"], "base": SETTINGS,
+            "lockSha256": followup["lockSha256"], "deltaSha256": links["patchSha256"]}
 
 
 if __name__ == "__main__":

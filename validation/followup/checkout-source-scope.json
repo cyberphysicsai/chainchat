@@ -1,0 +1,94 @@
+{
+  "base": "dfc2a0a76193454e5bbaffc55086554f68360e61",
+  "baseTree": "a0f72f22db82a228a3e5f0750ecedc11a0052268",
+  "candidate": "83ee78450b9022ecfa7f5a6c26f30d4d3cac18dc",
+  "tree": "52fb8f8a8549c592d245d4e6a963fa242a9ede47",
+  "bundleSha256": "fabfaa0990ef06fde9a7acc98cea3f70a67f40bcd5348df03742aa0fa4e83eda",
+  "patchSha256": "900b0bdefaa859aad2d36724d5a28848058150fac6965b64f560a5997af4b704",
+  "files": {
+    "src/gateway/control-ui-contract.ts": {
+      "blob": "70c3227701716876f86e11c91ae11361c8216e84",
+      "sha256": "e16f6ac5afb6cec8a9d456c68ca5e6972fbaed7038917e105e8e048b456c3e42"
+    },
+    "src/gateway/control-ui-session-prs-branch.test.ts": {
+      "blob": "655d16ee383e5aa892fb5ae60b484792a28ba09c",
+      "sha256": "7d43088e2452fb3d90cc092317c7752652c2eee3e9e94b704b1dbaee3a239a32"
+    },
+    "src/gateway/control-ui-session-prs-host.test.ts": {
+      "blob": "a3f8879182ee7af44baa155684e2cb1ddb61b820",
+      "sha256": "ff79dac5b01590641e40cfc60b77e359ec3c5be99da007e3df968918ad03b9f2"
+    },
+    "src/gateway/control-ui-session-prs-publication.test.ts": {
+      "blob": "243abe2a0a5424f741fcd7f8abc4ec703a267727",
+      "sha256": "15c432d63756aa949ae0324b73a953c31bfde0c86f285fcaa4e8014d26eb86ea"
+    },
+    "src/gateway/control-ui-session-prs-retention.test.ts": {
+      "blob": "d2198895cfff9c81a6a97e70893d32168d76dd91",
+      "sha256": "fc56f31a29e41b638d014c61d113ca4222b04228e4b9416df1ed17c0d11e2176"
+    },
+    "src/gateway/control-ui-session-prs.test.ts": {
+      "blob": "9e73c7cf3145bdbbf528e3db781373ad37f5b177",
+      "sha256": "3d1d16c63a032c545ca2277aa0446f12b170376d48fd3775605a5f87dfca37c8"
+    },
+    "src/gateway/control-ui-session-prs.ts": {
+      "blob": "e383c713b1eb70e3bd1e414cb6cbc812837a4a10",
+      "sha256": "6685d277366eae6cbe25fafc2a21070078bacd6574cc227a8b254b6ad398234c"
+    },
+    "ui/src/components/markdown-github-refs.ts": {
+      "blob": "cf487db136dc8fede3c81f416a121c96558ffb97",
+      "sha256": "8b692786c1e5caef5fac17efe000b4b670825a8410432b757bf3a800dcefd3bb"
+    },
+    "ui/src/components/markdown-links.test.ts": {
+      "blob": "333c1fe7657b4b6edb786475d2b9cf02b19346e5",
+      "sha256": "13d43104f3c6cd04b3454c16791ea78a54842a66bf74b6d2f203affda34ae875"
+    },
+    "ui/src/components/markdown-render-options.ts": {
+      "blob": "2866d01648603940a68bba705670a5ece753ca23",
+      "sha256": "fb4f81a6bce5232f47a6665df00b21aced04b10c46af1949fd051f5e16746760"
+    },
+    "ui/src/components/markdown.ts": {
+      "blob": "937e5e528a915c06db15fdf0e0d42727ec208388",
+      "sha256": "342e1520fbac97236322132602656b6f86d21f40cdc4e83ca231c36a7ed699e1"
+    },
+    "ui/src/lib/session-pull-requests.test.ts": {
+      "blob": "077f2d6c9056b33c5a6bb64251cd939a7ae92542",
+      "sha256": "b8d95dcaee7733944d6de6568f3c5d355667ba0da0d235d88612ca12cb4b92a3"
+    },
+    "ui/src/lib/session-pull-requests.ts": {
+      "blob": "4642536a8703bb6b407ccf3e664b230c9d598dd5",
+      "sha256": "071b7fd97a5ffde571a8c6d7bd15d6ba81ada08f634c5b68118c793577149092"
+    },
+    "ui/src/pages/chat/chat-github-reference-context.test.ts": {
+      "blob": "2f94aaa466a78667017fe8b0059b82d96e2784b0",
+      "sha256": "7f59ef298c68040000926117c9c7d3ed5d0e5df768be7f9ea41a5f5bd8a4a88b"
+    },
+    "ui/src/pages/chat/chat-github-reference-context.ts": {
+      "blob": "21dc4e15a45622555813ae28ee678795dbb584ea",
+      "sha256": "30f653ac3e161f5827ef2c7cf3028e48765c86fd564dfd25fd6d3380c3231233"
+    },
+    "ui/src/pages/chat/chat-pane-render.ts": {
+      "blob": "559574b56112fe157150be65c3e8f376030ab7a4",
+      "sha256": "5ddcaf94b2565998c3ecc0fc26393dbf6499618502d4ff43604c8e9eb8ee88c8"
+    },
+    "ui/src/pages/chat/chat-pane-runtime-view.tsx": {
+      "blob": "e41645bd1bdc3cd686959a056e4abc2b0a45f5a2",
+      "sha256": "cf2d7111a7f95883b9a04a7afba73a3bd9696efca0837da5cd4f184300ca5445"
+    },
+    "ui/src/pages/chat/chat-pane-session.ts": {
+      "blob": "6480005c631363448eb4b31c4b77dcc5a620713e",
+      "sha256": "c17c78a27d0f56fbf33dbd28aa0a8242e6792328ea9edf3d54364843c928189f"
+    },
+    "ui/src/pages/chat/components/chat-message-bubble-options.ts": {
+      "blob": "f8bef008469492013542f092b2555c8a65f67c97",
+      "sha256": "5635ea4c50f6b6aecb26f2a1ac93a42f0ee6273589db2b1748f37648ec088924"
+    },
+    "ui/src/pages/chat/components/chat-message-bubble-presentation.ts": {
+      "blob": "805371c4a1df2257049ab84541cd28c1ddb2d9b1",
+      "sha256": "25764248d88bf79207f492373dcbdcd0b00a19741e8b91a6b0afc85254361cfb"
+    },
+    "ui/src/pages/chat/components/chat-transcript-actions.ts": {
+      "blob": "a9f8c188514c115ac5da167bd3716400be5220db",
+      "sha256": "a6e3db6f69a591e4b954b23f9a1a09a1394a8976cf4095f75679bd6a73885305"
+    }
+  }
+}
