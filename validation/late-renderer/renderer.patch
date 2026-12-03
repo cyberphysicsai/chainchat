@@ -1,0 +1,1080 @@
+diff --git a/ui/src/components/app-sidebar-pages.tsx b/ui/src/components/app-sidebar-pages.tsx
+index 40226129af85f16da4bc14098b1915a47f851dfe..23d6757b4fa13fa302c8e1c20493d597621ba549 100644
+--- a/ui/src/components/app-sidebar-pages.tsx
++++ b/ui/src/components/app-sidebar-pages.tsx
+@@ -6,9 +6,11 @@ import {
+   serializeSidebarEntry,
+   SIDEBAR_NAV_ROUTES,
+   titleForRoute,
+-  type SidebarZoneEntry,
+ } from "../app-navigation.ts";
++import { useApplication } from "../lib/reactive/context.ts";
+ import { t } from "../lib/reactive/i18n.ts";
++import { projectOwner } from "../lib/reactive/projection.ts";
++import { pluginNavigationMatchRank } from "../plugins/control-ui-navigation-match.ts";
+ import { renderAppSidebarPluginTab, type AppSidebarRenderHost } from "./app-sidebar-render.tsx";
+ import type { SidebarRecentSession } from "./app-sidebar-session-types.ts";
+ import { McpAppCatalog } from "./mcp-app-catalog.tsx";
+@@ -18,6 +20,8 @@ import { Icon } from "./solid/icon.tsx";
+ /** Pages is the accessible destination catalog, not another favorites list. */
+ export function SidebarPages(props: { host: AppSidebarRenderHost }): JSX.Element {
+   const zone = createMemo(() => props.host.reconciledSidebarZone());
++  const route = projectOwner(useApplication().router, () => window.location.href, Object.is);
++  const pluginNavigation = () => props.host.pluginNavigation();
+   const dashboards = () => props.host.navigationCatalog.dashboards;
+   const dashboardRows = createMemo(() =>
+     props.host.sidebarSnapshot
+@@ -43,7 +47,7 @@ export function SidebarPages(props: { host: AppSidebarRenderHost }): JSX.Element
+       .map((route) => serializeSidebarEntry({ type: "route", route }));
+     for (const key of new Set([
+       ...zone().pluginTabs.keys(),
+-      ...props.host.pluginNavigation().map((entry) => entry.key),
++      ...pluginNavigation().map((entry) => entry.key),
+     ])) {
+       result.push(serializeSidebarEntry({ type: "plugin", key }));
+     }
+@@ -52,6 +56,60 @@ export function SidebarPages(props: { host: AppSidebarRenderHost }): JSX.Element
+     }
+     return result;
+   });
++  const groups = createMemo(() => {
++    const tabs = zone().pluginTabs;
++    const entries = pluginNavigation().filter(({ key }) => !tabs.has(key));
++    const plugins = new Map(entries.map((entry) => [entry.key, entry]));
++    const childrenByParent = new Map<(typeof entries)[number], typeof entries>();
++    for (const child of entries) {
++      if (!child.value.parent) {
++        continue;
++      }
++      const parent = plugins.get(`${child.pluginId}/${child.value.parent}`);
++      // Only roots own a group. Orphans, cycles and deeper destinations keep their Pages rows.
++      if (!parent || parent.value.parent) {
++        continue;
++      }
++      const children = childrenByParent.get(parent) ?? [];
++      children.push(child);
++      childrenByParent.set(parent, children);
++    }
++    const expanded = new Map<string, { current: string; children: string[] }>();
++    const nested = new Set<string>();
++    if (!childrenByParent.size) {
++      return { expanded, nested };
++    }
++    const location = new URL(route.read());
++    for (const [parent, children] of childrenByParent) {
++      let highest = -1;
++      let current = "";
++      const ordered = children.toSorted(
++        (a, b) =>
++          (a.value.order ?? 0) - (b.value.order ?? 0) || a.value.label.localeCompare(b.value.label),
++      );
++      for (const entry of [parent, ...ordered]) {
++        const rank = pluginNavigationMatchRank(
++          entry.host.navigation.pageHref(entry.value.page),
++          location,
++        );
++        if (rank > highest) {
++          highest = rank;
++          current = serializeSidebarEntry({ type: "plugin", key: entry.key });
++        }
++      }
++      if (current) {
++        const childKeys = ordered.map(({ key }) => serializeSidebarEntry({ type: "plugin", key }));
++        expanded.set(serializeSidebarEntry({ type: "plugin", key: parent.key }), {
++          current,
++          children: childKeys,
++        });
++        for (const key of childKeys) {
++          nested.add(key);
++        }
++      }
++    }
++    return { expanded, nested };
++  });
+   return (
+     <nav
+       class="sidebar-pages"
+@@ -60,37 +118,41 @@ export function SidebarPages(props: { host: AppSidebarRenderHost }): JSX.Element
+       onDrop={(event) => props.host.sessionOrganizer.handleSessionListDrop(event)}
+     >
+       <McpAppCatalog surface="sidebar" />
+-      <For each={entries()}>
++      <For each={entries().filter((key) => !groups().nested.has(key))}>
+         {(key) => {
+-          // Allocate once per entry; the rendered link owns its reactive fields.
+-          const content = renderAppSidebarPageEntry(
++          const group = () => groups().expanded.get(key);
++          const row = renderAppSidebarPageEntry(
+             props.host,
+-            parseSidebarEntry(key)!,
++            key,
+             rows,
+             () => zone().pluginTabs,
++            () => {
++              const current = group()?.current;
++              return current === undefined ? undefined : current === key;
++            },
+           );
+           return (
+-            <div class="sidebar-pages__entry">
+-              {content}
+-              <button
+-                type="button"
+-                class={[
+-                  "sidebar-pages__pin",
+-                  { "sidebar-pages__pin--pinned": props.host.sidebarEntries.includes(key) },
+-                ]}
+-                disabled={Boolean(props.host.sidebarSnapshot)}
+-                aria-label={t(props.host.sidebarEntries.includes(key) ? "nav.unpin" : "nav.pin")}
+-                onClick={() => {
+-                  if (props.host.sidebarEntries.includes(key)) {
+-                    props.host.sessionOrganizer.removeSidebarEntry(key);
+-                  } else {
+-                    props.host.sessionOrganizer.writeSidebarEntryAt(key, undefined, undefined);
+-                  }
+-                }}
+-              >
+-                <Icon name="pin" />
+-              </button>
+-            </div>
++            <>
++              {row}
++              <Show when={group()}>
++                {(section) => (
++                  <ul class="sidebar-pages__children">
++                    <For each={section().children}>
++                      {(child) => {
++                        const childRow = renderAppSidebarPageEntry(
++                          props.host,
++                          child,
++                          rows,
++                          () => zone().pluginTabs,
++                          () => section().current === child,
++                        );
++                        return <li>{childRow}</li>;
++                      }}
++                    </For>
++                  </ul>
++                )}
++              </Show>
++            </>
+           );
+         }}
+       </For>
+@@ -110,14 +172,16 @@ export function SidebarPages(props: { host: AppSidebarRenderHost }): JSX.Element
+ 
+ function renderAppSidebarPageEntry(
+   host: AppSidebarRenderHost,
+-  entry: SidebarZoneEntry,
++  serialized: string,
+   sessionRows: () => ReadonlyMap<string, SidebarRecentSession>,
+   pluginTabs: () => ReadonlyMap<string, GatewayControlUiPluginTab>,
++  current: () => boolean | undefined,
+ ): JSX.Element {
++  const entry = parseSidebarEntry(serialized)!;
+   if (entry.type === "person") {
+     return undefined;
+   }
+-  const serialized = serializeSidebarEntry(entry);
++  const pinned = () => host.sidebarEntries.includes(serialized);
+   const pluginTab = () => (entry.type === "plugin" ? pluginTabs().get(entry.key) : undefined);
+   const pinnedSession = () => (entry.type === "session" ? sessionRows().get(entry.key) : undefined);
+   const content =
+@@ -131,6 +195,7 @@ function renderAppSidebarPageEntry(
+             prop:kind={"navigation"}
+             prop:navigationKey={entry.key}
+             prop:navigationChildren={false}
++            prop:navigationCurrent={current()}
+             prop:navigationMenus={host.sidebarMenus}
+           />
+         }
+@@ -143,29 +208,47 @@ function renderAppSidebarPageEntry(
+   const draggable = () =>
+     !host.sidebarSnapshot && (entry.type === "route" || entry.type === "plugin");
+   return (
+-    <div
+-      class={[
+-        "sidebar-zone-entry",
+-        {
+-          "sidebar-zone-entry--dragging": host.sessionOrganizer.draggingSidebarEntry === serialized,
+-        },
+-      ]}
+-      data-sidebar-entry={serialized}
+-      draggable={draggable() ? "true" : "false"}
+-      onDragStart={
+-        entry.type === "route"
+-          ? (event: DragEvent) => host.sessionOrganizer.startSidebarRouteDrag(event, entry.route)
+-          : entry.type === "plugin"
+-            ? (event: DragEvent) => host.sessionOrganizer.startSidebarPluginDrag(event, entry.key)
+-            : undefined
+-      }
+-      onDragEnd={() => {
+-        if (draggable()) {
+-          host.sessionOrganizer.finishSidebarEntryDrag();
++    <div class="sidebar-pages__entry">
++      <div
++        class={[
++          "sidebar-zone-entry",
++          {
++            "sidebar-zone-entry--dragging":
++              host.sessionOrganizer.draggingSidebarEntry === serialized,
++          },
++        ]}
++        data-sidebar-entry={serialized}
++        draggable={draggable() ? "true" : "false"}
++        onDragStart={
++          entry.type === "route"
++            ? (event: DragEvent) => host.sessionOrganizer.startSidebarRouteDrag(event, entry.route)
++            : entry.type === "plugin"
++              ? (event: DragEvent) => host.sessionOrganizer.startSidebarPluginDrag(event, entry.key)
++              : undefined
+         }
+-      }}
+-    >
+-      {content}
++        onDragEnd={() => {
++          if (draggable()) {
++            host.sessionOrganizer.finishSidebarEntryDrag();
++          }
++        }}
++      >
++        {content}
++      </div>
++      <button
++        type="button"
++        class={["sidebar-pages__pin", { "sidebar-pages__pin--pinned": pinned() }]}
++        disabled={Boolean(host.sidebarSnapshot)}
++        aria-label={t(pinned() ? "nav.unpin" : "nav.pin")}
++        onClick={() => {
++          if (pinned()) {
++            host.sessionOrganizer.removeSidebarEntry(serialized);
++          } else {
++            host.sessionOrganizer.writeSidebarEntryAt(serialized, undefined, undefined);
++          }
++        }}
++      >
++        <Icon name="pin" />
++      </button>
+     </div>
+   );
+ }
+diff --git a/ui/src/components/link-reader-hovercard-interactions.test.ts b/ui/src/components/link-reader-hovercard-interactions.test.ts
+index 27bf2433e73d7160fe3fd39f9670bdae154de6fd..2b9ea0118a582e1e5cecd4435a7b2e8163a7a205 100644
+--- a/ui/src/components/link-reader-hovercard-interactions.test.ts
++++ b/ui/src/components/link-reader-hovercard-interactions.test.ts
+@@ -524,6 +524,56 @@ describe("generic preview portal lifecycle", () => {
+     expect(titleLinkInCard()).not.toBeNull();
+   });
+ 
++  it("waits for a fresh visible success after reconnecting with the same auth scope", async () => {
++    const retired = createDeferred<ReturnType<typeof issuePreviewResponse>>();
++    const current = createDeferred<ReturnType<typeof issuePreviewResponse>>();
++    const next = createDeferred<ReturnType<typeof issuePreviewResponse>>();
++    const request = vi
++      .fn()
++      .mockResolvedValueOnce(issuePreviewResponse())
++      .mockReturnValueOnce(retired.promise)
++      .mockReturnValueOnce(current.promise)
++      .mockReturnValueOnce(next.promise);
++    const client = { request, connected: true, connectionGeneration: 1, recoveryScope: "account" };
++    const { anchor, provider } = createLink(ISSUE_HREF);
++    provider.client = client as unknown as GatewayBrowserClient;
++    await hover(anchor);
++    expect(titleLinkInCard()).not.toBeNull();
++    leave(anchor);
++    await vi.advanceTimersByTimeAsync(250);
++
++    anchor.href = "https://github.com/openclaw/openclaw/issues/99816";
++    await hover(anchor);
++    expect(hovercard()?.dataset.loading).toBe("true");
++    leave(anchor);
++    await vi.advanceTimersByTimeAsync(250);
++
++    client.connectionGeneration++;
++    anchor.href = "https://github.com/openclaw/openclaw/issues/99817";
++    const mounted = observeHovercardMounts();
++    await hover(anchor);
++    expect(request).toHaveBeenCalledTimes(3);
++    expect(hovercard()).toBeNull();
++    expect(mounted).toEqual([]);
++    retired.resolve(issuePreviewResponse({ number: 99816, title: "Retired connection" }));
++    await vi.advanceTimersByTimeAsync(0);
++    expect(hovercard()).toBeNull();
++    expect(mounted).toEqual([]);
++
++    current.resolve(issuePreviewResponse({ number: 99817, title: "Current connection" }));
++    await vi.advanceTimersByTimeAsync(0);
++    expect(titleLinkInCard()?.textContent).toBe("Current connection");
++    leave(anchor);
++    await vi.advanceTimersByTimeAsync(250);
++
++    anchor.href = "https://github.com/openclaw/openclaw/issues/99818";
++    await hover(anchor);
++    expect(request).toHaveBeenCalledTimes(4);
++    expect(hovercard()?.dataset.loading).toBe("true");
++    next.resolve(issuePreviewResponse({ number: 99818 }));
++    await vi.advanceTimersByTimeAsync(0);
++  });
++
+   it.each([true])(
+     "holds pointer traversal and releases after a title click (%s)",
+     async (clicked) => {
+diff --git a/ui/src/components/link-reader-hovercard-owner.ts b/ui/src/components/link-reader-hovercard-owner.ts
+index 9833affae2cacf45f0cd0e8bf35b02e2d07be6fb..bdcf866d69d8c40ab1743ba492c87a6b13e4f891 100644
+--- a/ui/src/components/link-reader-hovercard-owner.ts
++++ b/ui/src/components/link-reader-hovercard-owner.ts
+@@ -585,7 +585,7 @@ export class HovercardOwner {
+       renderLoading(card, this.positionPreview);
+     }
+     this.mountPreview(anchor, card, Boolean(existing));
+-    if (preview && !seeded && this.previewContext) {
++    if (preview && !preview.stale && !seeded && this.host.client?.connected && this.previewContext) {
+       this.previewContext.succeeded = true;
+     }
+   }
+diff --git a/ui/src/components/link-reader-preview.tsx b/ui/src/components/link-reader-preview.tsx
+index f1861550dd3150d5d92dcaf07113972a6b89629a..6c56c6be0f519c188b6d545b91340a656dfc43bf 100644
+--- a/ui/src/components/link-reader-preview.tsx
++++ b/ui/src/components/link-reader-preview.tsx
+@@ -474,6 +474,7 @@ export type CacheEntry = {
+ 
+ export type PreviewContext = {
+   recoveryScope: string;
++  connectionGeneration: number;
+   succeeded: boolean;
+ };
+ 
+@@ -490,13 +491,19 @@ export function previewContextFor(
+     previewContexts.set(client, contexts);
+   }
+   const key = agentId ?? "";
++  const { connectionGeneration, recoveryScope } = client;
+   let context = contexts.get(key);
+-  if (!context || context.recoveryScope !== client.recoveryScope) {
++  if (!context || context.recoveryScope !== recoveryScope) {
+     context = {
+-      recoveryScope: client.recoveryScope,
++      recoveryScope,
++      connectionGeneration,
+       succeeded: false,
+     };
+     contexts.set(key, context);
++  } else if (context.connectionGeneration !== connectionGeneration) {
++    // A reconnect needs a fresh success to show loaders. Keep same-scope offline metadata.
++    context.connectionGeneration = connectionGeneration;
++    context.succeeded = false;
+   }
+   return context;
+ }
+diff --git a/ui/src/components/markdown-links.test.ts b/ui/src/components/markdown-links.test.ts
+index 7d93188804a810c0ed21890ad935714e93eb2697..2a9ad1ebfcb6fb875a985c4cfb1fb154326cc4bf 100644
+--- a/ui/src/components/markdown-links.test.ts
++++ b/ui/src/components/markdown-links.test.ts
+@@ -325,6 +325,30 @@ describe("toSanitizedMarkdownHtml links", () => {
+       }
+     });
+ 
++    it.each([
++      [`${repoUrl}/issues/3435#issuecomment-7`, "#3435", "issue"],
++      [`<${pullUrl}/files#diff-current>`, "#3434", "pull"],
++      [`\`${pullUrl}/commits/abc1234\``, "#3434", "pull"],
++    ])(
++      "keeps compact Chat item labels and their full destinations for %s",
++      (input, label, kind) => {
++        const href = input.replaceAll(/[<>`]/gu, "");
++        const options = { compactBareGitHubItems: true };
++        const plain = `See ${input} in context.`;
++        for (const fragment of [render(plain, options), renderStreaming(plain, options)]) {
++          const link = fragment.querySelector<HTMLAnchorElement>("a.markdown-github-item");
++          expect(link?.textContent).toBe(label);
++          expect(link?.getAttribute("aria-label")).toBe(`openclaw/openclaw${label}`);
++          expect(link?.getAttribute("href")).toBe(href);
++          expect(link?.getAttribute("data-github-kind")).toBe(kind);
++        }
++        expect(render(plain).querySelector("a")?.textContent).toBe(`openclaw/openclaw${label}`);
++        expect(render(`[the change](${href})`, options).querySelector("a")?.textContent).toBe(
++          "the change",
++        );
++      },
++    );
++
+     it.each([
+       ["github in query", "[docs](https://example.com/?to=https://github.com/openclaw)"],
+       ["image-only item", "[![build](data:image/png;base64,x)](https://github.com/o/r/pull/3434)"],
+diff --git a/ui/src/components/markdown-parser.ts b/ui/src/components/markdown-parser.ts
+index 2a80679e013099f0c9595721d7d0ce2ca5e8387f..ea35627504b386afaf241396bd715c29f10b618c 100644
+--- a/ui/src/components/markdown-parser.ts
++++ b/ui/src/components/markdown-parser.ts
+@@ -494,6 +494,9 @@ export function createMarkdownParser(): MarkdownItParser {
+               content.splice(1, content.length - 2, label);
+               label.content = repositories.size === 1 ? `#${item.number}` : reference;
+               open.attrSet("aria-label", `${label.content}: ${title}`);
++            } else if (generated && state.env.compactBareGitHubItems) {
++              label.content = `#${item.number}`;
++              open.attrSet("aria-label", reference);
+             } else {
+               label.content = reference;
+             }
+diff --git a/ui/src/components/markdown-render-options.ts b/ui/src/components/markdown-render-options.ts
+index 2f57dc1952c6704b095cab09a5f9d2f5dcd203b0..236dcf5a9b173feac5143f39dbed2bd0f332ba48 100644
+--- a/ui/src/components/markdown-render-options.ts
++++ b/ui/src/components/markdown-render-options.ts
+@@ -9,6 +9,7 @@ export type MarkdownRenderOptions = {
+   assistantTranscriptRoleHeaders?: boolean;
+   codeBlockChrome?: "copy" | "none";
+   codeBlockInteraction?: "interactive" | "wrap" | "static";
++  compactBareGitHubItems?: boolean;
+   fileLinks?: boolean;
+   /** Selection cues accept query-bearing references without resolving or reading them. */
+   documentFileLinks?: boolean | "select";
+@@ -36,6 +37,7 @@ export function normalizeMarkdownRenderOptions(
+     assistantTranscriptRoleHeaders: options.assistantTranscriptRoleHeaders ?? false,
+     codeBlockChrome: options.codeBlockChrome ?? "copy",
+     codeBlockInteraction: options.codeBlockInteraction ?? "static",
++    compactBareGitHubItems: options.compactBareGitHubItems ?? false,
+     fileLinks: options.fileLinks ?? false,
+     documentFileLinks: options.documentFileLinks ?? false,
+     humanMentions: options.humanMentions ?? [],
+diff --git a/ui/src/components/markdown.ts b/ui/src/components/markdown.ts
+index 99298adedd4fd357453a404d049bb7c5cd191ba5..b44e2bb0dfb57888e4994e962a7546d71df495c6 100644
+--- a/ui/src/components/markdown.ts
++++ b/ui/src/components/markdown.ts
+@@ -373,7 +373,7 @@ function prepareSanitizedMarkdown(
+ }
+ 
+ export function markdownRenderKey(options: MarkdownRenderEnv): string {
+-  return `${i18n.getLocale()}\0${options.assistantTranscriptRoleHeaders}\0${options.codeBlockChrome}\0${options.codeBlockInteraction}\0${options.fileLinks}\0${options.documentFileLinks}\0${options.interactiveImages}\0${options.linkFavicons}\0${options.progressBars}\0${options.mode}\0${options.remoteImages}\0${options.sessionLinks}\0${options.tableInteractions}\0${JSON.stringify(options.humanMentionTokens ?? [])}`;
++  return `${i18n.getLocale()}\0${options.assistantTranscriptRoleHeaders}\0${options.codeBlockChrome}\0${options.codeBlockInteraction}\0${options.compactBareGitHubItems}\0${options.fileLinks}\0${options.documentFileLinks}\0${options.interactiveImages}\0${options.linkFavicons}\0${options.progressBars}\0${options.mode}\0${options.remoteImages}\0${options.sessionLinks}\0${options.tableInteractions}\0${JSON.stringify(options.humanMentionTokens ?? [])}`;
+ }
+ 
+ function toPlainTextElement(value: string, options: MarkdownRenderEnv): HTMLDivElement {
+diff --git a/ui/src/e2e/chat-nested-tool-presentation.e2e.test.ts b/ui/src/e2e/chat-nested-tool-presentation.e2e.test.ts
+index 74359f436e141b5e7a40e44c14d33dfdd971b6ca..4aef82467e57fb3f27abc6a72dc2caa70e3bd6ee 100644
+--- a/ui/src/e2e/chat-nested-tool-presentation.e2e.test.ts
++++ b/ui/src/e2e/chat-nested-tool-presentation.e2e.test.ts
+@@ -40,10 +40,9 @@ async function expectCollapsed(work: Locator) {
+   const summary = work.locator(":scope > .chat-activity-group__summary");
+   expect(await summary.getAttribute("aria-expanded")).toBe("false");
+   expect(await summary.locator(".chat-activity-group__label").textContent()).toBe(
+-    "Commands, read files",
++    "1 command · 1 read · 1 failed",
+   );
+-  // The wrapper returned, but the failed child keeps its own outcome inside the group.
+-  expect(await summary.textContent()).not.toContain("Some actions failed");
++  // The count names the failed child without exposing its result in the collapsed group.
+   expect(await summary.textContent()).not.toContain("/workspace/README.md");
+   expect(await work.textContent()).not.toContain("gh: command not found");
+ }
+diff --git a/ui/src/e2e/chat-tool-turn-outcome.e2e.test.ts b/ui/src/e2e/chat-tool-turn-outcome.e2e.test.ts
+index 10d51f8e62eb6749295aeff8d177779228d532e3..516f313e5456a59b6b42657bf5f9f5e5dd377f06 100644
+--- a/ui/src/e2e/chat-tool-turn-outcome.e2e.test.ts
++++ b/ui/src/e2e/chat-tool-turn-outcome.e2e.test.ts
+@@ -297,7 +297,7 @@ suite.define(() => {
+     });
+     const activity = page.locator(".chat-group--activity .chat-activity-group__summary");
+     await activity.waitFor();
+-    expect((await activity.textContent())?.trim()).toBe("Read files, edited files");
++    expect((await activity.textContent())?.trim()).toBe("1 read · 1 edit");
+     const activityGeometry = await activity.evaluate((node) => {
+       const container = node.closest<HTMLElement>(".chat-activity-group");
+       const label = node.querySelector<HTMLElement>(".chat-activity-group__label");
+@@ -411,7 +411,7 @@ suite.define(() => {
+     await expect
+       .poll(() => page.evaluate(() => document.documentElement.dataset.themeMode))
+       .toBe("dark");
+-    expect((await summary.textContent())?.trim()).toBe("Ran commands, edited files");
++    expect((await summary.textContent())?.trim()).toBe("1 command · 1 edit");
+     expect(await patchRow.locator(".chat-tool-row__verb").textContent()).toBe("Changed");
+     await context.close();
+   });
+diff --git a/ui/src/e2e/sidebar-customization.e2e.test.ts b/ui/src/e2e/sidebar-customization.e2e.test.ts
+index ca31d6c9d29a61bbcfd1c9bbc977941fc1eadf0b..5b3031df9bde9fdc2c93dea8a47ae374b23f110f 100644
+--- a/ui/src/e2e/sidebar-customization.e2e.test.ts
++++ b/ui/src/e2e/sidebar-customization.e2e.test.ts
+@@ -220,7 +220,7 @@ suite.define(() => {
+               await operationsEntry
+                 .getByRole("link", { name: "Operations", exact: true })
+                 .waitFor();
+-              // Pages owns a flat entry for every registration, including plugin children.
++              // The active Pages group owns each child once. Pinned rail cells stay standalone.
+               expect(
+                 await pages.getByRole("link", { name: "Operations", exact: true }).count(),
+               ).toBe(1);
+@@ -233,7 +233,12 @@ suite.define(() => {
+                       .toSorted((left, right) => (left ?? "").localeCompare(right ?? "")),
+                   ),
+               ).toEqual(["/workboard", "/workboard/default", "/workboard/ops"]);
+-              expect(await pages.locator(".nav-item--child").count()).toBe(0);
++              await pages
++                .locator(
++                  '.sidebar-pages__children [data-sidebar-entry="plugin:workboard/board-ops"]',
++                )
++                .waitFor();
++              expect(await operationsEntry.locator('a[aria-current="page"]').count()).toBe(1);
+               expect(await row.locator(".nav-item--child").count()).toBe(0);
+               if (width === 1440) {
+                 const operationsPage = pages.locator(".sidebar-pages__entry").filter({
+diff --git a/ui/src/lib/chat/tool-call-grouping.test.ts b/ui/src/lib/chat/tool-call-grouping.test.ts
+index 7ea364a07ad07ba8020cc65ce77f471bc1455c9c..a73df6cd6fba7c4638b9f990f94ba0ad447d5b0c 100644
+--- a/ui/src/lib/chat/tool-call-grouping.test.ts
++++ b/ui/src/lib/chat/tool-call-grouping.test.ts
+@@ -71,6 +71,27 @@ describe("summarizeToolGroup", () => {
+     ).toBe("Actions · Blocked · Outcome unknown");
+   });
+ 
++  it("counts settled attempts once with distinct failures, blocks, and unknown outcomes", () => {
++    const command = prepared("command", "Build", { name: "exec" });
++    const firstRead = prepared("read-a", "Read file", { name: "read" });
++    const secondRead = prepared("read-b", "Read file", { name: "read" });
++    expect(
++      summarizeToolGroup(
++        [
++          { ...command, phase: "start", status: "running" },
++          { ...command, status: "failed" },
++          prepared("blocked", "Write release", { name: "exec", status: "blocked" }),
++          firstRead,
++          secondRead,
++          secondRead,
++          prepared("unknown", "Edit", { name: "edit", status: undefined }),
++          prepared("wrapper", "Wrapper", { name: "exec", suppressChannelProgress: true }),
++        ],
++        { showOperationCounts: true },
++      ),
++    ).toBe("2 commands · 2 reads · 1 edit · 1 failed · 1 blocked · 1 unknown");
++  });
++
+   it("names a recorded command execution independently of success", () => {
+     const command = prepared("command", "Exec", { name: "exec", status: "failed" });
+     expect(summarizeToolGroup([command])).toBe("Commands");
+diff --git a/ui/src/lib/chat/tool-call-grouping.ts b/ui/src/lib/chat/tool-call-grouping.ts
+index 0cac5ede249e097641b4182a74378e3371e12466..609757a29e91b6f007999a398397e104f316ade5 100644
+--- a/ui/src/lib/chat/tool-call-grouping.ts
++++ b/ui/src/lib/chat/tool-call-grouping.ts
+@@ -2,6 +2,7 @@ import type { AgentActivityItem } from "../../../../packages/gateway-protocol/sr
+ import { summarizeAgentActivity } from "../../../../src/agents/agent-activity-presentation.js";
+ import { t } from "../../i18n/index.ts";
+ import { registerChatToolLabelsEnglish } from "../../i18n/locales/en-chat-tool-labels.ts";
++import { formatNumber } from "../format.ts";
+ import { resolveToolDisplayIdentity } from "./tool-display-identity.ts";
+ 
+ export { readPreparedActivity, hasVisiblePreparedActivity } from "./prepared-activity.ts";
+@@ -9,6 +10,8 @@ export { readPreparedActivity, hasVisiblePreparedActivity } from "./prepared-act
+ registerChatToolLabelsEnglish();
+ 
+ type ToolGroupOptions = {
++  /** The displayed history contains the whole settled group. */
++  showOperationCounts?: boolean;
+   /** Calls of launches that opened a session in its own right, not a subagent. */
+   ownSessionLaunches?: ReadonlySet<string>;
+   activityKeys?: ReadonlyMap<AgentActivityItem, string>;
+@@ -51,6 +54,7 @@ export function describeToolGroup(
+     (item) => !options.interruptedCalls?.has(item.toolCallId ?? item.itemId),
+   );
+   const summary = summarizeAgentActivity(all, options);
++  const showOperationCounts = Boolean(options.showOperationCounts && summary.total > 1);
+   const semantic = new Map(
+     Object.entries(SEMANTIC_TOOL_KINDS).map(([kind, name]) => [
+       kind,
+@@ -102,7 +106,7 @@ export function describeToolGroup(
+       .filter(([, count]) => count > 0)
+       .map(([kind]) => kind),
+   );
+-  const otherTools = counts.other
++  const otherTools = !showOperationCounts && counts.other
+     ? [
+         ...new Set(
+           ordinary.flatMap((item) =>
+@@ -117,7 +121,7 @@ export function describeToolGroup(
+     : [];
+   const label = Object.entries(counts)
+     .filter(([, count]) => count > 0)
+-    .map(([kind], index) => {
++    .map(([kind, count], index) => {
+       const continuation = index > 0 ? "Continuation" : "";
+       const actions = semantic.get(kind);
+       if (actions) {
+@@ -141,6 +145,11 @@ export function describeToolGroup(
+             : "Pending";
+         return t("chat.toolCards.activity.cancellations" + phase + continuation);
+       }
++      if (showOperationCounts) {
++        return count === 1
++          ? t(`chat.toolCards.activity.${kind}One`)
++          : t(`chat.toolCards.activity.${kind}Many`, { count: formatNumber(count) });
++      }
+       return kind === "other" && otherTools.length
+         ? t(
+             `chat.toolCards.activity.${runningKinds.has(kind) ? "callingTools" : "calledTools"}${continuation}`,
+@@ -150,19 +159,23 @@ export function describeToolGroup(
+             `chat.toolCards.activity.${kind}${runningKinds.has(kind) && kind !== "subagents" ? "Running" : completedKinds.has(kind) ? "Summary" : "Pending"}${continuation}`,
+           );
+     })
+-    .join(", ");
+-  // Attempt outcomes remain on their rows. They do not establish the result
+-  // of a whole group, nor whether another call recovered from an earlier one.
++    .join(showOperationCounts ? " · " : ", ");
++  // Counts describe individual attempts. Skip receipts remain on their rows.
+   const outcomes = Object.entries(summary.outcomes)
+-    .filter(([kind, count]) => count > 0 && kind !== "failed" && kind !== "skipped")
+-    .map(([kind]) => ({
++    .filter(
++      ([kind, count]) =>
++        count > 0 && kind !== "skipped" && (showOperationCounts || kind !== "failed"),
++    )
++    .map(([kind, count]) => ({
+       kind,
+-      label: t(`chat.toolCards.activity.${kind}Summary`),
++      label: showOperationCounts
++        ? t(`chat.toolCards.activity.${kind}`, { count: formatNumber(count) })
++        : t(`chat.toolCards.activity.${kind}Summary`),
+     }));
+   return { total: summary.total, label, outcomes };
+ }
+ 
+-/** The compact summary names the work and keeps non-success visible without counters. */
++/** Summarize the rendered operation group and the outcomes of its individual calls. */
+ export function summarizeToolGroup(
+   items: readonly AgentActivityItem[],
+   options: ToolGroupOptions = {},
+diff --git a/ui/src/pages/chat/chat-view.activity-headline.test.ts b/ui/src/pages/chat/chat-view.activity-headline.test.ts
+index 31f9c77d3322bb384166a9b72a7d87ed33b3b44b..a8c7f042b376d001cbb043d1af77be566c5ec207 100644
+--- a/ui/src/pages/chat/chat-view.activity-headline.test.ts
++++ b/ui/src/pages/chat/chat-view.activity-headline.test.ts
+@@ -120,7 +120,22 @@ it("limits live copy to the newest activity group in the active run, not history
+   await waitForSolid(() =>
+     expect(texts(".chat-activity-group__label--live")).toEqual(["Reading latest.ts"]),
+   );
+-  expectLabels(["Read files", "Read files", "Reading latest.ts", "Reading files"]);
++  expectLabels(["2 reads", "2 reads", "Reading latest.ts", "Reading files"]);
++});
++
++it("counts complete groups without guessing the size of a paginated leading group", async () => {
++  const messages = [
++    tool("history", "Historical file", "completed", "old-run", 0),
++    user,
++    tool("later", "Later file", "completed", runId, 3),
++  ];
++  draw(messages, {
++    runActive: false,
++    historyPagination: { hasMore: true, loading: false, onShowEarlier: vi.fn() },
++  });
++  await waitForSolid(() => expectLabels(["Read files", "2 reads"]));
++  draw(messages, { runActive: false });
++  await waitForSolid(() => expectLabels(["2 reads", "2 reads"]));
+ });
+ 
+ it.each(["end", "session", "run", "connection"] as const)(
+diff --git a/ui/src/pages/chat/components/chat-activity-disclosure.test.ts b/ui/src/pages/chat/components/chat-activity-disclosure.test.ts
+index 4cd79303e2f837fa0359b63f7f41b956bf6ccaa2..8ccddea05f0c6d6c71c03b6c93de958e7a202bd7 100644
+--- a/ui/src/pages/chat/components/chat-activity-disclosure.test.ts
++++ b/ui/src/pages/chat/components/chat-activity-disclosure.test.ts
+@@ -56,7 +56,7 @@ function read(id: string, overrides: Record<string, unknown> = {}) {
+   return createToolCall(id, "read", { path: `/repo/${id}.ts` }, overrides);
+ }
+ 
+-function mountGroup(messages: Record<string, unknown>[]) {
++function mountGroup(messages: Record<string, unknown>[], olderHistory = false) {
+   const group = buildChatItems(createProps({ messages })).find((item) => item.kind === "group");
+   if (group?.kind !== "group") {
+     throw new Error("expected a tool group");
+@@ -69,6 +69,7 @@ function mountGroup(messages: Record<string, unknown>[]) {
+         ...visibleTools,
+         showReasoning: false,
+         isToolExpanded: () => expanded,
++        oldestIncompleteGroupKey: olderHistory ? group.key : undefined,
+       });
+       await settleToolBridges(container);
+     },
+@@ -129,7 +130,7 @@ it.each([true, false])(
+       onToggle,
+     });
+     const container = summaryContainer;
+-    expect(activity?.textContent).toContain("Read files");
++    expect(activity?.textContent).toContain("2 reads");
+     expect(activity?.querySelector("[title], [data-tooltip], openclaw-tooltip")).toBeNull();
+     expect(activity?.getAttribute("aria-expanded")).toBe("false");
+     expect(container.querySelectorAll(".chat-activity-group")).toHaveLength(1);
+@@ -293,8 +294,8 @@ it.each([
+ it.each([
+   { source: "prepared outcome", expected: "Blocked" },
+   { source: "paginated shell results", expected: "Ran commands" },
+-  { source: "code failed after dispatch", dispatched: true, expected: "Ran commands" },
+-  { source: "code rejected before dispatch", dispatched: false, expected: "Commands" },
++  { source: "code failed after dispatch", dispatched: true, expected: "2 commands · 2 failed" },
++  { source: "code rejected before dispatch", dispatched: false, expected: "2 commands · 2 failed" },
+ ])("renders $source through transcript grouping", async ({ source, dispatched, expected }) => {
+   const messages =
+     source === "prepared outcome"
+@@ -326,7 +327,7 @@ it.each([
+             }),
+           ),
+         ).messages;
+-  const { container, draw } = mountGroup(messages);
++  const { container, draw } = mountGroup(messages, source === "paginated shell results");
+   await draw();
+   expect(container.textContent).toContain(expected);
+ });
+diff --git a/ui/src/pages/chat/components/chat-message-activity-view.tsx b/ui/src/pages/chat/components/chat-message-activity-view.tsx
+index ef144b3f28eddbed00441ec436bc7d75321c2451..3d86e23598d385d0edba6cff280bf6084ee81c50 100644
+--- a/ui/src/pages/chat/components/chat-message-activity-view.tsx
++++ b/ui/src/pages/chat/components/chat-message-activity-view.tsx
+@@ -20,7 +20,7 @@ import {
+ import { resolveToolCallInput } from "../../../lib/chat/tool-call-input.ts";
+ import { resolveToolCardOutcome } from "../../../lib/chat/tool-cards.ts";
+ import { resolveToolDisplayIdentity } from "../../../lib/chat/tool-display-identity.ts";
+-import { t } from "../../../lib/reactive/i18n.ts";
++import { getLocale, t } from "../../../lib/reactive/i18n.ts";
+ import { ownSessionLaunchCalls, readSubagentCancellation } from "../chat-spawned-subagent.ts";
+ import { transcriptRunId } from "../chat-thread-run-identity.ts";
+ import { selectActivityHeadline } from "./chat-activity-headline-selection.ts";
+@@ -215,21 +215,26 @@ function prepareActivityGroup(
+       }),
+     ),
+   );
+-  const groupSummaryLabel = summarizeToolGroup(
+-    summaryActivity.filter((item) => !containerItems.has(item)),
+-    {
+-      ownSessionLaunches: new Set(
+-        summaryActivity
+-          .filter((item) => ownLaunches.has(item.toolCallId ?? item.itemId))
+-          .map((item) => activityKeys.get(item)!),
+-      ),
+-      activityKeys,
+-      executedCommands,
+-      continuingExecutions,
+-      subagentCancellations,
+-      interruptedCalls,
+-    },
+-  );
++  const summaryOperations = summaryActivity.filter((item) => !containerItems.has(item));
++  const showOperationCounts =
++    !activeGroup &&
++    !opts.searchResult &&
++    !groups.some((group) => group.key === opts.oldestIncompleteGroupKey) &&
++    !summaryOperations.some((item) => item.status === "running" || item.unpairedCall);
++  getLocale(); // The shared formatter is also used outside Solid.
++  const groupSummaryLabel = summarizeToolGroup(summaryOperations, {
++    showOperationCounts,
++    ownSessionLaunches: new Set(
++      summaryActivity
++        .filter((item) => ownLaunches.has(item.toolCallId ?? item.itemId))
++        .map((item) => activityKeys.get(item)!),
++    ),
++    activityKeys,
++    executedCommands,
++    continuingExecutions,
++    subagentCancellations,
++    interruptedCalls,
++  });
+   const approvalReviews = cards.flatMap((card) => readToolApprovalReviews(card.details));
+   const recordedReviewOutcomes = cards.flatMap((card) => {
+     const outcome = readToolApprovalReviewOutcome(card.details);
+diff --git a/ui/src/pages/chat/components/chat-message-bubble-presentation.ts b/ui/src/pages/chat/components/chat-message-bubble-presentation.ts
+index 6b910cc641e505d4d0cf70d6a5887747fd61ed2d..aeafb16da2a6a7454e36abb41e7efe7fa9fea972 100644
+--- a/ui/src/pages/chat/components/chat-message-bubble-presentation.ts
++++ b/ui/src/pages/chat/components/chat-message-bubble-presentation.ts
+@@ -285,6 +285,7 @@ export function messageMarkdownRenderOptions(
+     codeBlockChrome: role === "user" ? "none" : "copy",
+     codeBlockInteraction:
+       role === "assistant" ? "interactive" : role === "user" ? "wrap" : "static",
++    compactBareGitHubItems: true,
+     fileLinks: true,
+     humanMentions: markdown === preparation.displayMarkdown ? preparation.humanMentions : undefined,
+     interactiveImages: opts.onOpenImage !== undefined,
+diff --git a/ui/src/pages/chat/components/chat-message-group-options.ts b/ui/src/pages/chat/components/chat-message-group-options.ts
+index cab4d82569fff825f12afc68264d168c6d11435c..d802384664ce773a092ea676bcc5a29c191c0401 100644
+--- a/ui/src/pages/chat/components/chat-message-group-options.ts
++++ b/ui/src/pages/chat/components/chat-message-group-options.ts
+@@ -47,6 +47,8 @@ export type RenderMessageGroupOptions = Omit<
+     activityRunId?: string | null;
+     /** Null means the transcript tail is no longer an activity group. */
+     activityGroupKey?: string | null;
++    /** A paginated history window can start partway through this group. */
++    oldestIncompleteGroupKey?: string;
+     bubbleActivityGroupKey?: string;
+     turnDurations?: ReadonlyMap<string, number>;
+     /** Frame bodies are pre-rendered by the frame owner; ordinary groups omit them. */
+diff --git a/ui/src/pages/chat/components/chat-message.tools.test.tsx b/ui/src/pages/chat/components/chat-message.tools.test.tsx
+index 7f4e8a9338011c4b5c5cf02e0e05d1772e3b7a37..1bbc6e1f7291e83debad5aa0b53feaba0fbabfac 100644
+--- a/ui/src/pages/chat/components/chat-message.tools.test.tsx
++++ b/ui/src/pages/chat/components/chat-message.tools.test.tsx
+@@ -203,7 +203,7 @@ describe("grouped chat rendering", () => {
+     expect(items.filter((item) => item.kind === "stream")).toHaveLength(1);
+     renderActivityGroup(groups, { showReasoning: false, isToolMessageExpanded: () => true });
+     await settleToolBridges(harness.view);
+-    expect(elementText(".chat-activity-group__label")?.trim()).toBe("Ran commands, called Wait");
++    expect(elementText(".chat-activity-group__label")?.trim()).toBe("1 command · 1 other operation");
+     expectCount(".chat-tool-row", 2);
+   });
+ 
+diff --git a/ui/src/pages/chat/components/chat-transcript-projection.ts b/ui/src/pages/chat/components/chat-transcript-projection.ts
+index 8ad66601146221b4c66da668de38397ee393cf65..1554674cdbd28e3b792ba87b68939759b155debb 100644
+--- a/ui/src/pages/chat/components/chat-transcript-projection.ts
++++ b/ui/src/pages/chat/components/chat-transcript-projection.ts
+@@ -328,6 +328,9 @@ export function projectChatTranscript(
+     ...messageDisclosures,
+   } satisfies StreamGroupOptions;
+   const pendingSteerForMessage = createPendingSteerLookup(props.pendingInputs);
++  const oldestIncompleteGroupKey = props.historyPagination?.hasMore
++    ? chatItems.find((item) => item.kind === "group")?.key
++    : undefined;
+   const renderGroupOptions = (item: MessageGroup) => {
+     const continuation = continuations.get(item.key);
+     return {
+@@ -341,6 +344,7 @@ export function projectChatTranscript(
+       inlineCommands: props.inlineCommands,
+       activityRunId,
+       activityGroupKey,
++      oldestIncompleteGroupKey,
+       bubbleActivityGroupKey,
+       isToolMessageExpanded: toolExpanded,
+       isToolMessageExplicitlyExpanded: (id) =>
+diff --git a/ui/src/plugins/control-ui-contributions.solid.tsx b/ui/src/plugins/control-ui-contributions.solid.tsx
+index cb26c8546f4b402f1c7ab5fe353b362d4eb00e14..8b7dcbbe3780975fa38808bf8d83300bf64d1732 100644
+--- a/ui/src/plugins/control-ui-contributions.solid.tsx
++++ b/ui/src/plugins/control-ui-contributions.solid.tsx
+@@ -16,6 +16,7 @@ import { findUiSessionRow } from "../lib/sessions/route-navigation.ts";
+ import { defineSolidBridge, type SolidBridgeElement } from "../lib/solid-bridge.ts";
+ import { runControlUiPluginAction } from "./control-ui-actions.ts";
+ import type { ControlUiRegistration } from "./control-ui-capability.ts";
++import { pluginNavigationMatchRank } from "./control-ui-navigation-match.ts";
+ import { observeSolidBridgeProperties } from "./control-ui-properties.ts";
+ import { PluginContribution } from "./control-ui-view.solid.tsx";
+ 
+@@ -25,6 +26,7 @@ type ContributionsProps = {
+   agentId: string | undefined;
+   navigationKey: string;
+   navigationChildren: boolean;
++  navigationCurrent: boolean | undefined;
+   navigationMenus: SidebarMenus | undefined;
+   presented: boolean;
+ };
+@@ -101,15 +103,11 @@ function PluginContributionsContent(props: ContributionsProps, host: Contributio
+   });
+   const navigation = createMemo(() => {
+     const runtime = source().read();
+-    const search = new URLSearchParams(window.location.search);
++    const location = new URL(window.location.href);
+     return (
+       runtime?.registrations("navigation").map((entry) => {
+         const href = entry.host.navigation.pageHref(entry.value.page);
+-        const target = new URL(href, window.location.href);
+-        const active =
+-          target.pathname === window.location.pathname &&
+-          [...target.searchParams].every(([key, value]) => search.get(key) === value);
+-        return { entry, href, active };
++        return { entry, href, active: pluginNavigationMatchRank(href, location) >= 0 };
+       }) ?? []
+     );
+   });
+@@ -127,6 +125,8 @@ function PluginContributionsContent(props: ContributionsProps, host: Contributio
+     return appearance?.startsWith(SESSION_ICON_SVG_DATA_URL_PREFIX) ? null : appearance;
+   };
+   function NavigationLink(link: { item: Navigation; child?: boolean; fallbackIcon?: string }) {
++    const current = () =>
++      link.child ? link.item.active : (props.navigationCurrent ?? link.item.active);
+     const menu: JSX.EventHandler<HTMLAnchorElement, MouseEvent | KeyboardEvent> = (event) => {
+       if (!link.item.entry.value.actions?.length) {
+         return;
+@@ -151,12 +151,9 @@ function PluginContributionsContent(props: ContributionsProps, host: Contributio
+     };
+     return (
+       <a
+-        class={[
+-          "nav-item",
+-          { "nav-item--child": link.child, "nav-item--active": link.item.active },
+-        ]}
++        class={["nav-item", { "nav-item--child": link.child, "nav-item--active": current() }]}
+         href={link.item.href}
+-        aria-current={link.item.active ? "page" : undefined}
++        aria-current={current() ? "page" : undefined}
+         aria-label={link.item.entry.value.label}
+         aria-haspopup={link.item.entry.value.actions?.length ? "menu" : undefined}
+         onContextMenu={menu}
+@@ -359,6 +356,7 @@ defineSolidBridge<ContributionsProps>("openclaw-plugin-contributions", PluginCon
+     agentId: { default: undefined, attribute: false },
+     navigationKey: { default: "", attribute: false },
+     navigationChildren: { default: true, type: Boolean },
++    navigationCurrent: { default: undefined, attribute: false },
+     navigationMenus: { default: undefined, attribute: false },
+     presented: { default: true, type: Boolean },
+   },
+diff --git a/ui/src/plugins/control-ui-navigation-match.ts b/ui/src/plugins/control-ui-navigation-match.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff21c20358ac6c4fcc2ab90ca12c66628b49476f
+--- /dev/null
++++ b/ui/src/plugins/control-ui-navigation-match.ts
+@@ -0,0 +1,8 @@
++/** Match the destination's query parameters while allowing unrelated page state. */
++export function pluginNavigationMatchRank(href: string, location: URL): number {
++  const target = new URL(href, location);
++  return target.pathname === location.pathname &&
++    [...target.searchParams].every(([key, value]) => location.searchParams.get(key) === value)
++    ? target.searchParams.size
++    : -1;
++}
+diff --git a/ui/src/styles/sidebar-rail.css b/ui/src/styles/sidebar-rail.css
+index 8363059b89098ba13b8871246ba97f940bcd7f17..5b2d8b7b5a8a553a33283a8800d565a2d6d471b0 100644
+--- a/ui/src/styles/sidebar-rail.css
++++ b/ui/src/styles/sidebar-rail.css
+@@ -420,6 +420,13 @@
+   margin-block-start: 2px;
+ }
+ 
++.sidebar-pages__children {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  padding-inline-start: var(--space-4);
++}
++
+ .sidebar-pages__entry:has(.nav-item):where(:hover) {
+   background: var(--surface-hover);
+ }
+diff --git a/ui/src/test-helpers/app-sidebar-cases/sidebar-zone.ts b/ui/src/test-helpers/app-sidebar-cases/sidebar-zone.ts
+index 8a25722cf7b8bcf1954d028aa1031be380d90718..632f7368521c304c7490b7ccc31f032764908ee4 100644
+--- a/ui/src/test-helpers/app-sidebar-cases/sidebar-zone.ts
++++ b/ui/src/test-helpers/app-sidebar-cases/sidebar-zone.ts
+@@ -80,7 +80,9 @@ function pluginNavigation(
+   sidebar: SidebarLifecycleState,
+   ids: string[],
+   defaultVisible = false,
+-  presentation: (id: string) => Pick<ControlUiNavigationItem, "parent" | "icon"> = () => ({}),
++  presentation: (
++    id: string,
++  ) => Partial<Pick<ControlUiNavigationItem, "parent" | "icon" | "order" | "page">> = () => ({}),
+ ) {
+   const openPage = vi.fn();
+   const signal = new AbortController().signal;
+@@ -89,7 +91,13 @@ function pluginNavigation(
+     pluginId: "example",
+     signal,
+     value: { id, label: id, defaultVisible, page: { id }, ...presentation(id) },
+-    host: { navigation: { pageHref: () => `/plugin?plugin=example&id=${id}`, openPage } },
++    host: {
++      navigation: {
++        pageHref: (page: ControlUiNavigationItem["page"]) =>
++          `/plugin?${new URLSearchParams({ plugin: "example", id: page.id, ...page.params })}`,
++        openPage,
++      },
++    },
+   }));
+   Object.assign(context, {
+     plugins: {
+@@ -179,7 +187,7 @@ it.each([
+   expect(pluginEntry(sidebar, "logbook/logbook", "rail")?.querySelector("a") ?? null).toBeNull();
+ });
+ 
+-it("keeps Pages flat and rail pins independently ordered", async () => {
++it("groups active plugin destinations once and keeps rail pins independently ordered", async () => {
+   const stylesheet = document.createElement("style");
+   stylesheet.textContent = ["sidebar-reorder", "sidebar-rail"]
+     .map((name) => readStyleSheet(`ui/src/styles/${name}.css`))
+@@ -190,12 +198,41 @@ it("keeps Pages flat and rail pins independently ordered", async () => {
+     stylesheet.remove();
+     window.history.replaceState(null, "", originalLocation);
+   });
+-  window.history.replaceState(null, "", "/plugin?plugin=example&id=notes");
++  window.history.replaceState(null, "", "/plugin?plugin=example&id=boards&board=notes&filter=mine");
+   const { sidebar, context, dom } = await mountZone();
+-  const ids = ["boards", "review", "notes"];
+-  const openPage = pluginNavigation(context, sidebar, ids, false, (id) =>
+-    id === "boards" ? {} : { parent: "boards" },
+-  );
++  const routeListeners = new Set<() => void>();
++  const routeSubscription = vi.spyOn(context.router, "subscribe").mockImplementation((listener) => {
++    const notify = () => listener(context.router.getState());
++    routeListeners.add(notify);
++    return () => routeListeners.delete(notify);
++  });
++  onTestFinished(() => {
++    routeSubscription.mockRestore();
++  });
++  const ids = ["boards", "review", "notes", "grandchild", "orphan", "cycle-a", "cycle-b", "self"];
++  const openPage = pluginNavigation(context, sidebar, ids, false, (id) => {
++    switch (id) {
++      case "review":
++      case "notes":
++        return {
++          parent: "boards",
++          order: id === "review" ? 1 : 2,
++          page: { id: "boards", params: { board: id } },
++        };
++      case "grandchild":
++        return { parent: "notes" };
++      case "orphan":
++        return { parent: "missing" };
++      case "cycle-a":
++        return { parent: "cycle-b" };
++      case "cycle-b":
++        return { parent: "cycle-a" };
++      case "self":
++        return { parent: "self" };
++      default:
++        return {};
++    }
++  });
+   const pins = ["plugin:example/boards", "plugin:example/notes", "route:usage"];
+   sidebar.sidebarEntries = [...pins];
+   await selectSidebarView(sidebar, "pages");
+@@ -213,14 +250,23 @@ it("keeps Pages flat and rail pins independently ordered", async () => {
+     entries.flatMap((entry) =>
+       [...entry.querySelectorAll("a")].map((link) => link.getAttribute("href")),
+     ),
+-  ).toEqual(ids.map((id) => `/plugin?plugin=example&id=${id}`));
+-  expect(pages.all(".nav-item-group, .nav-item__children, .nav-item--child")).toHaveLength(0);
++  ).toEqual(
++    ids.map((id) =>
++      id === "review" || id === "notes"
++        ? `/plugin?plugin=example&id=boards&board=${id}`
++        : `/plugin?plugin=example&id=${id}`,
++    ),
++  );
++  const nestedSelector = '.sidebar-pages__children [data-sidebar-entry^="plugin:example/"]';
++  const nestedKeys = () =>
++    Array.from(pages.all<HTMLElement>(nestedSelector), (entry) => entry.dataset.sidebarEntry);
++  expect(nestedKeys()).toEqual(["plugin:example/review", "plugin:example/notes"]);
+   expect(pages.all('[aria-current="page"]')).toHaveLength(1);
+   const selected = entries[2]!.querySelector<HTMLAnchorElement>('a[aria-current="page"]')!;
+   expect(selected.getAttribute("aria-label")).toBe("notes");
+   expect(selected.classList.contains("nav-item--active")).toBe(true);
+   selected.click();
+-  expect(openPage).toHaveBeenCalledExactlyOnceWith({ id: "notes" });
++  expect(openPage).toHaveBeenCalledExactlyOnceWith({ id: "boards", params: { board: "notes" } });
+   for (const entry of entries) {
+     const row = entry.closest<HTMLElement>(".sidebar-pages__entry")!;
+     const pin = row.querySelector<HTMLButtonElement>(".sidebar-pages__pin")!;
+@@ -239,6 +285,33 @@ it("keeps Pages flat and rail pins independently ordered", async () => {
+   }
+   expect(entryOrder(sidebar, ".sidebar-rail__pin")).toEqual(sidebar.sidebarEntries);
+   expect(sidebar.sidebarEntries).toEqual(pins);
++
++  const navigate = (path: string) => {
++    window.history.replaceState(null, "", path);
++    for (const listener of routeListeners) {
++      listener();
++    }
++  };
++  navigate("/plugin?plugin=example&id=boards&board=review");
++  await waitForFast(() => {
++    expect(
++      Array.from(pages.all('[aria-current="page"]'), (link) => link.getAttribute("aria-label")),
++    ).toEqual(["review"]);
++  });
++  expect(nestedKeys()).toEqual(["plugin:example/review", "plugin:example/notes"]);
++  navigate("/plugin?plugin=example&id=boards");
++  await waitForFast(() => {
++    expect(
++      Array.from(pages.all('[aria-current="page"]'), (link) => link.getAttribute("aria-label")),
++    ).toEqual(["boards"]);
++  });
++  expect(nestedKeys()).toEqual(["plugin:example/review", "plugin:example/notes"]);
++  navigate("/plugin?plugin=example&id=grandchild");
++  await waitForFast(() => expect(nestedKeys()).toEqual([]));
++  expect(entryOrder(sidebar, '.sidebar-pages [data-sidebar-entry^="plugin:example/"]')).toEqual(
++    ids.map((id) => `plugin:example/${id}`),
++  );
++  expect(entryOrder(sidebar, ".sidebar-rail__pin")).toEqual(pins);
+ });
+ 
+ it("shows emoji destination icons in Pages and in pinned rail entries", async () => {

@@ -1,0 +1,70 @@
+name: ChainChat late renderer browser qualification
+
+on:
+  push:
+    branches: [codex-validation-late-renderer]
+
+permissions:
+  contents: read
+
+jobs:
+  bundled-renderer:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-late-renderer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      CANDIDATE_COMMIT: 1786089a9342a54e95a0a313693e9cc37d254312
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/late-renderer-chromium
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: distribution
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the pinned fork and import the exact renderer delta
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/late-renderer/import-candidate.py openclaw
+      - name: Install frozen dependencies and the locked Chromium Headless Shell
+        working-directory: openclaw
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(git rev-parse HEAD:pnpm-lock.yaml)" = e4dc56c734e9e35f440a1a63a2e6fe798fa1d2a9
+          test "$(pnpm --version)" = 12.15.0
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir ui exec playwright install --only-shell --with-deps chromium
+      - name: Verify canonical production renderer and both browser features
+        run: |
+          set -euo pipefail
+          node distribution/validation/late-renderer/qualify.mjs openclaw "$CANDIDATE_COMMIT" \
+            "$RUNNER_TEMP/late-renderer-evidence" "$PLAYWRIGHT_BROWSERS_PATH" |
+            tee "$RUNNER_TEMP/late-renderer-browser.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chainchat-late-renderer-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/late-renderer-evidence/ui-manifest.json
+            ${{ runner.temp }}/late-renderer-browser.log
+          if-no-files-found: ignore
+          retention-days: 3
