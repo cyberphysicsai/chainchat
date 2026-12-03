@@ -179,7 +179,6 @@ const readWord = "voice-readback-coral-citrine";
 const steerWord = "voice-steer-request-cobalt-orchard";
 const deniedWord = "voice-denied-request-untouched-azalea";
 const positiveQuestion = "Read the disposable note.txt and return its exact harmless test word.";
-const latestQuestion = "Read the same disposable note and put the answer under the heading violet-aurora.";
 const assistantReply = "I read the local test note. Its test word is " + readWord + ".";
 const state = path.join(scratch, "state");
 const workspace = path.join(scratch, "workspace");
@@ -919,14 +918,12 @@ try {
     }), (error) => ["INVALID_REQUEST", "FORBIDDEN"].includes(error?.code));
   }
 
-  progress("test-owner-steer-and-new-spoken-task");
+  progress("test-actual-browser-data-channel-owner-steer");
   const steeringResult = mediaPeers.steer("Use the short label " + steerWord + ".");
   void steeringResult.catch(() => {});
   await Promise.race([steeringResult, delay(1650)]);
-  liveProvider.spokenTask(latestQuestion, "fixture_latest", 200);
-  // Both steering owners need the same admitted native run and its upcoming model continuation.
-  // This follows the identical existing loopback read of one fixed, safe file.
-  await delay(1650);
+  // Progress the same held native turn through one scoped read. The separate
+  // negotiated test owns newer-provider-delegation replacement semantics.
   assert.equal(pending.closedEarly, false);
   pending.released = true;
   captured.startedRead++;
@@ -936,27 +933,25 @@ try {
     } }],
   }, "tool_calls");
   const continuation = await waitFor(() => modelRequests.get("read-complete"),
-    "same delegated run receiving the native read and both accepted steering inputs");
+    "same delegated run receiving the native read and actual browser steering input");
   assert.equal(continuation.content.split(steerWord).length - 1, 1);
-  assert.equal(continuation.content.split("<input>" + latestQuestion + "</input>").length - 1, 1);
   const steering = await steeringResult;
   assert.ok(steering.ok && steering.queued && steering.mode === "steer");
   assert.equal(steering.sessionId, session.sessionId);
   assert.equal(steering.sessionKey, session.key);
   assert.deepEqual([...modelRequests.keys()], ["read-start", "read-complete"]);
 
-  progress("verify-final-owned-by-latest-provider-delegation");
+  progress("verify-same-run-final-after-browser-steer");
   sse(continuation.response, { content: assistantReply }, "stop");
   await waitFor(() => liveProvider.frames.some((frame) => frame.type === "session.commentary.append" &&
-    frame.delegation_id === "fixture_latest" && frame.content === assistantReply),
-  "latest provider delegation receiving the native final");
+    frame.delegation_id === "fixture_first" && frame.content === assistantReply),
+  "the same provider delegation receiving the native final");
   const finals = liveProvider.frames.filter((frame) =>
     frame.type === "session.commentary.append" && frame.content?.includes(assistantReply));
   assert.equal(finals.length, 1);
-  assert.equal(finals[0].delegation_id, "fixture_latest");
-  assert.ok(!liveProvider.frames.some((frame) =>
-    frame.delegation_id === "fixture_first" && frame.type === "session.commentary.append"));
+  assert.equal(finals[0].delegation_id, "fixture_first");
   assert.equal(pending.closedEarly, false, "The stock Gateway steers in place instead of aborting");
+  assert.equal(continuation.closedEarly, false);
   captured.completed++;
 
   progress("verify-browser-voice-retirement");
@@ -1004,8 +999,8 @@ try {
     installedRendererServed: true, signedBrowserPaired: true, trustedStartAndStop: true, providerDataChannelOpen: true,
     actualChromiumLoopbackAudioBothWays: true, replayDenied: true, providerBoundary: liveProvider.facts,
     sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: 1, callerSteerDelivered: true,
-    separateAdminAndTalkConnectionsDenied: true, newerSpokenTaskRetainedCurrentRun: true,
-    finalOnlyOnLatestDelegation: true, exactVoiceClosedAndTracksReleased: true,
+    separateAdminAndTalkConnectionsDenied: true, finalFromSameRunAfterBrowserSteering: true,
+    exactVoiceClosedAndTracksReleased: true,
     verifiedScratchTimechains: 2, modelRequests: captured.modelPosts,
     nodeDeniedNetwork: 0, unexpectedBrowserDocuments: 0, refusedBrowserProxyRequests: captured.proxyDenials,
     scope: "stock-renderer-browser-caller-real-installed-gateway",

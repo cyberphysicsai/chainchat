@@ -369,9 +369,7 @@ export async function prepareStockRenderer({
           rtcEvidence.stage = "verify-selected-loopback-rtp";
           await until(async () => {
             rtcEvidence.rtp = await readSelectedAudioStats(page, callee);
-            return rtcEvidence.rtp.every(({ inbound }) => inbound.some(({ packets, local, remote }) =>
-              packets > 0 && [local, remote].every(({ kind, address }) =>
-                ["host", "prflx"].includes(kind) && address === "literal-loopback")));
+            return rtcEvidence.rtp.verified;
           }, "literal loopback RTP in both directions");
           rtcEvidence.stage = "passed";
         } finally {
@@ -415,7 +413,7 @@ export async function prepareStockRenderer({
 }
 
 async function readSelectedAudioStats(page, callee) {
-  return Promise.all([page, callee].map((target) => target.evaluate(async () => {
+  const [caller, provider] = await Promise.all([page, callee].map((target) => target.evaluate(async () => {
     const peer = window.ownedRendererMedia?.peers[0] ?? window.fixturePeer;
     if (!peer) return { inbound: [], outbound: [], transports: [], sending: [], receiving: [] };
     const stats = await peer.getStats();
@@ -431,8 +429,19 @@ async function readSelectedAudioStats(page, callee) {
       const selected = stats.get(transport?.selectedCandidatePairId);
       return { local: candidate(stats.get(selected?.localCandidateId)), remote: candidate(stats.get(selected?.remoteCandidateId)) };
     };
+    const fingerprint = (id) => {
+      const value = stats.get(id);
+      return value?.type === "certificate" && value.fingerprintAlgorithm === "sha-256" &&
+        /^(?:[\da-f]{2}:){31}[\da-f]{2}$/iu.test(value.fingerprint) ? value.fingerprint.toUpperCase() : null;
+    };
     const rtp = (kind, field) => rows.filter((row) => row.type === kind && row.kind === "audio").slice(0, 4)
-      .map((row) => ({ packets: counters(row[field]), ...pair(stats.get(row.transportId)) }));
+      .map((row) => {
+        const transport = stats.get(row.transportId);
+        return { packets: counters(row[field]), ...pair(transport),
+          ssrc: Number.isInteger(row.ssrc) && row.ssrc > 0 && row.ssrc <= 0xffffffff ? row.ssrc : null,
+          localFingerprint: fingerprint(transport?.localCertificateId),
+          remoteFingerprint: fingerprint(transport?.remoteCertificateId) };
+      });
     const tracks = (entries) => entries.filter(({ track }) => track?.kind === "audio").slice(0, 4)
       .map(({ track }) => ({ live: track.readyState === "live", enabled: track.enabled, muted: track.muted }));
     return {
@@ -441,4 +450,49 @@ async function readSelectedAudioStats(page, callee) {
       sending: tracks(peer.getSenders()), receiving: tracks(peer.getReceivers()),
     };
   })));
+  return describeAudioCustody(caller, provider);
+}
+
+// The caller's original SDP omits candidates. Chromium can redact the callee's learned
+// peer-reflexive address, even when both authenticated peers are on literal loopback.
+export function describeAudioCustody(caller, provider) {
+  const literal = ({ kind, address }) => ["host", "prflx"].includes(kind) && address === "literal-loopback";
+  const concealed = ({ kind, address }) => kind === "prflx" && address === "unseen";
+  const locateFlow = (source, destination) => {
+    for (const left of source) {
+      for (const right of destination) {
+        if (left.packets > 0 && right.packets > 0 && left.ssrc !== null && left.ssrc === right.ssrc &&
+            left.localFingerprint && left.remoteFingerprint && left.localFingerprint !== left.remoteFingerprint &&
+            left.localFingerprint === right.remoteFingerprint && left.remoteFingerprint === right.localFingerprint) {
+          return { left, right };
+        }
+      }
+    }
+    return null;
+  };
+  const toProvider = locateFlow(caller.outbound, provider.inbound);
+  const toCaller = locateFlow(provider.outbound, caller.inbound);
+  const onlyExpectedAudioStreams = [caller.inbound, caller.outbound, provider.inbound, provider.outbound]
+    .every((streams) => streams.length === 1);
+  const sameAssociation = Boolean(toProvider && toCaller &&
+    toProvider.left.localFingerprint === toCaller.right.localFingerprint &&
+    toProvider.left.remoteFingerprint === toCaller.right.remoteFingerprint);
+  const callerLiteral = Boolean(toProvider && toCaller &&
+    [toProvider.left, toCaller.right].every(({ local, remote }) => literal(local) && literal(remote)));
+  const providerLocalLiteral = Boolean(toProvider && toCaller &&
+    [toProvider.right, toCaller.left].every(({ local }) => literal(local)));
+  const providerRemote = [toProvider?.right.remote, toCaller?.left.remote];
+  const providerRemoteProven = providerRemote.every((item) => item && (literal(item) || concealed(item)));
+  const safeReport = ({ inbound, outbound, transports, sending, receiving }) => ({
+    inbound: inbound.map(({ packets, local, remote }) => ({ packets, local, remote })),
+    outbound: outbound.map(({ packets, local, remote }) => ({ packets, local, remote })),
+    transports, sending, receiving,
+  });
+  return {
+    caller: safeReport(caller), provider: safeReport(provider),
+    outboundMatchesProviderInbound: Boolean(toProvider), providerOutboundMatchesInbound: Boolean(toCaller),
+    reciprocalDtls: sameAssociation, onlyExpectedAudioStreams, callerLiteral, providerLocalLiteral, providerRemoteProven,
+    providerWithheldPeerReflexive: providerRemote.some((item) => item && concealed(item)),
+    verified: sameAssociation && onlyExpectedAudioStreams && callerLiteral && providerLocalLiteral && providerRemoteProven,
+  };
 }
