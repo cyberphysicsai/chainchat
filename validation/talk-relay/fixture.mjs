@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
@@ -9,13 +9,15 @@ import { createRequire } from "node:module";
 import { createServer as claimTcpPort } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { startRelayProvider } from "./relay-provider.mjs";
 
 const [releaseArg, scratchArg, mode] = process.argv.slice(2);
 assert.ok(releaseArg && scratchArg && process.argv.length === 5);
-assert.ok(mode === "active" || mode === "enforcement-unavailable");
+assert.ok(mode === "active" || mode === "enforcement-unavailable" || mode === "gpt-live-relay");
 const enforcementUnavailable = mode === "enforcement-unavailable";
+const usesGptLiveRelay = mode === "gpt-live-relay";
 const [release, scratch] = await Promise.all([fs.realpath(releaseArg), fs.realpath(scratchArg)]);
 assert.equal(process.platform, "win32");
 assert.match(path.basename(scratch), /^cc-talk-delegation-[0-9a-f]{32}$/u);
@@ -140,7 +142,7 @@ assert.ok(sdkResolution.exactPackage && Object.values(sdkResolution.checks).ever
 const { WebSocketServer } = createRequire(path.join(runtime, "package.json"))("ws");
 
 const gatewayToken = randomUUID();
-const voiceToken = randomUUID();
+const voiceToken = usesGptLiveRelay ? "chainchat-fixture-" + randomUUID().replaceAll("-", "") : randomUUID();
 const modelToken = randomUUID();
 const agentId = "talk-delegation-fixture";
 const controlAgentId = "talk-poi-text-control";
@@ -152,7 +154,7 @@ const poiFacts = { status: false, readiness: false, malformedReadinessDenied: fa
 const textProvider = "talkfixture";
 const defaultModel = "text-fixture-default";
 const selectedModel = "text-fixture-selected";
-const voiceModel = "gpt-realtime-2.1";
+const voiceModel = usesGptLiveRelay ? "gpt-live-1" : "gpt-realtime-2.1";
 const consult = "openclaw_agent_consult";
 const readWord = "voice-readback-coral-citrine";
 const steerWord = "voice-steer-request-cobalt-orchard";
@@ -174,6 +176,7 @@ const modelRequests = new Map();
 const discoverableSkillAgents = new Set();
 let socket, gateway, fault, stage = "initialize";
 let relayId;
+let liveProvider;
 let gatewayClosed = false;
 const boundaryRecords = [];
 const gatewayCategories = new Set();
@@ -230,6 +233,7 @@ const startupPluginTrace = {
 const readinessObserved = { socketError: false, nonReadyHttp: false };
 const allowedBoundary = {
   category: ["preload-ready", "literal-loopback-lookup", "owned-broker-wait", "owned-broker-connected",
+    "owned-gpt-live-socket-proxy",
     "owned-broker-carrier-connected", "denied-broker-worker-association",
     "denied-broker-listener", "denied-unowned-listener", "denied-broker-client", "denied-broker-registration",
     "denied-broker-unregistered", "denied-other-pipe", "denied-tcp",
@@ -687,8 +691,28 @@ try {
   await new Promise((resolve, reject) => claimant.close((error) => error ? reject(error) : resolve()));
   const gatewayOrigin = "http://127.0.0.1:" + gatewayPort;
   const endpoint = "ws://127.0.0.1:" + gatewayPort;
+  let certificateAuthority;
+  const voiceName = "marin";
+  if (usesGptLiveRelay) {
+    const certificatePath = (name) => fileURLToPath(new URL("./tls/" + name, import.meta.url));
+    const readCertificate = async (name) => {
+      const file = certificatePath(name);
+      assert.equal(await fs.realpath(file), file);
+      const info = await fs.lstat(file);
+      assert.ok(info.isFile() && info.nlink === 1 && info.size > 0 && info.size < 32 * 1024);
+      return fs.readFile(file);
+    };
+    const [root, cert, key] = await Promise.all(["ca.pem", "server.pem", "server-key.pem"].map(readCertificate));
+    const ca = new X509Certificate(root);
+    const leaf = new X509Certificate(cert);
+    assert.ok(ca.ca && !leaf.ca && leaf.checkIssued(ca) && leaf.verify(ca.publicKey));
+    assert.equal(leaf.checkHost("api.openai.com"), "api.openai.com");
+    certificateAuthority = certificatePath("ca.pem");
+    liveProvider = await startRelayProvider({ WebSocketServer, key, cert, credential: voiceToken, voice: voiceName });
+  }
   const guarded = {
-    CC_TALK_FIXTURE_PORTS: peerPort + "," + gatewayPort,
+    CC_TALK_FIXTURE_PORTS: [peerPort, gatewayPort, ...(liveProvider
+      ? [Number(new URL(liveProvider.proxyUrl).port), liveProvider.providerPort] : [])].join(","),
     CC_TALK_FIXTURE_SCRATCH: scratch,
     CC_TALK_FIXTURE_BROKER_ENTRY: broker,
     CC_TALK_FIXTURE_BROKER_NONCE: randomUUID().replaceAll("-", ""),
@@ -737,7 +761,9 @@ try {
       consultThinkingLevel: "off",
       realtime: {
         provider: "openai", model: voiceModel, mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
-        providers: { openai: { apiKey: voiceToken, baseUrl: "ws://127.0.0.1:" + peerPort + "/realtime" } },
+        providers: { openai: usesGptLiveRelay
+          ? { apiKey: voiceToken, voice: voiceName }
+          : { apiKey: voiceToken, baseUrl: "ws://127.0.0.1:" + peerPort + "/realtime" } },
       },
     },
   };
@@ -760,6 +786,11 @@ try {
     cwd: scratch,
     env: {
       ...isolatedEnv, ...stateEnv, ...guarded,
+      ...(liveProvider ? {
+        HTTPS_PROXY: liveProvider.proxyUrl,
+        NO_PROXY: "127.0.0.1",
+        NODE_EXTRA_CA_CERTS: certificateAuthority,
+      } : {}),
       NODE_OPTIONS: "--import=" + guardUrl,
     },
     windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
@@ -903,7 +934,88 @@ try {
     discoverableSkillAgents.add(id);
   }
 
-  if (enforcementUnavailable) {
+  if (usesGptLiveRelay) {
+    assert.ok(liveProvider);
+    progress("gpt-live-relay-catalog");
+    const session = await createExplicitlyNamedSession(agentId, "Isolated GPT-Live relay");
+    const inventory = await owner("talk.catalog", { sessionKey: session.key, provider: "openai", model: voiceModel });
+    const configuredVoice = inventory.providers.find((provider) => provider.id === "openai");
+    assert.ok(configuredVoice?.configured && configuredVoice.models?.includes(voiceModel) &&
+      configuredVoice.transports?.includes("gateway-relay"));
+    await verifyDiscoveredSkill(agentId, session);
+
+    progress("gpt-live-native-relay");
+    const relay = await owner("talk.session.create", {
+      sessionKey: session.key, provider: "openai", model: voiceModel,
+      mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
+    });
+    relayId = relay.sessionId;
+    assert.ok(relayId && relayId === relay.voiceSessionId && relay.transport === "gateway-relay");
+    await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.ready"), "GPT-Live relay ready");
+    assert.equal(liveProvider.observations.sessionStarts, 1);
+    assert.equal(liveProvider.observations.authenticatedUpgrades, 1);
+
+    progress("gpt-live-relay-audio");
+    const pcm = Buffer.alloc(960);
+    for (let sample = 0; sample < 480; sample++) pcm.writeInt16LE(((sample * 71) % 4001) - 2000, sample * 2);
+    await owner("talk.session.appendAudio", { sessionId: relayId, audioBase64: pcm.toString("base64"), timestamp: Date.now() });
+    await waitFor(() => Buffer.concat(liveProvider.observations.audio).includes(pcm), "microphone PCM in worker-owned provider frames");
+    liveProvider.submit([{ type: "session.output_audio.delta", delta: pcm.toString("base64") }]);
+    const heard = () => Buffer.concat(events.filter(({ event, payload }) =>
+      event === "talk.event" && payload?.relaySessionId === relayId && payload?.type === "audio")
+      .map(({ payload }) => Buffer.from(payload.audioBase64, "base64"))).includes(pcm);
+    await waitFor(heard, "provider PCM in the Gateway relay");
+
+    progress("gpt-live-provider-delegation");
+    const delegationId = "fixture-live-consult";
+    liveProvider.submit([
+      { type: "session.input_transcript.delta", delta: positiveQuestion, start_ms: 0, end_ms: 1000 },
+      { type: "session.delegation.created", offset_ms: 1000,
+        delegation: { id: delegationId, type: "delegation", target: "client" } },
+    ]);
+    const pending = await waitFor(() => modelRequests.get("read-start"), "the native GPT-Live consult with PoI and scoped tools");
+    await assert.rejects(outsider("talk.session.steer", {
+      sessionId: relayId, sessionKey: session.key, mode: "steer", text: deniedWord,
+    }), /session|connection|scope|permission|forbidden/iu);
+    const steering = owner("talk.session.steer", {
+      sessionId: relayId, sessionKey: session.key, mode: "steer", text: "Use the short label " + steerWord + ".",
+    });
+    void steering.catch(() => {});
+    await Promise.race([steering, delay(1650)]);
+    pending.released = true;
+    sse(pending.response, {
+      tool_calls: [{ index: 0, id: "fixtureReadOnce", type: "function",
+        function: { name: pending.read, arguments: JSON.stringify({ path: note }) } }],
+    }, "tool_calls");
+    const answer = await waitFor(() => modelRequests.get("read-complete"), "the admitted native read and steered continuation");
+    assert.equal(answer.content.split(steerWord).length - 1, 1);
+    assert.ok(!answer.content.includes(deniedWord));
+    const controlled = await steering;
+    assert.ok(controlled.ok && controlled.queued && controlled.mode === "steer" && controlled.sessionKey === session.key);
+    sse(answer.response, { content: assistantReply }, "stop");
+    await waitFor(() => liveProvider.observations.commentary.some(({ delegationId: id, text }) =>
+      id === delegationId && text.includes(assistantReply)), "the correlated final returned directly to GPT-Live");
+    assert.equal(liveProvider.observations.commentary.filter(({ delegationId: id, text }) =>
+      id === delegationId && text.includes(assistantReply)).length, 1);
+
+    progress("gpt-live-relay-retirement");
+    assert.deepEqual(await owner("talk.session.close", { sessionId: relayId }), { ok: true });
+    await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.closed"), "the native relay close event");
+    await waitFor(() => liveProvider.observations.providerClosed, "the authenticated worker socket to close");
+    assert.equal(liveProvider.observations.closeRequests, 1);
+    assert.equal(liveProvider.observations.proxyConnects, 1);
+    assert.equal(liveProvider.observations.unexpected, 0);
+    assert.equal(captured.modelPosts, 2);
+    assert.equal(captured.blockedMethod, 0);
+    assert.deepEqual(await fs.readFile(note), sourceBytes);
+    assert.ok(boundaryRecords.some(({ category }) => category === "owned-gpt-live-socket-proxy"));
+    assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")));
+    assert.equal(unrelatedEvents.filter(({ event }) => event === "talk.event").length, 0);
+    console.log(JSON.stringify({ exactInstalledGptLiveGatewayRelay: true, releaseSource: manifest.source,
+      modelSelected: true, automaticPoI: true, stockMediaWorker: true, bidirectionalPcm: true,
+      fileReadTool: true, ownerSteered: true, directProviderDelegation: true, ownerOnlyEvents: true,
+      correlatedProviderResult: true, providerClosed: true, modelPosts: captured.modelPosts }));
+  } else if (enforcementUnavailable) {
     progress("poi-unavailable-ordinary-chat");
     const control = await createExplicitlyNamedSession(controlAgentId, "Isolated PoI Chat control");
     const blockedChat = await owner("chat.send", {
@@ -1133,6 +1245,7 @@ try {
     if (gateway.exitCode === null && gateway.signalCode === null) process.exitCode = 1;
   }
   for (const client of realtime.clients) client.terminate();
+  liveProvider?.close();
   await new Promise((resolve) => realtime.close(resolve));
   if (peer.listening) await new Promise((resolve) => {
     peer.close(resolve);

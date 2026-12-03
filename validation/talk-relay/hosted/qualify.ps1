@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$JobMonitor,
     [Parameter(Mandatory)][string]$RuntimePins,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$RuntimePinsSha256,
-    [Parameter(Mandatory)][ValidateSet('active', 'enforcement-unavailable')][string]$Mode
+    [Parameter(Mandatory)][ValidateSet('active', 'enforcement-unavailable', 'gpt-live-relay')][string]$Mode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,8 +62,10 @@ $python = Join-Path $current 'python/python.exe'
 $parentFixture = Split-Path -Parent $PSScriptRoot
 $scenario = Join-Path $parentFixture 'fixture.mjs'
 $loopback = Join-Path $parentFixture 'loopback.mjs'
+$relayProvider = Join-Path $parentFixture 'relay-provider.mjs'
 Assert-FileDigest $scenario $pins.fixtureSha256
 Assert-FileDigest $loopback $pins.guardSha256
+Assert-FileDigest $relayProvider $pins.relayProviderSha256
 Assert-FileDigest $monitor $pins.monitorSha256
 Assert-FileDigest $node $runtime.files['node/node.exe']
 Assert-FileDigest $python $runtime.files['python/python.exe']
@@ -83,6 +85,34 @@ $copiedRuntimePins = Join-Path $code 'candidate-runtime.json'
 Copy-Item -LiteralPath $runtimePinPath -Destination $copiedRuntimePins
 Assert-FileDigest $copiedRuntimePins $RuntimePinsSha256
 Assert-FileDigest (Join-Path $code 'loopback.mjs') $pins.guardSha256
+Copy-Item -LiteralPath $relayProvider -Destination (Join-Path $code 'relay-provider.mjs')
+Assert-FileDigest (Join-Path $code 'relay-provider.mjs') $pins.relayProviderSha256
+
+if ($Mode -eq 'gpt-live-relay') {
+    $openssl = Get-PlainPath 'C:\Program Files\Git\usr\bin\openssl.exe'
+    $opensslConfig = Get-PlainPath 'C:\Program Files\Git\usr\ssl\openssl.cnf'
+    $tls = (New-Item -ItemType Directory -Path (Join-Path $code 'tls')).FullName
+    $ca = Join-Path $tls 'ca.pem'
+    $caKey = Join-Path $tls 'ca-key.pem'
+    $certificate = Join-Path $tls 'server.pem'
+    $serverKey = Join-Path $tls 'server-key.pem'
+    $request = Join-Path $tls 'server.csr'
+    $extensions = Join-Path $tls 'server.extensions'
+    @('basicConstraints=critical,CA:FALSE', 'subjectAltName=DNS:api.openai.com',
+      'extendedKeyUsage=serverAuth') | Set-Content -LiteralPath $extensions -Encoding ascii
+    & $openssl req -config $opensslConfig -new -x509 -newkey rsa:2048 -nodes -days 1 `
+        -subj '/CN=ChainChat qualification only' -keyout $caKey -out $ca *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create the disposable test CA.' }
+    & $openssl req -config $opensslConfig -new -newkey rsa:2048 -nodes -subj '/CN=api.openai.com' `
+        -keyout $serverKey -out $request *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create the loopback provider key.' }
+    & $openssl x509 -req -in $request -CA $ca -CAkey $caKey -set_serial 7 -days 1 `
+        -extfile $extensions -out $certificate *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot issue the loopback provider certificate.' }
+    & $openssl verify -CAfile $ca -verify_hostname api.openai.com $certificate *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Unexpected loopback provider certificate.' }
+    Remove-Item -LiteralPath $caKey, $request, $extensions -Force
+}
 
 $system = Get-PlainPath $env:SystemRoot
 $environment = @{
@@ -139,7 +169,11 @@ foreach ($child in @($scratch, $code)) {
 }
 [ordered]@{ scratchRemoved = !(Test-Path -LiteralPath $scratch); privateCodeRemoved = !(Test-Path -LiteralPath $code) } |
     ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding utf8NoBOM
-$marker = if ($Mode -eq 'active') { '"exactInstalledTalkRelayDelegation":true' } else { '"exactInstalledPoiUnavailableRefused":true' }
+$marker = switch ($Mode) {
+    'active' { '"exactInstalledTalkRelayDelegation":true' }
+    'enforcement-unavailable' { '"exactInstalledPoiUnavailableRefused":true' }
+    'gpt-live-relay' { '"exactInstalledGptLiveGatewayRelay":true' }
+}
 if ($terminal.state -eq 'completed' -and @(Select-String -LiteralPath $log -SimpleMatch $marker).Count -ne 1) {
     throw 'Installed PoI qualification did not record the unique pass marker for this case.'
 }

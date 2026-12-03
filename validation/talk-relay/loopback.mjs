@@ -11,9 +11,9 @@ import net from "node:net";
 import { isMainThread, MessagePort, workerData } from "node:worker_threads";
 
 const raw = process.env.CC_TALK_FIXTURE_PORTS;
-assert.match(raw ?? "", /^\d{1,5},\d{1,5}$/u);
+assert.match(raw ?? "", /^\d{1,5},\d{1,5}(?:,\d{1,5},\d{1,5})?$/u);
 const ports = raw.split(",").map(Number);
-assert.ok(ports.every((port) => port >= 1024 && port <= 65535) && ports[0] !== ports[1]);
+assert.ok(ports.every((port) => port >= 1024 && port <= 65535) && new Set(ports).size === ports.length);
 
 const boundaryPrefix = "CC_TALK_STARTUP_BOUNDARY ";
 const scratch = realpathSync(process.env.CC_TALK_FIXTURE_SCRATCH);
@@ -31,9 +31,20 @@ const gatewayMain = isMainThread && isGateway;
 const clientName = "resource-client-DY7p-12y.mjs";
 const lifecycleName = "worker-native-lifecycle-BGULPPz3.mjs";
 const carrier = path.join(runtime, "dist", "infra", "worker-native-lifecycle.worker.js");
+const liveSocketWorker = path.join(runtime, "dist", "extensions", "openai", "realtime-quicksilver-socket.worker.js");
+const admitsLiveRelay = ports.length === 4;
+const isProviderFixture = isMainThread && entry === path.join(path.dirname(fileURLToPath(import.meta.url)), "fixture.mjs").toLowerCase();
+const liveMediaWorkerCandidate = admitsLiveRelay && !isMainThread && process.env.CHAINCHAT_RELEASE === "2.0.3" &&
+  workerData?.url === "wss://api.openai.com/v1/live/sessions" &&
+  workerData?.model === "gpt-live-1" && workerData?.paced === true;
+let liveMediaWorkerLoaded = false;
 const gatewayBrokerOwner = "CC_TALK_FIXTURE_VERIFIED_GATEWAY_BROKER";
 if (gatewayMain) delete process.env[gatewayBrokerOwner];
 const digest = (value) => createHash("sha256").update(value).digest("hex");
+if (admitsLiveRelay) {
+  assert.equal(realpathSync(liveSocketWorker), liveSocketWorker);
+  assert.equal(digest(readFileSync(liveSocketWorker)), "0af8255228498b07e3d0e728c7c1e857b7c0376a61e9452df71df892f46c2707");
+}
 for (const [file, expected] of [
   [broker, "03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c"],
   [path.join(runtime, "dist", clientName), "9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36"],
@@ -44,6 +55,15 @@ for (const [file, expected] of [
   assert.equal(digest(readFileSync(file)), expected, "Stock broker member changed");
 }
 const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-worker";
+if (liveMediaWorkerCandidate) registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (url.startsWith("file:") && fileURLToPath(url) === liveSocketWorker) {
+      liveMediaWorkerLoaded = true;
+    }
+    return loaded;
+  },
+});
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
 const watchedRuntimeModules = new Map([
@@ -278,9 +298,13 @@ net.Socket.prototype.connect = function restrictedConnect(...incoming) {
     });
     return Reflect.apply(connect, this, incoming);
   }
+  const targetPort = Number(options?.port);
+  const admittedPort = targetPort === ports[0] || targetPort === ports[1] ||
+    (admitsLiveRelay && targetPort === ports[2] && liveMediaWorkerLoaded && liveMediaWorkerCandidate) ||
+    (admitsLiveRelay && targetPort === ports[3] && isProviderFixture);
   if (
     !options || typeof options !== "object" || options.path !== undefined || options.socketPath !== undefined ||
-    options.host !== "127.0.0.1" || !ports.includes(Number(options.port))
+    options.host !== "127.0.0.1" || !admittedPort
   ) {
     const pipe = typeof endpoint === "string" && /^\\\\\.\\pipe\\/u.test(endpoint);
     const category = pipe ? "denied-other-pipe"
@@ -292,6 +316,9 @@ net.Socket.prototype.connect = function restrictedConnect(...incoming) {
       port: options?.port,
     });
     throw new Error("Fixture rejected an unexpected outbound Node socket");
+  }
+  if (admitsLiveRelay && targetPort === ports[2]) {
+    reportBoundary("owned-gpt-live-socket-proxy", { host: options.host, port: targetPort });
   }
   return Reflect.apply(connect, this, incoming);
 };

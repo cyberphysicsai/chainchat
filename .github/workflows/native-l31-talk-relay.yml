@@ -1,8 +1,8 @@
-name: ChainChat 33c4a14 Windows managed Chat and Talk qualification
+name: ChainChat Windows GPT-Live Gateway relay qualification
 
 on:
   push:
-    branches: [codex-validation-native-l31-poi-talk-33c4a14]
+    branches: [codex-validation-native-l31-gpt-live-relay-33c4a14]
 
 permissions:
   actions: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   installed-talk-relay:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-poi-talk-33c4a14'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-relay-33c4a14'
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -67,34 +67,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $setup --quiet --no-launch --install-root $root --cache-dir $cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify skill-equipped Chat and Talk in the installed Gateway
+      - name: Verify the GPT-Live media worker and a PoI-equipped Gateway relay consult
         id: active
         run: |
           $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
           ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode active
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify managed turns refuse before inference when enforcement is unavailable
-        id: unavailable
-        if: ${{ always() && steps.install.outcome == 'success' }}
-        run: |
-          $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
-          $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
-          ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode enforcement-unavailable
+            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode gpt-live-relay
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.active.outputs.l31_receipts != '' }}
         with:
-          name: chainchat-33c4a14-windows-l31-poi-active
+          name: chainchat-33c4a14-windows-l31-gpt-live-relay
           path: ${{ steps.active.outputs.l31_receipts }}
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ always() && steps.unavailable.outputs.l31_receipts != '' }}
-        with:
-          name: chainchat-33c4a14-windows-l31-poi-unavailable
-          path: ${{ steps.unavailable.outputs.l31_receipts }}
           if-no-files-found: error
           retention-days: 7
