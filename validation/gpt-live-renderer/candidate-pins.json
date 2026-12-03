@@ -10,7 +10,7 @@
   "chromeSha256": "7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9",
   "fixtureFiles": {
     "gpt-live-renderer/fixture.mjs": "2bddd16d188cbc2d0cca5eff0ae3b21306c2e33ea3718f9dc219cd2c7eed6a56",
-    "gpt-live-renderer/renderer-caller.mjs": "b1f9f3dc8b3c7294608747f74fda1ab8bef707bcaba1a3ee32a9548791bede0f",
+    "gpt-live-renderer/renderer-caller.mjs": "e03d082bb1d80b84d97f81ba135feb8b7c178e645b8a67e5b2bb447fb5ce91f1",
     "gpt-live-renderer/renderer-provider.mjs": "f2b00df3bd7083e213c07df20439be8c68840156a5ff53bdb3ea2b3f2272265b",
     "gpt-live-renderer/make-certificate.py": "3323dee84df42c604d8543d8c58ba6560d522ea4b37fa0630c8bed70449dc626",
     "gpt-live-webrtc/loopback.mjs": "95e8a660c00c3c48549d3643014662d07678185e0b2a7f578339786947f8e7c6",

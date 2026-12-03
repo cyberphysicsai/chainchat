@@ -76,6 +76,7 @@ export async function prepareStockRenderer({
     stage: "before-start", offerStatus: null, offerType: "unseen", offerFailed: false,
     acceptedVoiceCreate: false, stopVisible: false, remoteChannelOpen: false,
     calleeAnswer: "unseen", offerIncludedCandidates: false, rtp: null,
+    boundNativeStart: false, trustedExactStart: false, freshScopedCreate: false,
   };
   try {
     const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US", viewport: { width: 1440, height: 900 } });
@@ -136,7 +137,7 @@ export async function prepareStockRenderer({
       document.addEventListener("click", (event) => {
         const button = event.composedPath().find((element) => element instanceof HTMLButtonElement);
         const name = button?.getAttribute("aria-label");
-        if (event.isTrusted && ["Start voice input", "Tap to talk", "Stop voice input"].includes(name)) {
+        if (event.isTrusted && ["Tap to talk", "Stop voice input"].includes(name)) {
           facts.trustedGestures.push(name);
         }
       }, { capture: true });
@@ -167,6 +168,7 @@ export async function prepareStockRenderer({
     let signedBrowser;
     let offerRequest;
     let offerCount = 0;
+    let scopedVoiceCreateRequests = 0;
     const calls = [];
     page.on("pageerror", () => { pageErrors++; });
     const isObservedConnection = (target) => target === gatewayOrigin + observedConnectionPath;
@@ -228,6 +230,9 @@ export async function prepareStockRenderer({
             input.device.signature.length > 0;
           awaiting.set(frame.id, { method: frame.method, admitted, id, tokenMatches: input?.auth?.token === gatewayToken });
         } else if (trackedMethods.has(frame.method) && awaiting.size < 80) {
+          if (frame.method === "talk.client.create" && frame.params?.sessionKey === session.key) {
+            scopedVoiceCreateRequests++;
+          }
           awaiting.set(frame.id, { method: frame.method, params: frame.params });
         }
       });
@@ -333,10 +338,34 @@ export async function prepareStockRenderer({
             result.realtime.activeProvider === "openai");
           await page.keyboard.press("Escape");
           rtcEvidence.stage = "request-voice";
-          await started.click();
+          assert.equal(scopedVoiceCreateRequests, 0);
+          // Bind directly to the same native button the trusted browser pointer will press.
+          // The document observer cannot attest the Start control after UI state changes.
+          const target = await started.elementHandle();
+          try {
+            rtcEvidence.boundNativeStart = await target.evaluate((button) => {
+              const facts = window.ownedRendererMedia;
+              if (!(button instanceof HTMLButtonElement) ||
+                  button.getAttribute("aria-label") !== "Start voice input" || button.disabled || !facts) return false;
+              button.addEventListener("pointerdown", (event) => {
+                if (event.isTrusted && event.isPrimary && event.button === 0 && event.currentTarget === button &&
+                    event.composedPath().includes(button)) facts.trustedGestures.push("Start voice input");
+              }, { capture: true, once: true });
+              return true;
+            });
+            assert.equal(rtcEvidence.boundNativeStart, true);
+            await target.click();
+          } finally {
+            await target.dispose();
+          }
+          rtcEvidence.trustedExactStart = await page.evaluate(() => window.ownedRendererMedia?.trustedGestures
+            .filter((name) => name === "Start voice input").length === 1);
+          assert.equal(rtcEvidence.trustedExactStart, true);
           const tap = page.getByRole("button", { name: "Tap to talk", exact: true });
           if (await tap.isVisible() && await tap.isEnabled()) await tap.click();
           const admittedVoice = await waitCall("talk.client.create", ({ params }) => params.sessionKey === session.key);
+          rtcEvidence.freshScopedCreate = scopedVoiceCreateRequests === 1;
+          assert.equal(rtcEvidence.freshScopedCreate, true);
           const { params, result } = admittedVoice;
           assert.ok(params.capabilities?.includes("voice-transcript") && params.capabilities.includes("voice-selection"));
           assert.ok(!params.capabilities.includes("gateway-control-v1"));
