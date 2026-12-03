@@ -1,0 +1,96 @@
+name: ChainChat installed Linux Codex stdio qualification
+
+on:
+  push:
+    branches: [codex-validation-native-l43-codex-linux-823e60fc]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-linux-codex-stdio:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l43-codex-linux-823e60fc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Admit exact previously packed Ubuntu fork archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint=repos/cyberphysicsai/chainchat/actions/artifacts/15746096565
+          gh api "$endpoint" | jq -e '
+            .id == 15746096565 and .name == "chainchat-823e60fc-fork-runtime" and
+            .expired == false and .size_in_bytes == 222665958 and
+            .digest == "sha256:b115bfc750d5c56415e6bcc0b661beddfae7cd611cc352f1ac9f844eff099cab" and
+            .workflow_run.id == 47142820397 and .workflow_run.head_sha == "8584c71ea7c5bd0e7f924d11e9c344007d13d538"' > /dev/null
+          artifact="$RUNNER_TEMP/cc-l43-fork-823e60fc.zip"
+          [[ ! -e "$artifact" ]]
+          printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+            curl --disable --config - --silent --show-error --fail --location --max-time 240 \
+              --max-filesize 222665958 --proto '=https' --proto-redir '=https' --output "$artifact" "https://api.github.com/$endpoint/zip"
+          python -I -B distribution/validation/codex-linux/inputs.py fork "$artifact" "$RUNNER_TEMP/cc-l43-exact-fork"
+      - name: Reconstruct and attest the exact source and skill tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I -B distribution/native-distribution/reconstruct.py openclaw
+          python -I -B distribution/validation/verify-source.py openclaw
+      - name: Build canonically and package by the Linux installer entrypoint
+        working-directory: openclaw
+        shell: bash
+        env:
+          OPENCLAW_CONTROL_UI_RELEASE_BUILD: '1'
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm build:runtime
+          fork="$RUNNER_TEMP/cc-l43-exact-fork"
+          python -I -B ../distribution/validation/verify-combined-archive.py . "$fork"
+          python -I -B chainchat-installer/build.py --version 2.0.3 --platform linux \
+            --output-dir "$RUNNER_TEMP/cc-l43-linux-installer" \
+            --fork-openclaw-archive "$fork/openclaw-2026.11.13.tgz" \
+            --official-openclaw-archive "$fork/openclaw-official.tgz"
+      - name: Download integrity-pinned local Codex and plugin archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          archives="$RUNNER_TEMP/cc-l43-linux-downloads"
+          mkdir "$archives"
+          download() {
+            curl --disable --silent --show-error --fail --location --proto '=https' --proto-redir '=https' \
+              --max-time 180 --max-filesize "$2" --output "$archives/$3" "$1"
+            [[ $(stat -c %s "$archives/$3") == "$2" ]]
+          }
+          download https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz \
+            125369335 codex-x86_64-unknown-linux-musl.tar.gz
+          download https://registry.npmjs.org/@openclaw/codex/-/codex-2026.11.13.tgz 1049915 codex-2026.11.13.tgz
+          download https://registry.npmjs.org/smol-toml/-/smol-toml-1.9.1.tgz 31492 smol-toml-1.9.1.tgz
+      - name: Install without launch and prove the real local catalog without a network
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/distribution/validation/codex-linux"
+          bash "$fixture/hosted.sh" "$RUNNER_TEMP/cc-l43-linux-installer" "$RUNNER_TEMP/cc-l43-linux-downloads" "$fixture"
