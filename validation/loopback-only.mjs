@@ -208,8 +208,9 @@ function isExpectedStartupRetry(endpointHash) {
 
 function isPinnedCatalogLookup(hostname, options, frames) {
   if (hostname !== catalogFeedHost || options === null || typeof options !== 'object' ||
-      Object.keys(options).length !== 1 || options.all !== true) return false;
-  return isCatalogStack(frames);
+      Object.keys(options).length !== 1 || Object.getOwnPropertyDescriptor(options, 'all')?.value !== true) return false;
+  // This same pinned ClawHub caller can sit beyond the default V8 stack limit.
+  return isCatalogStack(frames) || isCatalogStack(runtimeFrames(32, true));
 }
 
 function isCatalogStack(frames) {
