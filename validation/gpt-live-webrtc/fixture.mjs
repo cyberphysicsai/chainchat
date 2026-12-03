@@ -50,22 +50,23 @@ const leaf = new X509Certificate(cert);
 assert.ok(ca.ca && !leaf.ca && ca.checkIssued(ca) && ca.verify(ca.publicKey));
 assert.equal(leaf.checkHost("api.openai.com", { subject: "never", wildcards: false }), "api.openai.com");
 assert.ok(leaf.checkIssued(ca) && leaf.verify(ca.publicKey));
-const source = "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0";
-const sourceTree = "8e1f6060ff93f51aeab3937e194869c2836c045b";
+const source = "d2b560e2b26135dfb32f7e7182d6953b988dd2c4";
+const sourceTree = "ebd48f4c77e8d15ce4175c3148f8eaef1366be1c";
 const skillTree = "b74f5d5318e96e0b31efc678ef14753a0787d71b";
 const skillRevision = "7fb41d7087aacc23e390441458e680d63c27d15a";
 const artifact = JSON.parse(await fs.readFile(new URL("./candidate-runtime.json", import.meta.url), "utf8"));
 assert.equal(artifact.source, source);
 assert.equal(artifact.tree, sourceTree);
 assert.equal(artifact.skillTree, skillTree);
-assert.equal(artifact.workflowRun, 47165500997);
+assert.equal(artifact.workflowRun, 47189129628);
 assert.ok(Number.isSafeInteger(artifact.artifactId) && artifact.artifactId > 0);
 const requiredFiles = [
   "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
   "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
   "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
-  "node_modules/openclaw/dist/attempt-DdvJUQYd.mjs",
-  "node_modules/openclaw/dist/chainchat-desktop-policy-DvL248v8.mjs",
+  "node_modules/openclaw/dist/attempt-CHIWiz0B.mjs",
+  "node_modules/openclaw/dist/chainchat-desktop-policy-CCp7bK4v.mjs",
+  "node_modules/openclaw/dist/dashboard-session-title-CH1P0kCy.mjs",
   "chainchat/skill/proof-of-interaction/timechain.py",
   ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
     .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
@@ -282,8 +283,11 @@ function collectStartupLine(line) {
     if (!allowedBoundary.role.includes(input?.role) || !Array.isArray(input.effective) ||
         input.effective.length !== 3 || !input.effective.every((value) => typeof value === "boolean") ||
         !scopes.every((scope) => statuses.includes(input.reports?.[scope]?.status))) return;
-    const callers = ["attempt-DdvJUQYd", "runtime-plugins-CVoDCwMd", "prepared-model-runtime.facts-BYu9i4nc",
-      "agent-session-loop", "agent-harness", "openai-completions", "undici"];
+    const callers = [
+      "attempt-CHIWiz0B", "runtime-plugins-CRlL_bNm", "runtime-plugins-bughfPe7",
+      "prepared-model-runtime.facts-CBWUiDY_", "prepared-model-runtime.facts-LhVL3lY0", "agent-session-loop",
+      "agent-harness", "openai-completions", "undici",
+    ];
     const record = { role: input.role, effective: input.effective,
       desktopEnv: { releasePresent: input.desktopEnv?.releasePresent === true,
         canonicalRoot: input.desktopEnv?.canonicalRoot === true },
@@ -865,6 +869,24 @@ try {
   const session = await createExplicitlyNamedSession(agentId, "Isolated PoI Talk delegation");
   await verifyDiscoveredSkill(agentId, session);
 
+  progress("verify-persisted-selected-talk-model-before-create");
+  const roster = await owner("sessions.list", {
+    agentId, includeGlobal: false, includeUnknown: false, configuredAgentsOnly: true,
+    rowMode: "compact", source: "sessions-page", limit: 8,
+  });
+  const selectedSessionRows = roster.sessions.filter(({ key }) => key === session.key);
+  assert.equal(selectedSessionRows.length, 1);
+  const [selectedSessionRow] = selectedSessionRows;
+  assert.equal(selectedSessionRow.sessionId, session.sessionId);
+  assert.equal(selectedSessionRow.modelProvider, textProvider);
+  assert.equal(selectedSessionRow.model, selectedModel);
+  assert.equal(selectedSessionRow.modelOverrideSource, "user");
+  assert.notEqual(selectedSessionRow.model, defaultModel);
+  assert.equal(captured.received, 0);
+  assert.equal(liveProvider.facts.create, 0);
+  console.log(JSON.stringify({ persistedSelectedTalkModel: true, matchingSessionIncarnation: true,
+    differsFromConfiguredDefault: true, beforeVoiceCreate: true }));
+
   progress("create-owned-browser-voice");
   assert.ok(ownerHello?.talkClientAdvertised);
   const voice = await owner("talk.client.create", {
@@ -990,7 +1012,7 @@ try {
     exactInstalledGptLiveBrowserGateway: true, source, installed: manifest.version,
     realAuthenticatedTalkClientCreate: true, gatewayProviderSideband: true,
     actualChromiumLoopbackAudioBothWays: true, replayDenied: true, providerBoundary: liveProvider.facts,
-    selectedModelAndPoI: true, nativeReadContinuations: 1, callerSteerDelivered: true,
+    sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: 1, callerSteerDelivered: true,
     crossConnectionControlDenied: true, newerSpokenTaskRetainedCurrentRun: true,
     finalOnlyOnLatestDelegation: true, retiredSteeringDenied: true,
     verifiedScratchTimechains: 2, modelRequests: captured.modelPosts,

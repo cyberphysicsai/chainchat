@@ -1,8 +1,8 @@
-name: ChainChat Windows 33c4a14 installed GPT-Live WebRTC
+name: ChainChat Windows d2b560e installed GPT-Live WebRTC
 
 on:
   push:
-    branches: [codex-validation-native-l31-gpt-live-webrtc-33c4a14]
+    branches: [codex-validation-native-l31-gpt-live-webrtc-d2b560e]
 
 permissions:
   actions: read
@@ -10,11 +10,13 @@ permissions:
 
 jobs:
   installed-gpt-live-webrtc:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-33c4a14'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-d2b560e'
     runs-on: windows-2025
     timeout-minutes: 45
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      CC_L31_RUNTIME_RECEIPT_SHA256: '9f1f3f4ef38f93465b930581dbaba8dfa37e4fb1e834d35077138a72eacfaf83'
+      CC_L31_PACKAGE_RECEIPT_SHA256: 'a21fde2576acc688182ae79e575b4fbb0c8d56c57681ded02aaaa423705a0395'
     steps:
       - name: Isolate the pinned browser cache
         shell: pwsh
@@ -57,22 +59,39 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15756449616 | ConvertFrom-Json
+          $releasePinPath = './validation/gpt-live-webrtc/verified-runtime.json'
+          $packagePinPath = './validation/gpt-live-webrtc/verified-package.json'
+          if ((Get-FileHash -LiteralPath $releasePinPath -Algorithm SHA256).Hash -ne $env:CC_L31_RUNTIME_RECEIPT_SHA256 -or
+              (Get-FileHash -LiteralPath $packagePinPath -Algorithm SHA256).Hash -ne $env:CC_L31_PACKAGE_RECEIPT_SHA256) {
+            throw 'The independent Windows package and exact runtime receipt hashes are required.'
+          }
+          $candidate = Get-Content -LiteralPath $releasePinPath -Raw | ConvertFrom-Json
+          $package = Get-Content -LiteralPath $packagePinPath -Raw | ConvertFrom-Json
+          if ($package.buildHead -cne '67644d4821f1f1164b8340c744ad67d9acf2bca4' -or
+              $package.artifactName -cne 'chainchat-poi-thread-d2b560e-windows-qualification-installer') {
+            throw 'The independent package receipt refers to another Windows build.'
+          }
+          if ($candidate.source -cne 'd2b560e2b26135dfb32f7e7182d6953b988dd2c4' -or
+              $candidate.workflowRun -ne 47189129628 -or $candidate.artifactId -ne 15767004310 -or
+              $candidate.artifactZipSha256 -cne '5469e22ecaf201a068e68e1cd98ad292f8b6344ca87317a6b2501b2e2ad3a98e') {
+            throw 'The fixed Windows candidate has not been independently attested.'
+          }
+          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15767004310 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($metadata.name -cne 'chainchat-poi-thread-33c4a14-windows-qualification-installer' -or
-              $metadata.digest -cne 'sha256:2d4feb4c8868fd03aa32cb7171834d6b34ae30290d1c18d1f8cf1eef7004aae6' -or $metadata.expired -ne $false -or
+          if ($metadata.name -cne 'chainchat-poi-thread-d2b560e-windows-qualification-installer' -or
+              $metadata.digest -cne 'sha256:5469e22ecaf201a068e68e1cd98ad292f8b6344ca87317a6b2501b2e2ad3a98e' -or $metadata.expired -ne $false -or
               $metadata.workflow_run.head_branch -cne 'codex-validation-native-poi-thread-package' -or
-              $metadata.workflow_run.id -ne 47165500997 -or
-              $metadata.workflow_run.head_sha -cne 'd2436545cb9349d58be31f13c2f9183dc1b674f3') {
+              $metadata.workflow_run.id -ne 47189129628 -or
+              $metadata.workflow_run.head_sha -cne '67644d4821f1f1164b8340c744ad67d9acf2bca4') {
             throw 'The Windows build does not match the reviewed installer artifact.'
           }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-poi-thread-33c4a14-windows-qualification-installer
+          name: chainchat-poi-thread-d2b560e-windows-qualification-installer
           path: ${{ runner.temp }}/cc-l31-assets
           github-token: ${{ github.token }}
           repository: cyberphysicsai/chainchat
-          run-id: '47165500997'
+          run-id: '47189129628'
       - name: Verify the executable and install in scratch without launching
         id: install
         shell: pwsh
@@ -89,8 +108,13 @@ jobs:
           New-Item -ItemType Directory -Path $temp | Out-Null
           if ((Resolve-Path -LiteralPath $temp).Path.Length -gt 54) { throw 'Runner temporary path is too long for Setup.' }
           $setup = Join-Path $assets 'CypherTempre-ChainChat-Setup-2.0.3-windows-x64.exe'
-          $pinSource = './validation/talk-relay/hosted/verified-runtime.json'
+          $pinSource = './validation/gpt-live-webrtc/verified-runtime.json'
           $pins = Get-Content -LiteralPath $pinSource -Raw | ConvertFrom-Json
+          $package = Get-Content -LiteralPath './validation/gpt-live-webrtc/verified-package.json' -Raw | ConvertFrom-Json
+          $publishedManifest = Join-Path $assets 'installers-manifest.json'
+          if ((Get-FileHash -LiteralPath $publishedManifest -Algorithm SHA256).Hash -ne $package.publisherManifestSha256) {
+            throw 'The downloaded publisher manifest does not match the independent Windows package receipt.'
+          }
           if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pins.installerSha256) {
             throw 'The isolated Setup did not match the independently verified executable.'
           }
@@ -122,14 +146,14 @@ jobs:
             Chrome = $chrome
             JobMonitor = '../../distribution/validation/monitor_windows_build.py'
             RuntimePins = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
-            RuntimePinsSha256 = 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d'
+            RuntimePinsSha256 = $env:CC_L31_RUNTIME_RECEIPT_SHA256
           }
           & ../../distribution/validation/gpt-live-webrtc/qualify.ps1 @fixtureArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.browser.outputs.webrtc_receipts != '' }}
         with:
-          name: chainchat-33c4a14-windows-gpt-live-webrtc-receipts
+          name: chainchat-d2b560e-windows-gpt-live-webrtc-receipts
           path: ${{ steps.browser.outputs.webrtc_receipts }}
           if-no-files-found: error
           retention-days: 7

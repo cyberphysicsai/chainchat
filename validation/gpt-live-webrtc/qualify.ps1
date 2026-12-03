@@ -14,7 +14,7 @@ $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'candidate-pins.json')
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64' -or
     $env:GITHUB_REPOSITORY -ne $pins.repository -or $env:GITHUB_RUN_ID -notmatch '^\d+$' -or
-    $env:GITHUB_REF -ne 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-33c4a14') {
+    $env:GITHUB_REF -ne 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-d2b560e') {
     throw 'L31 qualification requires the intended disposable GitHub-hosted Windows runner.'
 }
 
@@ -143,7 +143,7 @@ try {
     $certJob = Join-Path $report 'certificate-job.jsonl'
     $cleanupAllowed = $false
     $arguments = @(
-        '--stage', 'windows-33c4a14-gpt-live-owned-ca', '--cwd', $tls, '--env-file', $certEnvPath,
+        '--stage', 'windows-d2b560e-gpt-live-owned-ca', '--cwd', $tls, '--env-file', $certEnvPath,
         '--log', $certLog, '--start-mib', '3328', '--floor-mib', '2304', '--job-cap-mib', '384',
         '--baseline-seconds', '5', '--timeout-seconds', '100', '--',
         $python, '-I', '-B', (Join-Path $code 'make-certificate.py')
@@ -163,7 +163,7 @@ try {
     $job = Join-Path $report 'job.jsonl'
     $cleanupAllowed = $false
     $arguments = @(
-        '--stage', 'windows-33c4a14-installed-gpt-live-browser-gateway', '--cwd', $scratch, '--env-file', $envFile,
+        '--stage', 'windows-d2b560e-installed-gpt-live-browser-gateway', '--cwd', $scratch, '--env-file', $envFile,
         '--log', $log, '--start-mib', '6400', '--floor-mib', '2304', '--job-cap-mib', '3584',
         '--baseline-seconds', '8', '--timeout-seconds', '290', '--',
         $node, $fixture, $current, $scratch, 'active', $PlaywrightEntry, $Chrome, $pins.chromeSha256
@@ -184,7 +184,8 @@ try {
         $evidence.realAuthenticatedTalkClientCreate -ne $true -or $evidence.gatewayProviderSideband -ne $true -or
         $evidence.actualChromiumLoopbackAudioBothWays -ne $true -or $evidence.replayDenied -ne $true -or
         $evidence.providerBoundary.create -ne 1 -or $evidence.providerBoundary.attach -ne 1 -or $evidence.providerBoundary.refused -ne 0 -or
-        $evidence.selectedModelAndPoI -ne $true -or $evidence.nativeReadContinuations -ne 1 -or $evidence.callerSteerDelivered -ne $true -or
+        $evidence.sessionSelectedModelReadback -ne $true -or $evidence.selectedModelAndPoI -ne $true -or
+        $evidence.nativeReadContinuations -ne 1 -or $evidence.callerSteerDelivered -ne $true -or
         $evidence.crossConnectionControlDenied -ne $true -or $evidence.newerSpokenTaskRetainedCurrentRun -ne $true -or
         $evidence.finalOnlyOnLatestDelegation -ne $true -or $evidence.retiredSteeringDenied -ne $true -or
         $evidence.verifiedScratchTimechains -ne 2 -or $evidence.modelRequests -ne 3 -or
