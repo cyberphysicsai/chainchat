@@ -210,7 +210,9 @@ try {
     discovery: { mdns: { mode: 'off' } }, telemetry: { enabled: false },
     update: { checkOnStart: false, auto: { enabled: false } },
     models: { mode: 'replace', catalogRefresh: { enabled: false }, providers: { 'threads-fixture': peer.config } },
-    skills: { load: { watch: false } }, tools: { profile: 'minimal', deny: ['*'] },
+    skills: { load: { watch: false } },
+    // Catalog controls are separate model-facing capabilities from ordinary tools.
+    tools: { profile: 'minimal', deny: ['*'], codeMode: false, toolSearch: false },
     logging: { level: 'warn', consoleLevel: 'warn', file: path.join(scratch, 'gateway.log') },
   };
   await fs.writeFile(configPath, JSON.stringify(cfg), { flag: 'wx' });

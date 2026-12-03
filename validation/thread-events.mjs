@@ -58,6 +58,7 @@ export async function startModelPeer(gatewayToken) {
   let armed = false;
   let rejected;
   let observed = 0;
+  let schemas;
   const server = createServer(async (request, response) => {
     observed++;
     let boundary = 'request-origin';
@@ -90,6 +91,10 @@ export async function startModelPeer(gatewayToken) {
       assert.ok(users.some((entry) => text(entry.content).includes(prompt)));
       assert.ok(!users.some((entry) => /\/trace/u.test(text(entry.content))));
       boundary = 'tools-not-offered';
+      const reserved = ['exec', 'wait', 'tool_search', 'tool_describe', 'dispatch_action', 'openclaw'];
+      const names = Array.isArray(body.tools) ? body.tools.map((entry) => entry?.function?.name) : [];
+      schemas = { count: Math.min(names.length, 32), reserved: reserved.filter((name) => names.includes(name)),
+        unknown: Math.min(names.filter((name) => !reserved.includes(name)).length, 32) };
       assert.deepEqual(body.tools ?? [], []);
       requests++;
       boundary = 'response-emission';
@@ -125,7 +130,8 @@ export async function startModelPeer(gatewayToken) {
       models: [{ id: model, name: model, input: ['text'], contextWindow: 65536, maxTokens: 256 }] },
     arm() { assert.equal(requests, 0); assert.equal(rejected, undefined); armed = true; },
     count() { assert.equal(rejected, undefined); return requests; },
-    diagnostics() { return { requestsObserved: Math.min(observed, 8), requestsAccepted: requests, refusedAt: rejected }; },
+    diagnostics() { return { requestsObserved: Math.min(observed, 8), requestsAccepted: requests,
+      refusedAt: rejected, schemas }; },
     async close() {
       server.closeAllConnections();
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
