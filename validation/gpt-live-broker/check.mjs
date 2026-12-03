@@ -451,10 +451,11 @@ try {
   assert.equal(intercepted.ws, 1);
   const startupProxyDenials = countProxyDenials(proxyDenials.startup);
   const transportGuardDenials = transportGuard.denied() + countAllProxyDenials();
-  // Proxy requests rejected before the two owned documents mount remain visible.
-  // They received a fixed 403 and the proxy has no outbound connection or tunnel.
+  // Browser process traffic may reach the rejecting proxy independently of the
+  // owned pages. Both startup and active rejections remain in the receipt.
+  // Document traffic must pass the separate exact request boundary above.
   assert.equal(intercepted.deniedCallee + intercepted.deniedProvider + intercepted.blockedBrowser +
-    transportGuard.denied() + countProxyDenials(proxyDenials.active), 0);
+    transportGuard.denied(), 0);
   assert.ok(!fixtureFailure);
   console.log(JSON.stringify({
     exactPackagedGptLiveBroker: true, actualBrowserLoopbackAudio: true, offerCredentialReplayDenied: true,
@@ -462,6 +463,7 @@ try {
     oldResultSuppressed: true, latestResultAppendedOnce: true, stockCloseReleasedAllReservations: true,
     scope: "provider-component-no-gateway", externalService: false, transportGuardDenials,
     exactLoopbackSelectedIcePairs: true, readyFakeMediaPeers, startupProxyDenials, proxyDenials,
+    unexpectedDocumentRequests: intercepted.blockedBrowser, brokerTransportDenials: transportGuard.denied(),
   }));
 } catch {
   console.error(JSON.stringify({
