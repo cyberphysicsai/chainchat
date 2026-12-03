@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dgram from "node:dgram";
 import dns from "node:dns";
-import { syncBuiltinESMExports } from "node:module";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import { isMainThread, MessagePort, workerData } from "node:worker_threads";
 
@@ -46,6 +46,28 @@ for (const [file, expected] of [
 const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-worker";
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
+const watchedRuntimeModules = new Map([
+  ["attempt-DdvJUQYd.mjs", "embedded-attempt"],
+  ["chainchat-desktop-policy-DvL248v8.mjs", "desktop-policy"],
+  ["builtin-openclaw-CiMRXfJO.mjs", "builtin-harness"],
+  ["embedded-agent-CFcM_-x1.mjs", "embedded-agent"],
+  ["selection-CurCVqWq.mjs", "harness-selection"],
+]);
+const loadedRuntimeModules = new Set();
+if (gatewayMain) registerHooks({
+  load(url, context, nextLoad) {
+    const result = nextLoad(url, context);
+    if (!url.startsWith("file:")) return result;
+    const file = fileURLToPath(url);
+    if (path.relative(path.join(runtime, "dist"), path.dirname(file)) !== "") return result;
+    const owner = watchedRuntimeModules.get(path.basename(file));
+    if (owner && !loadedRuntimeModules.has(owner)) {
+      loadedRuntimeModules.add(owner);
+      process.stderr.write("CC_TALK_POI_MODULE " + owner + "\n");
+    }
+    return result;
+  },
+});
 
 // This subscriber reads the already-admitted runtime's scoped registry. It neither loads
 // a plugin nor wraps inference, and sees only this fixture's exact completion route.
@@ -77,7 +99,16 @@ if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
       request: describePoiRegistry(requestRegistry), generation: describePoiRegistry(frame?.generationRegistry),
     };
     const effective = poiHookNames.map((name) => hooks?.hookRunner?.hasHooks(name) === true);
-    process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective }) + "\n");
+    const expectedPlugin = path.resolve(runtime, "..", "..", "chainchat");
+    const actualPlugin = process.env.CHAINCHAT_PLUGIN_DIR;
+    const desktopEnv = {
+      releasePresent: process.env.CHAINCHAT_RELEASE === "2.0.3",
+      canonicalRoot: Boolean(actualPlugin && path.isAbsolute(actualPlugin) && path.relative(expectedPlugin, actualPlugin) === ""),
+    };
+    const stack = (new Error().stack ?? "").replaceAll("\\", "/");
+    const callers = ["attempt-DdvJUQYd", "runtime-plugins-CVoDCwMd", "prepared-model-runtime.facts-BYu9i4nc",
+      "agent-session-loop", "agent-harness", "openai-completions", "undici"].filter((kind) => stack.includes(kind));
+    process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective, desktopEnv, callers }) + "\n");
   } catch {
     // Diagnostic inspection must not change how the packaged runtime serves the model call.
     process.stderr.write("CC_TALK_POI_REGISTRY_UNAVAILABLE\n");

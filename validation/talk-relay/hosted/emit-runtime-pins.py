@@ -36,6 +36,7 @@ INSTALLED_EXECUTABLES = {
 FORK_ROOT = "node_modules/openclaw/"
 SDK = ["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
 FORK_RUNTIME_PINS = ["openclaw.mjs", "package.json", "dist/build-info.json",
+                     "dist/attempt-DdvJUQYd.mjs", "dist/chainchat-desktop-policy-DvL248v8.mjs",
                      *(f"dist/plugin-sdk/{name}.js" for name in SDK)]
 GUARD_PINS = {
     "dist/process/spawn-broker/worker.js": "03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c",

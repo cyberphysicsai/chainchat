@@ -43,6 +43,8 @@ const requiredFiles = [
   "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
   "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
   "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
+  "node_modules/openclaw/dist/attempt-DdvJUQYd.mjs",
+  "node_modules/openclaw/dist/chainchat-desktop-policy-DvL248v8.mjs",
   "chainchat/skill/proof-of-interaction/timechain.py",
   ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
     .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
@@ -227,9 +229,16 @@ const allowedBoundary = {
 const knownCallers = ["stock-resource-client", "stock-worker-lifecycle", "stock-broker-worker",
   "openclaw", "node-net", "node-dns", "undici"];
 const poiRegistryReads = [];
+const poiLoadedModules = new Set();
 
 function collectStartupLine(line) {
   if (line.length > 2048) return;
+  const loaded = /^CC_TALK_POI_MODULE (embedded-attempt|desktop-policy|builtin-harness|embedded-agent|harness-selection)$/u.exec(line);
+  if (loaded) {
+    poiLoadedModules.add(loaded[1]);
+    console.log(JSON.stringify({ talkPoiLoadedRuntimeModule: loaded[1] }));
+    return;
+  }
   const poiPrefix = "CC_TALK_POI_REGISTRY ";
   if (line === "CC_TALK_POI_REGISTRY_UNAVAILABLE") {
     console.log(JSON.stringify({ talkPoiRegistryUnavailable: true }));
@@ -244,7 +253,13 @@ function collectStartupLine(line) {
     if (!allowedBoundary.role.includes(input?.role) || !Array.isArray(input.effective) ||
         input.effective.length !== 3 || !input.effective.every((value) => typeof value === "boolean") ||
         !scopes.every((scope) => statuses.includes(input.reports?.[scope]?.status))) return;
+    const callers = ["attempt-DdvJUQYd", "runtime-plugins-CVoDCwMd", "prepared-model-runtime.facts-BYu9i4nc",
+      "agent-session-loop", "agent-harness", "openai-completions", "undici"];
     const record = { role: input.role, effective: input.effective,
+      desktopEnv: { releasePresent: input.desktopEnv?.releasePresent === true,
+        canonicalRoot: input.desktopEnv?.canonicalRoot === true },
+      callers: Array.isArray(input.callers) ? callers.filter((kind) => input.callers.includes(kind)) : [],
+      loadedModules: [...poiLoadedModules],
       reports: Object.fromEntries(scopes.map((scope) => {
         const facts = input.reports[scope];
         return [scope, { status: facts.status, prompt: facts.prompt === true, gate: facts.gate === true,

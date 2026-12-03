@@ -73,7 +73,7 @@ jobs:
           $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
           ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'dd0aefd9676c8bcbcc5dc987453ae411e9359a08109ca3f398722177df63298e' -Mode active
+            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode active
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify managed turns refuse before inference when enforcement is unavailable
         id: unavailable
@@ -82,7 +82,7 @@ jobs:
           $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
           ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'dd0aefd9676c8bcbcc5dc987453ae411e9359a08109ca3f398722177df63298e' -Mode enforcement-unavailable
+            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode enforcement-unavailable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.active.outputs.l31_receipts != '' }}
