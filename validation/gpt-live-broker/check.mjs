@@ -61,7 +61,12 @@ const providerTrace = [];
 const replies = [];
 const intercepted = { offer: 0, ws: 0, blockedBrowser: 0, deniedProvider: 0, deniedCallee: 0 };
 let browser, peerPage, sideband, broker, origin, fixtureFailure;
-let refusedProxyRequests = 0;
+const proxyDenials = { connect: 0, absoluteTarget: 0 };
+const countProxyDenials = () => proxyDenials.connect + proxyDenials.absoluteTarget;
+let iceOffer;
+let offerResult;
+let servedBrowserPages = 0;
+let mountedBrowserPages = 0;
 let stage = "open-owned-loopback";
 
 function boundedFailure(error) {
@@ -125,8 +130,14 @@ function peerProgram() {
         });
       });
     }
-    return peer.localDescription.sdp.split("\r\n").filter((line) =>
-      !line.startsWith("a=candidate:") || / (?:127\.0\.0\.1|::1) \d+ typ host(?: |$)/u.test(line))
+    const lines = peer.localDescription.sdp.split("\r\n");
+    const isLoopback = (line) => / (?:127\.0\.0\.1|::1) \d+ typ host(?: |$)/u.test(line);
+    const candidates = lines.filter((line) => line.startsWith("a=candidate:"));
+    window.fixtureIceCandidateCounts = {
+      loopback: candidates.filter(isLoopback).length,
+      total: candidates.length,
+    };
+    return lines.filter((line) => !line.startsWith("a=candidate:") || isLoopback(line))
       .map((line) => line.startsWith("c=") ? "c=IN IP4 0.0.0.0"
         : /^a=rtcp:\d+ IN IP[46] /u.test(line) ? line.replace(/ IN IP[46] \S+$/u, " IN IP4 0.0.0.0") : line)
       .join("\r\n");
@@ -150,12 +161,13 @@ const server = createServer(async (req, res) => {
         ((req.method === "GET" && ["/caller", "/peer", "/favicon.ico"].includes(target.pathname)) ||
          (req.method === "POST" && target.pathname === OPENAI_QUICKSILVER_OFFER_PATH));
       if (!browserRoute) {
-        refusedProxyRequests++;
+        proxyDenials.absoluteTarget++;
         return res.writeHead(403).end();
       }
       req.url = target.pathname;
     }
     if (req.method === "GET" && ["/caller", "/peer"].includes(req.url)) {
+      servedBrowserPages++;
       return res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
         .end("<!doctype html><meta charset=utf-8><title>Owned WebRTC probe</title><body></body>");
     }
@@ -211,7 +223,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.on("connect", (_req, socket) => {
-  refusedProxyRequests++;
+  proxyDenials.connect++;
   socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
 });
 
@@ -297,13 +309,18 @@ try {
   });
   const caller = await context.newPage();
   peerPage = await context.newPage();
-  await Promise.all([
+  const pages = await Promise.all([
     caller.goto(origin + "/caller", { timeout: 10_000 }),
     peerPage.goto(origin + "/peer", { timeout: 10_000 }),
   ]);
+  const titles = await Promise.all([caller.title(), peerPage.title()]);
+  mountedBrowserPages = pages.filter((page, index) =>
+    page?.status() === 200 && titles[index] === "Owned WebRTC probe").length;
+  assert.equal(mountedBrowserPages, 2);
+  assert.equal(servedBrowserPages, 2);
   await Promise.all([caller.evaluate(peerProgram), peerPage.evaluate(peerProgram)]);
 
-  stage = "stock-gpt-live-broker-negotiation";
+  stage = "stock-browser-session-reservation";
   let settleFirst;
   const firstAccepted = new Promise((resolve) => { settleFirst = resolve; });
   const runAgentConsult = ({ prompt, signal }) => {
@@ -321,29 +338,59 @@ try {
   assert.equal(reservation.transport, "webrtc");
   assert.equal(reservation.offerUrl, OPENAI_QUICKSILVER_OFFER_PATH);
   assert.ok(reservation.clientSecret && reservation.clientSecret !== credential);
-  const offer = await caller.evaluate(async () => {
+  stage = "build-browser-loopback-offer";
+  const gathered = await caller.evaluate(async () => {
     const peer = window.fixturePeer;
-    await peer.setLocalDescription(await peer.createOffer());
-    await window.fixtureAudio.resume();
-    return window.fixtureGather();
+    let phase = "set-local-description";
+    try {
+      await peer.setLocalDescription(await peer.createOffer());
+      phase = "resume-audio";
+      await window.fixtureAudio.resume();
+      phase = "wait-for-ice";
+      const sdp = await window.fixtureGather();
+      return { phase: "gathered", counts: window.fixtureIceCandidateCounts, sdp };
+    } catch {
+      return { phase };
+    }
   });
-  onlyLoopbackIce(offer);
-  const status = await caller.evaluate(async ({ offerPath, token, sdp }) => {
+  assert.ok(["set-local-description", "resume-audio", "wait-for-ice", "gathered"].includes(gathered.phase));
+  iceOffer = { phase: gathered.phase };
+  assert.equal(gathered.phase, "gathered");
+  const { loopback, total } = gathered.counts;
+  assert.ok(Number.isSafeInteger(loopback) && Number.isSafeInteger(total) && loopback >= 0 && loopback <= total);
+  iceOffer = { ...iceOffer, loopback, total };
+  stage = "validate-browser-loopback-offer";
+  onlyLoopbackIce(gathered.sdp);
+  stage = "post-owned-offer-and-verify-replay";
+  const posted = await caller.evaluate(async ({ offerPath, token, sdp }) => {
     async function post() {
       return fetch(offerPath, { method: "POST", redirect: "error", body: sdp,
         headers: { "content-type": "application/sdp", authorization: "Bearer " + token },
         signal: AbortSignal.timeout(14_000) });
     }
-    const response = await post();
-    if (response.status !== 200) return [response.status];
-    await window.fixturePeer.setRemoteDescription({ type: "answer", sdp: await response.text() });
-    const replay = await post();
-    await replay.body?.cancel();
-    return [response.status, replay.status];
-  }, { offerPath: reservation.offerUrl, token: reservation.clientSecret, sdp: offer });
-  assert.deepEqual(status, [200, 401]);
+    let phase = "initial-post";
+    try {
+      const response = await post();
+      if (response.status !== 200) return { phase, status: [response.status] };
+      phase = "apply-answer";
+      await window.fixturePeer.setRemoteDescription({ type: "answer", sdp: await response.text() });
+      phase = "replay-post";
+      const replay = await post();
+      await replay.body?.cancel();
+      return { phase: "complete", status: [response.status, replay.status] };
+    } catch (error) {
+      return { phase, failed: error?.name === "TimeoutError" ? "timeout" : "transport-or-peer" };
+    }
+  }, { offerPath: reservation.offerUrl, token: reservation.clientSecret, sdp: gathered.sdp });
+  assert.ok(["initial-post", "apply-answer", "replay-post", "complete"].includes(posted.phase));
+  assert.ok(posted.failed === undefined || ["timeout", "transport-or-peer"].includes(posted.failed));
+  assert.ok(posted.status === undefined || (Array.isArray(posted.status) && posted.status.length <= 2 &&
+    posted.status.every((status) => Number.isInteger(status) && status >= 100 && status <= 599)));
+  offerResult = { phase: posted.phase, status: posted.status, failed: posted.failed };
+  assert.deepEqual(offerResult.status, [200, 401]);
   assert.deepEqual(providerTrace, ["allocate", "attach"]);
   assert.equal(nativeControlBound, true);
+  stage = "wait-for-owned-audio-packets";
   await waitFor(async () => (await caller.evaluate(() => window.fixtureReceived())) > 0 &&
     (await peerPage.evaluate(() => window.fixtureReceived())) > 0, "Both real browser peers must exchange audio packets");
 
@@ -371,7 +418,7 @@ try {
   assert.deepEqual(broker.getSessionCounts(), { pending: 0, inFlight: 0, active: 0, reservations: 0 });
   assert.equal(intercepted.offer, 2);
   assert.equal(intercepted.ws, 1);
-  const transportGuardDenials = transportGuard.denied() + refusedProxyRequests;
+  const transportGuardDenials = transportGuard.denied() + countProxyDenials();
   assert.equal(intercepted.deniedCallee + intercepted.deniedProvider + intercepted.blockedBrowser + transportGuardDenials, 0);
   assert.ok(!fixtureFailure);
   console.log(JSON.stringify({
@@ -381,8 +428,12 @@ try {
     scope: "provider-component-no-gateway", externalService: false, transportGuardDenials,
   }));
 } catch {
-  console.error(JSON.stringify({ checkFailed: true, stage, intercepted, providerTrace, consultCount: voices.length,
-    transportGuardDenials: transportGuard.denied() + refusedProxyRequests }));
+  console.error(JSON.stringify({
+    checkFailed: true, stage, mountedBrowserPages, servedBrowserPages, iceOffer, offerResult,
+    intercepted, providerTrace, consultCount: voices.length,
+    transportGuardDenials: transportGuard.denied() + countProxyDenials(),
+    nodeDenials: transportGuard.deniedByOperation(), proxyDenials,
+  }));
   process.exitCode = 1;
 } finally {
   await broker?.cleanup().catch(() => { process.exitCode = 1; });

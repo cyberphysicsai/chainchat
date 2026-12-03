@@ -12,13 +12,15 @@ export function installLoopbackGuard(chrome) {
   let endpoint;
   let bound = false;
   let denied = 0;
-  const refuse = () => {
+  const deniedByOperation = Object.create(null);
+  const refuse = (operation) => {
     denied++;
+    deniedByOperation[operation] = (deniedByOperation[operation] ?? 0) + 1;
     throw new Error("The hosted component guard refused an operation outside its owned process or loopback endpoint");
   };
   const listen = net.Server.prototype.listen;
   net.Server.prototype.listen = function (...args) {
-    if (this !== admittedServer || bound || args[0] !== 0 || args[1] !== "127.0.0.1") return refuse();
+    if (this !== admittedServer || bound || args[0] !== 0 || args[1] !== "127.0.0.1") return refuse("listen");
     bound = true;
     this.prependOnceListener("listening", () => {
       const address = this.address();
@@ -32,8 +34,10 @@ export function installLoopbackGuard(chrome) {
     const args = Array.isArray(incoming[0]) ? incoming[0] : incoming;
     const [first, host] = args;
     const options = typeof first === "number" ? { port: first, host } : first;
-    if (!endpoint || options?.host !== "127.0.0.1" || Number(options.port) !== endpoint ||
-        options.path !== undefined || options.socketPath !== undefined) return refuse();
+    if (!endpoint) return refuse("tcp-before-bind");
+    if (options?.host !== "127.0.0.1") return refuse("tcp-other-host-or-shape");
+    if (Number(options.port) !== endpoint) return refuse("tcp-other-port");
+    if (options.path !== undefined || options.socketPath !== undefined) return refuse("tcp-socket-path");
     return Reflect.apply(connect, this, incoming);
   };
   const literalLookup = dns.lookup;
@@ -45,24 +49,26 @@ export function installLoopbackGuard(chrome) {
       if (typeof owner[name] !== "function") continue;
       owner[name] = function (host, ...args) {
         const lookup = owner === dns ? literalLookup : owner === dns.promises ? literalLookupAsync : undefined;
-        if (name !== "lookup" || host !== "127.0.0.1" || !lookup) return refuse();
+        if (name !== "lookup" || host !== "127.0.0.1" || !lookup) return refuse("dns");
         return Reflect.apply(lookup, this, [host, ...args]);
       };
     }
   }
-  dgram.createSocket = refuse;
-  threads.Worker = class { constructor() { refuse(); } };
+  dgram.createSocket = () => refuse("udp");
+  threads.Worker = class { constructor() { refuse("worker"); } };
   const spawn = child.spawn;
   let chromiumStarted = false;
   child.spawn = function (command, args, ...options) {
     if (chromiumStarted || typeof command !== "string" || !path.isAbsolute(command) ||
         path.resolve(command).toLowerCase() !== chrome.toLowerCase() ||
         !Array.isArray(args) || !args.includes("--remote-debugging-pipe") ||
-        !args.includes("--proxy-server=http://127.0.0.1:" + endpoint)) return refuse();
+        !args.includes("--proxy-server=http://127.0.0.1:" + endpoint)) return refuse("spawn");
     chromiumStarted = true;
     return Reflect.apply(spawn, this, [command, args, ...options]);
   };
-  for (const method of ["exec", "execFile", "execSync", "execFileSync", "spawnSync", "fork"]) child[method] = refuse;
+  for (const method of ["exec", "execFile", "execSync", "execFileSync", "spawnSync", "fork"]) {
+    child[method] = () => refuse("other-child");
+  }
   syncBuiltinESMExports();
   return {
     ownServer(server) {
@@ -70,5 +76,6 @@ export function installLoopbackGuard(chrome) {
       admittedServer = server;
     },
     denied: () => denied,
+    deniedByOperation: () => ({ ...deniedByOperation }),
   };
 }
