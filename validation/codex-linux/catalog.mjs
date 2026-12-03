@@ -31,6 +31,28 @@ async function capabilities(pid) {
   assert.ok(uidMatch?.slice(1).every((value) => Number(value) === process.getuid()));
 }
 
+function failureFacts(error) {
+  const codes = new Set(['ERR_ACCESS_DENIED', 'ERR_MODULE_NOT_FOUND', 'ERR_WORKER_INIT_FAILED', 'ERR_WORKER_PATH',
+    'ERR_SQLITE_ERROR', 'EACCES', 'EPERM', 'ENOENT', 'EAFNOSUPPORT', 'ECONNREFUSED', 'ENETUNREACH']);
+  const names = new Set(['Error', 'TypeError', 'ReferenceError', 'AssertionError', 'ProcessInspectionError']);
+  const result = [];
+  for (let current = error; current && result.length < 3; current = current.cause) {
+    const message = typeof current.message === 'string' ? current.message : '';
+    const resource = typeof current.resource === 'string' ? current.resource : '';
+    const resourceScope = resource.startsWith('/proc/') ? 'private-proc' :
+      resource.startsWith('/opt/') ? 'fixture-opt' : resource.startsWith('/usr/') ? 'system-usr' :
+      resource.startsWith('/dev/') ? 'private-device' : resource.startsWith('/tmp/') ? 'private-temp' : 'unclassified';
+    const kind = /Cannot inspect Codex processes/u.test(message) ? 'process-inspection' :
+      /Cannot register the Codex child/u.test(message) ? 'process-registration' : /sqlite|state store/iu.test(message) ? 'state-store' :
+      /worker|broker/iu.test(message) ? 'worker' : /permission|access denied/iu.test(message) ? 'permission' : 'unclassified';
+    result.push({ name: names.has(current.name) ? current.name : 'other',
+      code: codes.has(current.code) ? current.code : null,
+      inspection: ['deadline', 'permission', 'unavailable'].includes(current.reason) ? current.reason : null,
+      kind, resourceScope });
+  }
+  return result;
+}
+
 let client;
 let hooks;
 let stage = 'package-and-environment';
@@ -106,11 +128,15 @@ try {
   });
   const load = (file) => import(pathToFileURL(path.join(plugin, 'dist', '.setup', file)).href);
 
-  stage = 'stock-configured-launch';
+  stage = 'stock-supervision-options-import';
   const { r: supervisionOptions } = await load('config-runtime-DUl8J_Uu.mjs');
+  stage = 'stock-spawn-invocation-import';
   const { n: spawnEnvironment, r: spawnInvocation } = await load('transport-stdio-DlhKnopi.mjs');
+  stage = 'stock-client-import';
   const { t: CodexAppServerClient } = await load('client-C6N-Mpma.mjs');
+  stage = 'stock-catalog-projection-import';
   const { projectCodexCatalogPage } = await load('session-catalog-projection-Cq-i2x0u.mjs');
+  stage = 'stock-configured-launch';
   const argv = ['app-server', '--listen', 'stdio://'];
   const clearEnv = Object.keys(nodeEnv).filter((name) => !(name in nativeEnv));
   const { start } = supervisionOptions({
@@ -134,6 +160,7 @@ try {
   assert.deepEqual(invocation.argv, argv);
   assert.ok(!invocation.shell);
 
+  stage = 'stock-native-start';
   client = await CodexAppServerClient.start(options);
   stage = 'verify-native-membership';
   const nativePid = client.getTransportPid();
@@ -188,7 +215,7 @@ try {
     promptInput: false, stockGracefulClose: true, nativeNamespaceIdentityVerified: true });
   pass = true;
 } catch (error) {
-  emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError' });
+  emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError', diagnostics: failureFacts(error) });
   process.exitCode = 1;
 } finally {
   try { await client?.closeAndWait({ forceKillDelayMs: 4000, exitTimeoutMs: 6000 }); }
