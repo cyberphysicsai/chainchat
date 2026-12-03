@@ -21,6 +21,35 @@ def load_module(name, path):
     return module
 
 
+def prepare_profile(installer, assets, cache, expected, stage):
+    root = stage / "native"
+    setup = installer.installer(assets, stage, expected["version"])
+    command = [*setup, "--quiet", "--no-launch", "--install-root", str(root)]
+    if cache:
+        command.extend(["--cache-dir", str(cache.resolve(strict=True))])
+    subprocess.run(command, check=True, timeout=1080)
+    assert root.joinpath("current").read_text(encoding="utf-8").strip() == expected["version"]
+    release = root / "releases" / expected["version"]
+    installed = json.loads(release.joinpath("release-manifest.json").read_text(encoding="utf-8"))
+    assert installed["source"] == SOURCE and installed["version"] == expected["version"]
+    assert installed.get("forkRuntime") == expected["forkRuntime"]
+    implementation = load_module("chainchat_test_release_installer", release / "install.py")
+    implementation.verify_installed_openclaw(release, installed)
+    return root, release
+
+
+def run_browser_check(stage, root, release, playwright, chrome, name, *options):
+    node = release / ("node/node.exe" if os.name == "nt" else "node/bin/node")
+    env = {
+        name: value for name, value in os.environ.items()
+        if name.upper() in {"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL"}
+    }
+    env.update(HOME=str(stage), USERPROFILE=str(stage), APPDATA=str(stage), LOCALAPPDATA=str(stage),
+               TEMP=str(stage), TMP=str(stage), TMPDIR=str(stage), CHAINCHAT_QUALIFICATION_SCRATCH=str(root))
+    subprocess.run([str(node), str(HERE / name), str(release), str(playwright), str(chrome), *options],
+                   cwd=stage, env=env, check=True, timeout=660)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -42,42 +71,25 @@ def main():
     assert manifest.get("forkRuntime"), "Use the verified full-fork installer"
 
     verifier = load_module("chainchat_test_installer", source / "chainchat-installer" / "verify-install.py")
+    windows = platform.system() == "Windows"
     with tempfile.TemporaryDirectory(prefix="cc-combined-browser-install-") as temporary:
         stage = Path(temporary).resolve()
-        root = stage / "native"
-        setup = verifier.installer(assets, stage, manifest["version"])
-        command = [*setup, "--quiet", "--no-launch", "--install-root", str(root)]
-        if args.cache_dir:
-            command.extend(["--cache-dir", str(args.cache_dir.resolve(strict=True))])
-        subprocess.run(command, check=True, timeout=1080)
-        assert root.joinpath("current").read_text(encoding="utf-8").strip() == manifest["version"]
-        release = root / "releases" / manifest["version"]
-        installed = json.loads(release.joinpath("release-manifest.json").read_text(encoding="utf-8"))
-        assert installed["source"] == SOURCE and installed["version"] == manifest["version"]
-        assert installed.get("forkRuntime") == manifest["forkRuntime"]
-        implementation = load_module("chainchat_test_release_installer", release / "install.py")
-        implementation.verify_installed_openclaw(release, installed)
-
-        node = release / ("node/node.exe" if os.name == "nt" else "node/bin/node")
-        env = {
-            name: value for name, value in os.environ.items()
-            if name.upper() in {"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "LANG", "LC_ALL"}
-        }
-        env.update(HOME=str(stage), USERPROFILE=str(stage), APPDATA=str(stage), LOCALAPPDATA=str(stage),
-                   TEMP=str(stage), TMP=str(stage), TMPDIR=str(stage))
-        flags = [str(release), str(playwright), str(chrome)]
-        subprocess.run([str(node), str(HERE / "installed-option-shortcut.mjs"), *flags],
-                       cwd=stage, env=env, check=True, timeout=660)
-        if platform.system() == "Windows":
-            subprocess.run([str(node), str(HERE / "installed-windows-settings-apply.mjs"), *flags, manifest["version"]],
-                           cwd=stage, env=env, check=True, timeout=660)
-            subprocess.run([str(node), str(HERE / "installed-windows-managed-update-owner.mjs"), *flags],
-                           cwd=stage, env={**env, "CHAINCHAT_QUALIFICATION_SCRATCH": str(root)},
-                           check=True, timeout=660)
-        print(json.dumps({"source": SOURCE, "platform": platform.system(), "architecture": platform.machine(),
-                          "installedShortcutVerified": True,
-                          "installedWindowsSettingsApplyVerified": platform.system() == "Windows",
-                          "installedWindowsManagedOwnerAndReadOnlyCheckVerified": platform.system() == "Windows"}))
+        root, release = prepare_profile(verifier, assets, args.cache_dir, manifest, stage)
+        run_browser_check(stage, root, release, playwright, chrome, "installed-option-shortcut.mjs")
+        if windows:
+            run_browser_check(stage, root, release, playwright, chrome, "installed-windows-managed-update-owner.mjs")
+    if windows:
+        # The stock launcher verifies containment of its release, so this needs a real
+        # second fixture install instead of a junction to the previous release tree.
+        with tempfile.TemporaryDirectory(prefix="cc-combined-browser-settings-") as temporary:
+            stage = Path(temporary).resolve()
+            root, release = prepare_profile(verifier, assets, args.cache_dir, manifest, stage)
+            run_browser_check(stage, root, release, playwright, chrome,
+                              "installed-windows-settings-apply.mjs", manifest["version"])
+    print(json.dumps({"source": SOURCE, "platform": platform.system(), "architecture": platform.machine(),
+                      "installedShortcutVerified": True,
+                      "installedWindowsSettingsApplyVerified": windows,
+                      "installedWindowsManagedOwnerAndReadOnlyCheckVerified": windows}))
 
 
 if __name__ == "__main__":

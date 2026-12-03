@@ -185,15 +185,14 @@ try {
   const page = await context.newPage();
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("download", () => { downloads += 1; });
-  const connected = () => page.waitForFunction(() => {
-    const view = window.openclawControlUi?.snapshot();
-    return view?.gatewayPhase === "connected" && view.routeReady;
-  }, undefined, { timeout: 60_000 });
+  const hellos = () => responses.filter(({ method, frame }) =>
+    method === "connect" && frame.ok && frame.payload?.type === "hello-ok");
   await page.goto(dashboard.browserUrl);
-  await connected();
+  await until(() => hellos().length > 0, "authenticated dashboard Gateway socket", 60_000);
+  const initialHelloCount = hellos().length;
   await page.goto(origin + "/settings/updates");
-  await connected();
-  const activeHello = responses.findLast((entry) => entry.method === "connect" && entry.frame.ok).frame.payload;
+  await until(() => hellos().length > initialHelloCount, "authenticated Updates Gateway socket", 60_000);
+  const activeHello = hellos().at(-1).frame.payload;
   for (const method of ["check", "stage", "apply", "status"]) assert.ok(activeHello.features.methods.includes("chainchat.update." + method));
 
   await page.evaluate(() => window.qualificationGateway.send(JSON.stringify({ type: "req", id: crypto.randomUUID(), method: "system.info", params: {} })));

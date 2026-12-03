@@ -42,17 +42,24 @@ assert.equal(hash(await fs.readFile(path.join(ui,asset))),appHash);
 const {chromium}=await import(pathToFileURL(path.join(playwright,'index.mjs')).href);
 
 const temp=await fs.realpath(os.tmpdir());
-const root=await fs.mkdtemp(path.join(temp,'cc-installed-header-apply-'));
-const releaseLink=path.join(root,'releases',manifest.version);
+const root=await fs.realpath(process.env.CHAINCHAT_QUALIFICATION_SCRATCH);
+assert.equal(path.basename(root),'native');
+assert.equal(path.dirname(root),temp);
+assert.ok(path.basename(temp).startsWith('cc-combined-browser-settings-'));
+assert.equal(path.join(root,'releases',manifest.version),release);
+assert.equal((await fs.readFile(path.join(root,'current'),'utf8')).trim(),manifest.version);
 const state=path.join(root,'state');
 const config=path.join(state,'openclaw.json');
 const alternate=path.join(root,'alternate-ui');
 const gatewayLog=path.join(root,'gateway.log');
+const ownerPath=path.join(root,'update-control/owner.json');
+const handoffPath=path.join(release,'bootstrap/gateway_handoff.mjs');
+assert.equal(hash(await fs.readFile(handoffPath)),manifest.files['bootstrap/gateway_handoff.mjs']);
 const marker='fixture-restarted-'+randomUUID();
 const markerName='cc-config-restart-fixture.txt';
 const token=randomUUID();
 const redact=value=>String(value).replaceAll(token,'[temporary fixture token]');
-let launcherChild,browser,proof,output='',stage='fixture setup',junctionCreated=false;
+let launcherChild,browser,proof,output='',stage='fixture setup';
 
 async function until(check,label,timeout=28_000) {
   const expires=Date.now()+timeout;
@@ -64,19 +71,37 @@ async function until(check,label,timeout=28_000) {
   throw new Error('Timed out waiting for '+label);
 }
 
-const ownedCli=path.join(releaseLink,'node_modules/openclaw/openclaw.mjs');
-const escapedCli=ownedCli.replaceAll("'","''");
-const powershell=path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
-async function ownedGatewayPids() {
-  const source=`$ErrorActionPreference='Stop'
-    $ProgressPreference='SilentlyContinue'
-    $fixturePids=@(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object {
-      $_.CommandLine -and $_.CommandLine.IndexOf('${escapedCli}', [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-      $_.CommandLine -match 'gateway[ ]+run([ ]|$)'
-    } | Select-Object -ExpandProperty ProcessId)
-    ConvertTo-Json -InputObject $fixturePids -Compress`;
-  const {stdout}=await exec(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{windowsHide:true,timeout:12_000});
-  return JSON.parse(stdout.trim()||'[]');
+async function ownedGateway() {
+  const owner=await json(ownerPath).catch(error=>{if (error.code!=='ENOENT') throw error;});
+  if (!owner) return;
+  assert.equal(owner.schemaVersion,1);
+  assert.equal(owner.release,manifest.version);
+  assert.match(owner.supervisorId,/^[0-9a-f-]{36}$/u);
+  assert.ok(Number.isSafeInteger(owner.gatewayPid)&&owner.gatewayPid>0);
+  return owner;
+}
+
+async function retireFixtureGateway() {
+  if (!launcherChild||launcherChild.exitCode!==null||launcherChild.signalCode!==null) return;
+  const owner=await ownedGateway();
+  assert.ok(owner,'The isolated supervisor did not publish a Gateway identity');
+  for (const pause of [20_000,0]) {
+    const {stdout}=await exec(process.execPath,[handoffPath,String(owner.gatewayPid)],{cwd:state,env:{
+      ...process.env,OPENCLAW_STATE_DIR:state,OPENCLAW_CONFIG_PATH:config,CHAINCHAT_RELEASE:manifest.version,
+    },windowsHide:true,timeout:55_000});
+    const result=JSON.parse(stdout);
+    if (result.status==='committed') {
+      assert.equal(result.pid,owner.gatewayPid);
+      await until(()=>launcherChild.exitCode!==null,'the fixture-owned supervisor to retire',30_000);
+      assert.equal(launcherChild.exitCode,0);
+      assert.equal(await ownedGateway(),undefined);
+      return;
+    }
+    assert.ok(result.status==='busy'&&['active-work','gateway-draining'].includes(result.reason)&&pause,
+      'The isolated Settings Gateway did not commit retirement');
+    await delay(pause);
+    assert.deepEqual(await ownedGateway(),owner);
+  }
 }
 
 function rpc(page,method,params={}) {
@@ -98,11 +123,7 @@ function rpc(page,method,params={}) {
 }
 
 try {
-  await Promise.all([state,path.dirname(releaseLink)].map(dir=>fs.mkdir(dir)));
-  await fs.symlink(release,releaseLink,'junction');
-  junctionCreated=true;
-  assert.equal((await fs.realpath(releaseLink)).toLowerCase(),release.toLowerCase());
-  await fs.writeFile(path.join(root,'current'),manifest.version+'\n',{flag:'wx'});
+  await fs.mkdir(state,{recursive:true});
   await fs.cp(ui,alternate,{recursive:true});
   await fs.writeFile(path.join(alternate,'assets',markerName),marker,{flag:'wx'});
   const claim=createServer().listen(0,'127.0.0.1');
@@ -121,22 +142,22 @@ try {
   const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>/^(?:systemroot|windir|comspec|pathext|systemdrive)$/iu.test(name))),
     HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root,TEMP:root,TMP:root,TMPDIR:root,
     PATH:path.join(process.env.SystemRoot,'System32')};
-  assert.deepEqual(await ownedGatewayPids(),[]);
+  assert.equal(await ownedGateway(),undefined);
 
   stage='starting the verified packaged launcher with a disposable root';
-  launcherChild=spawn(python,['-I','-B',launcher,'--root',root,'--no-browser'],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  launcherChild=spawn(python,['-I','-B',launcher,'--root',root,'--supervise-gateway',manifest.version],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  let launcherStartError;
+  launcherChild.on('error',error=>{launcherStartError=error;});
   console.log(JSON.stringify({stage,launcherPid:launcherChild.pid}));
   for (const stream of [launcherChild.stdout,launcherChild.stderr]) stream.on('data',chunk=>{output=(output+redact(chunk)).slice(-3600);});
-  await until(async()=>{
-    assert.ok(launcherChild.exitCode===null||launcherChild.exitCode===0,'The packaged launcher failed: '+output);
-    return (await fetch(origin+'/readyz',{signal:AbortSignal.timeout(600)}).catch(()=>null))?.ok;
-  },'packaged Gateway readiness',177_000);
-  const [initialPid]=await ownedGatewayPids();
-  assert.ok(Number.isSafeInteger(initialPid));
+  const owner=await until(async()=>{
+    if (launcherStartError) throw launcherStartError;
+    assert.equal(launcherChild.exitCode,null,'The packaged launcher failed: '+output);
+    if (!(await fetch(origin+'/readyz',{signal:AbortSignal.timeout(600)}).catch(()=>null))?.ok) return;
+    return ownedGateway();
+  },'packaged Gateway readiness',205_000);
+  const initialPid=owner.gatewayPid;
   console.log(JSON.stringify({stage,fixtureGatewayPid:initialPid}));
-  await until(()=>launcherChild.exitCode!==null,'the packaged launcher readiness acknowledgement',45_000);
-  assert.equal(launcherChild.exitCode,0,output);
-  assert.match(output,/ChainChat native Gateway is ready\./u);
   const checkAsset=async()=>{
     const fetched=await fetch(origin+'/'+asset,{signal:AbortSignal.timeout(9_000)});
     assert.equal(fetched.status,200);
@@ -167,16 +188,19 @@ try {
   page.on('pageerror',error=>errors.push(redact(error.message)));
   page.on('websocket',socket=>{
     if (new URL(socket.url()).host!==new URL(origin).host) return;
-    const record={closed:false};
+    const record={closed:false,connected:false};
     sockets.push(record);
     socket.on('close',()=>{record.closed=true;});
     const pending=new Map();
+    const connectIds=new Set();
     socket.on('framesent',({payload})=>{
       const frame=JSON.parse(payload.toString());
+      if (frame.type==='req'&&frame.method==='connect') connectIds.add(frame.id);
       if (frame.type==='req'&&['config.set','config.apply'].includes(frame.method)) pending.set(frame.id,{method:frame.method,params:frame.params});
     });
     socket.on('framereceived',({payload})=>{
       const frame=JSON.parse(payload.toString());
+      if (frame.type==='res'&&connectIds.delete(frame.id)&&frame.ok&&frame.payload?.type==='hello-ok') record.connected=true;
       if (frame.type==='res'&&pending.has(frame.id)) {
         writes.push({...pending.get(frame.id),ok:frame.ok===true,error:frame.error?.code,
           restartRequired:frame.payload?.sentinel?.payload?.stats?.requiresRestart,hasRestartSchedule:!!frame.payload?.restart});
@@ -184,11 +208,13 @@ try {
       }
     });
   });
-  const connected=()=>page.waitForFunction(()=>window.openclawControlUi?.snapshot().gatewayPhase==='connected'&&window.openclawControlUi?.snapshot().routeReady===true,undefined,{timeout:60_000});
+  const connected=(previousCount=0)=>until(()=>sockets.length>previousCount&&sockets.at(-1).connected&&!sockets.at(-1).closed,
+    'an authenticated browser Gateway connection',60_000);
   await page.goto(handoff.browserUrl);
   await connected();
+  const initialSocketCount=sockets.length;
   await page.goto(origin+'/settings/advanced');
-  await connected();
+  await connected(initialSocketCount);
   await page.getByRole('button',{name:'Raw',exact:true}).click();
   const rawField=page.locator('.config-raw-field');
   await rawField.waitFor();
@@ -232,12 +258,12 @@ try {
   if (accepted.restartRequired||accepted.hasRestartSchedule) {
     await until(()=>socket.closed,'the original browser socket closing for restart',55_000);
     await until(()=>sockets.length>socketCount,'a newly opened browser socket',55_000);
-    await connected();
+    await connected(socketCount);
   } else {
     // Hold well beyond the runtime's default short restart delay to prove the active revision separately from the acknowledgement.
     const quietUntil=Date.now()+12_000;
     while (!socket.closed&&Date.now()<quietUntil) await delay(180);
-    if (socket.closed) await connected();
+    if (socket.closed) await connected(socketCount);
   }
   const installedRootIsActive=await until(async()=>{
     const mark=await fetch(markerUrl,{signal:AbortSignal.timeout(3_000)}).catch(()=>null);
@@ -249,7 +275,7 @@ try {
   assert.equal((await json(config)).gateway.controlUi.root,alternate);
   assert.equal(new URL(page.url()).pathname,'/settings/advanced');
   assert.equal(actual.pid,initialPid);
-  assert.equal((await ownedGatewayPids())[0],initialPid);
+  assert.deepEqual(await ownedGateway(),owner);
   const nativeRestartReported=/restart mode: in-process restart .*win32/iu.test(await fs.readFile(gatewayLog,'utf8'));
   const activeRevisionMatched=current.appliedConfigHash===current.configRevisionHash;
   const sameTabReconnected=socket.closed&&sockets.length>socketCount;
@@ -281,22 +307,16 @@ try {
   console.error(redact('Installed Settings header Apply fixture failed at '+stage+'\n'+(error.stack??error)+'\n'+output+'\n'+log.slice(-6400)));
 } finally {
   try {await browser?.close();} finally {
-    if (launcherChild?.exitCode===null&&launcherChild?.signalCode===null) {
-      const exited=once(launcherChild,'exit');
-      launcherChild.kill();
-      await exited;
-    }
-    if (junctionCreated) {
-      const pids=await ownedGatewayPids();
-      for (const pid of pids) {
-        try {process.kill(pid);} catch(error) {if(error.code!=='ESRCH') throw error;}
+    try {
+      await retireFixtureGateway();
+    } catch (error) {
+      if (launcherChild?.exitCode===null&&launcherChild?.signalCode===null) {
+        const taskkill=path.join(process.env.SystemRoot,'System32/taskkill.exe');
+        await exec(taskkill,['/PID',String(launcherChild.pid),'/T','/F'],{windowsHide:true,timeout:20_000});
+        await until(()=>launcherChild.exitCode!==null||launcherChild.signalCode!==null,'the fixture-owned supervisor tree to exit',15_000);
       }
-      await until(async()=>!(await ownedGatewayPids()).length,'the fixture-owned Gateway to exit',18_000);
-      assert.ok((await fs.lstat(releaseLink)).isSymbolicLink());
-      await fs.unlink(releaseLink);
+      throw error;
     }
-    assert.ok(path.dirname(root)===temp&&path.basename(root).startsWith('cc-installed-header-apply-'));
-    await fs.rm(root,{recursive:true,force:true,maxRetries:3});
-    console.log(JSON.stringify({...proof,success:!!proof,fixtureGatewayExited:true,fixtureProfileRemoved:true}));
+    console.log(JSON.stringify({...proof,success:!!proof,fixtureGatewayExited:true,cleanupOwnedByInstallerHarness:true}));
   }
 }
