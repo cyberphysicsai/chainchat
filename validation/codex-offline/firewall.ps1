@@ -1,0 +1,179 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Install', 'Verify', 'Cleanup')][string]$Mode,
+    [Parameter(Mandatory)][string]$Binary,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunNonce
+)
+
+$ErrorActionPreference = 'Stop'
+$prefix = "ChainChat.CodexCatalog.$RunNonce"
+$owner = "ChainChat hosted Codex catalog $RunNonce"
+$directions = @('Inbound', 'Outbound')
+
+function Assert-ScratchProgram {
+    if ($Binary -notmatch '^[A-Z]:\\' -or $Binary -match '[*?%]') { throw 'path-shape' }
+    $root = Get-Item -LiteralPath $env:RUNNER_TEMP
+    $program = Get-Item -LiteralPath $Binary
+    $runtime = $program.Directory
+    $scratch = $runtime.Parent
+    if ($program.PSIsContainer -or $program.Name -ine 'codex.exe' -or $program.FullName -ine $Binary -or
+        $runtime.Name -ine 'runtime' -or $scratch.Name -notmatch '^cc-l43-codex-offline-[a-z0-9_]+$' -or
+        $scratch.Parent.FullName -ine $root.FullName) { throw 'path-custody' }
+    foreach ($item in @($root, $scratch, $runtime, $program)) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'path-reparse' }
+    }
+    $scratch.FullName
+}
+
+function Assert-ActiveProfiles {
+    if ((Get-Service -Name BFE).Status -ne 'Running' -or
+        (Get-Service -Name MpsSvc).Status -ne 'Running') { throw 'services' }
+    $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+    if ($profiles.Count -ne 3 -or
+        (($profiles.Name | Sort-Object) -join ',') -ne 'Domain,Private,Public') { throw 'profiles' }
+    foreach ($profile in $profiles) {
+        if ([string]$profile.Enabled -ne 'True' -or
+            [string]$profile.AllowLocalFirewallRules -notin @('True', 'NotConfigured') -or
+            @($profile.DisabledInterfaceAliases | Where-Object { $_ -and $_ -ne 'NotConfigured' }).Count) {
+            throw 'profile-policy'
+        }
+    }
+}
+
+function Find-ExactRules([string]$Store, [string]$Name) {
+    if ($Store -eq 'ActiveStore') {
+        Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStoreSource |
+            Where-Object { $_.Name -ceq $Name }
+    } else {
+        Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $_.Name -ceq $Name }
+    }
+}
+
+function Assert-OwnedRule($Rule, [string]$Direction) {
+    $application = @($Rule | Get-NetFirewallApplicationFilter)
+    if ($Rule.Name -cne "$prefix.$Direction" -or $Rule.Description -cne $owner -or
+        [string]$Rule.Direction -ne $Direction -or [string]$Rule.Action -ne 'Block' -or
+        $application.Count -ne 1 -or $application[0].Program -ine $Binary) {
+        throw 'rule-custody'
+    }
+}
+
+function Assert-ActiveRule([string]$Direction) {
+    $matches = @(Find-ExactRules 'ActiveStore' "$prefix.$Direction")
+    if ($matches.Count -ne 1) { throw 'active-count' }
+    $rule = $matches[0]
+    Assert-OwnedRule $rule $Direction
+    if ([string]$rule.PolicyStoreSourceType -ne 'Local' -or [string]$rule.Enabled -ne 'True' -or
+        [string]$rule.Profile -ne 'Any' -or [string]$rule.PrimaryStatus -ne 'OK' -or
+        (@($rule.EnforcementStatus) -join ',') -ne 'Full' -or
+        [string]$rule.EdgeTraversalPolicy -ne 'Block') { throw 'active-enforcement' }
+    $address = @($rule | Get-NetFirewallAddressFilter)
+    $port = @($rule | Get-NetFirewallPortFilter)
+    $adapter = @($rule | Get-NetFirewallInterfaceFilter)
+    $adapterType = @($rule | Get-NetFirewallInterfaceTypeFilter)
+    $service = @($rule | Get-NetFirewallServiceFilter)
+    $security = @($rule | Get-NetFirewallSecurityFilter)
+    $application = @($rule | Get-NetFirewallApplicationFilter)
+    if ($address.Count -ne 1 -or ($address[0].LocalAddress -join ',') -ne 'Any' -or
+        ($address[0].RemoteAddress -join ',') -ne 'Any' -or
+        $port.Count -ne 1 -or [string]$port[0].Protocol -ne 'Any' -or
+        ($port[0].LocalPort -join ',') -ne 'Any' -or ($port[0].RemotePort -join ',') -ne 'Any' -or
+        $adapter.Count -ne 1 -or ($adapter[0].InterfaceAlias -join ',') -ne 'Any' -or
+        $adapterType.Count -ne 1 -or [string]$adapterType[0].InterfaceType -ne 'Any' -or
+        $service.Count -ne 1 -or [string]$service[0].Service -ne 'Any' -or
+        $security.Count -ne 1 -or [string]$security[0].Authentication -ne 'NotRequired' -or
+        ($security[0].LocalUser -join ',') -ne 'Any' -or ($security[0].RemoteUser -join ',') -ne 'Any' -or
+        ($security[0].RemoteMachine -join ',') -ne 'Any' -or
+        $application.Count -ne 1 -or [string]$application[0].Package -ne 'Any') { throw 'active-filters' }
+}
+
+function Assert-NoAuthenticatedBypass {
+    $bypass = @(Get-NetFirewallSecurityFilter -PolicyStore ActiveStore |
+        Where-Object { [string]$_.OverrideBlockRules -eq 'True' } |
+        Get-NetFirewallRule | Where-Object { [string]$_.Enabled -eq 'True' -and [string]$_.Action -eq 'Allow' })
+    if ($bypass.Count) { throw 'authenticated-bypass' }
+}
+
+$stage = 'firewall-hosted-guard'
+try {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $env:GITHUB_ACTIONS -cne 'true' -or
+        $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+        $env:GITHUB_REPOSITORY -cne 'cyberphysicsai/chainchat' -or
+        $env:GITHUB_REF -cne 'refs/heads/codex-validation-native-l43-codex-offline-0172' -or
+        $env:GITHUB_RUN_ID -notmatch '^\d+$') { throw 'host' }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $admin = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'admin' }
+    $stage = 'firewall-scratch-path'
+    $scratch = Assert-ScratchProgram
+    $admission = Join-Path $scratch "firewall-admission-$RunNonce"
+
+    if ($Mode -eq 'Cleanup') {
+        $stage = 'firewall-cleanup'
+        $admitted = Test-Path -LiteralPath $admission -PathType Leaf
+        if ($admitted) {
+            $item = Get-Item -LiteralPath $admission
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $item.Length -ne 32 -or
+                [IO.File]::ReadAllText($admission) -cne $RunNonce) { throw 'cleanup-admission' }
+        }
+        foreach ($direction in $directions) {
+            $name = "$prefix.$direction"
+            $matches = @(Find-ExactRules 'PersistentStore' $name)
+            if ($matches.Count -gt 1) { throw 'cleanup-ambiguous' }
+            if ($matches.Count -eq 1) {
+                if (-not $admitted) { throw 'cleanup-missing-admission' }
+                Assert-OwnedRule $matches[0] $direction
+                Remove-NetFirewallRule -InputObject $matches[0] -Confirm:$false
+            }
+            if (@(Find-ExactRules 'PersistentStore' $name).Count -or
+                @(Find-ExactRules 'ActiveStore' $name).Count) { throw 'cleanup-readback' }
+        }
+    } else {
+        $stage = 'firewall-active-profiles'
+        Assert-ActiveProfiles
+        $stage = 'firewall-allow-bypass'
+        Assert-NoAuthenticatedBypass
+        if ($Mode -eq 'Install') {
+            $stage = 'firewall-install'
+            foreach ($direction in $directions) {
+                $name = "$prefix.$direction"
+                if (@(Find-ExactRules 'PersistentStore' $name).Count -or
+                    @(Find-ExactRules 'ActiveStore' $name).Count) { throw 'install-collision' }
+            }
+            # Prove both exact names were absent before any rule creation can occur.
+            $marker = [IO.File]::Open($admission, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            try {
+                $bytes = [Text.Encoding]::ASCII.GetBytes($RunNonce)
+                $marker.Write($bytes, 0, $bytes.Length)
+                $marker.Flush($true)
+            } finally {
+                $marker.Dispose()
+            }
+            foreach ($direction in $directions) {
+                $name = "$prefix.$direction"
+                $rule = @{
+                    Name = $name
+                    DisplayName = $name
+                    Description = $owner
+                    PolicyStore = 'PersistentStore'
+                    Direction = $direction
+                    Action = 'Block'
+                    Enabled = 'True'
+                    Profile = 'Any'
+                    Program = $Binary
+                    Protocol = 'Any'
+                    LocalAddress = 'Any'
+                    RemoteAddress = 'Any'
+                    InterfaceType = 'Any'
+                }
+                New-NetFirewallRule @rule | Out-Null
+            }
+        }
+        $stage = 'firewall-active-rules'
+        foreach ($direction in $directions) { Assert-ActiveRule $direction }
+    }
+    [Console]::Out.WriteLine('firewall-ok')
+} catch {
+    [Console]::Out.WriteLine($stage)
+    exit 1
+}

@@ -1,18 +1,17 @@
-"""Read a stock Windows Codex catalog inside an offline hosted AppContainer."""
+"""Read a stock Codex catalog with exact hosted Windows per-image firewall blocks."""
 
 import base64
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import platform
 from queue import Empty, Full, Queue
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -30,7 +29,6 @@ PREVIEW = "Synthetic offline catalog checkpoint."
 FRAME_LIMIT = 131072
 STDERR_LIMIT = 65536
 DENIAL_LIMIT = 8
-STATE_PREFIX = "cc-l43-state-"
 DENIAL_WORDS = re.compile(r"\b(?:access is denied|access denied|permission denied|permissiondenied|os error 5)\b")
 STARTUP_CONTEXTS = {
     "codex-home-metadata": ("failed to read codex_home",),
@@ -112,82 +110,48 @@ def seed_rollout(codex_home, workspace, instant):
     return thread, path, path.read_bytes()
 
 
-def plain_local_directory(path):
-    need(path.is_absolute() and re.fullmatch(r"[A-Za-z]:", path.drive) and ".." not in path.parts,
-         "local-directory-path")
-    for part in (*reversed(path.parents), path):
-        info = part.lstat()
-        need(stat.S_ISDIR(info.st_mode) and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
-             "local-directory-reparse")
-    need(path.resolve(strict=True) == path, "local-directory-canonical")
-    return info
+FIREWALL_STAGES = {
+    "firewall-hosted-guard", "firewall-scratch-path", "firewall-cleanup", "firewall-active-profiles",
+    "firewall-allow-bypass", "firewall-install", "firewall-active-rules",
+}
 
 
-def profile_path_shape(path, local_appdata, profile_name, sid):
-    packages = local_appdata / "Packages"
-    if ".." in path.parts or not path.is_relative_to(packages):
-        return False
-    parts = path.relative_to(packages).parts
-    return (len(parts) in (1, 2) and parts[0].casefold() in {profile_name.casefold(), sid.casefold()}
-            and (len(parts) == 1 or parts[1].casefold() == "ac"))
-
-
-def appcontainer_storage(folder, local_appdata, profile_name, sid):
-    path = PureWindowsPath(folder)
-    need(profile_path_shape(path, local_appdata, profile_name, sid), "appcontainer-folder-custody")
-    result = Path(path)
-    plain_local_directory(result)
-    return result
+def firewall_command(system, script, binary, nonce, mode):
+    powershell = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    try:
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-File", str(script),
+                                 "-Mode", mode, "-Binary", str(binary), "-RunNonce", nonce],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45, check=False)
+    except subprocess.TimeoutExpired:
+        raise CheckFailed(f"firewall-{mode.lower()}-timeout") from None
+    line = result.stdout.decode("ascii", errors="replace").strip()
+    need(result.returncode == 0 and line == "firewall-ok",
+         line if line in FIREWALL_STAGES else f"firewall-{mode.lower()}-unconfirmed")
 
 
 @contextmanager
-def appcontainer_state(storage, preserve_cleanup_failure):
-    state = Path(tempfile.mkdtemp(prefix=STATE_PREFIX, dir=storage))
+def program_firewall(system, script, binary, preserve_cleanup_failure):
+    nonce = uuid4().hex
     primary = None
-    identity = None
+
+    def verify():
+        firewall_command(system, script, binary, nonce, "Verify")
+
     try:
-        need(state.parent == storage and state.name.startswith(STATE_PREFIX), "appcontainer-state-custody")
-        info = plain_local_directory(state)
-        need(info.st_ino != 0, "appcontainer-state-identity")
-        identity = (info.st_dev, info.st_ino)
-        yield state
+        firewall_command(system, script, binary, nonce, "Install")
+        yield verify
+        verify()
     except BaseException as failure:
         primary = failure
         raise
     finally:
-        # The contained process has exited before this context closes.
         try:
-            need(identity is not None, "appcontainer-state-unverified-cleanup")
-            info = plain_local_directory(state)
-            need((info.st_dev, info.st_ino) == identity, "appcontainer-state-replaced")
-            shutil.rmtree(state)
-            need(not os.path.lexists(state), "appcontainer-state-cleanup")
+            failures = (primary, *getattr(primary, "cleanup_failures", ()))
+            need(not any(getattr(error, "codex_exit_unverified", False) for error in failures),
+                 "firewall-retained-unverified-codex-exit")
+            firewall_command(system, script, binary, nonce, "Cleanup")
         except BaseException as failure:
             preserve_cleanup_failure(primary, failure)
-
-
-def access(system, scratch, runtime, writable, storage, sid):
-    need(re.fullmatch(r"S-1-15-2(?:-\d+){7}", sid), "appcontainer-sid-shape")
-    need(runtime == scratch / "runtime" and writable.parent == storage and
-         writable.name.startswith(STATE_PREFIX), "acl-custody")
-    tool = str(system / "System32" / "icacls.exe")
-    for target, flags in ((scratch, ["/grant:r", f"*{sid}:(RX)"]),
-                          (runtime, ["/grant:r", f"*{sid}:(OI)(CI)(RX)", "/T"]),
-                          (writable, ["/grant:r", f"*{sid}:(OI)(CI)(M)", "/T"]),
-                          (writable, ["/setintegritylevel", "(OI)(CI)L", "/T"])):
-        plain_local_directory(target)
-        result = subprocess.run([tool, str(target), *flags], cwd=scratch, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=15, check=False)
-        need(result.returncode == 0, "scratch-acl")
-
-
-def inspect_network_policy(system):
-    # Read only. Fail before creating an AppContainer if the host has disabled its network policy.
-    powershell = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    query = "$ErrorActionPreference='Stop'; if ((Get-Service BFE).Status -ne 'Running' -or (Get-Service MpsSvc).Status -ne 'Running') { exit 1 }; $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore); if ($profiles.Count -ne 3 -or @($profiles | Where-Object { [string]$_.Enabled -ne 'True' }).Count -ne 0) { exit 2 }"
-    result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", query],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False)
-    need(result.returncode == 0, "windows-network-policy")
 
 
 def drain_stdout(pipe, messages, facts):
@@ -349,11 +313,16 @@ def protocol(stdin, messages, codex_home, workspace, expected, facts):
 def main():
     need(os.name == "nt" and platform.machine().upper() in {"AMD64", "X86_64"} and
          os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
-         os.environ.get("RUNNER_OS") == "Windows", "github-hosted-windows-required")
+         os.environ.get("RUNNER_OS") == "Windows" and os.environ.get("GITHUB_REPOSITORY") == "cyberphysicsai/chainchat"
+         and os.environ.get("GITHUB_REF") == "refs/heads/codex-validation-native-l43-codex-offline-0172"
+         and re.fullmatch(r"\d+", os.environ.get("GITHUB_RUN_ID", "")), "github-hosted-windows-required")
     need(len(sys.argv) == 2, "archive-input-argument")
-    helper = Path(__file__).resolve().with_name("windows_appcontainer.py")
-    spec = importlib.util.spec_from_file_location("windows_appcontainer", helper)
+    source = Path(__file__).resolve()
+    helper = source.with_name("windows_owned_process.py")
+    firewall = source.with_name("firewall.ps1")
+    spec = importlib.util.spec_from_file_location("windows_owned_process", helper)
     need(spec is not None and spec.loader is not None and helper.resolve(strict=True) == helper, "containment-source")
+    need(firewall.is_file() and firewall.resolve(strict=True) == firewall, "firewall-source")
     custody = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(custody)
 
@@ -362,22 +331,15 @@ def main():
     need(archive.is_absolute() and archive.name == ARCHIVE and archive.resolve(strict=True) == archive and
          archive.is_file() and archive.is_relative_to(runner_temp), "archive-custody")
     system = Path(os.environ["SystemRoot"]).resolve(strict=True)
-    local_appdata = Path(os.environ["LOCALAPPDATA"])
-    plain_local_directory(local_appdata)
-    inspect_network_policy(system)
 
-    with (tempfile.TemporaryDirectory(prefix="cc-l43-codex-offline-", dir=runner_temp) as name,
-          ExitStack() as owned):
+    with tempfile.TemporaryDirectory(prefix="cc-l43-codex-offline-", dir=runner_temp) as name:
         scratch = Path(name).resolve(strict=True)
         need(scratch.parent == runner_temp and scratch.name.startswith("cc-l43-codex-offline-"), "scratch-custody")
-        runtime = scratch / "runtime"
+        runtime, writable = scratch / "runtime", scratch / "writable"
         runtime.mkdir()
+        writable.mkdir()
         binary = runtime / "codex.exe"
         binary_sha = archive_binary(archive, binary)
-        profile_name = "ChainChat.CodexOffline." + uuid4().hex
-        sid, text = owned.enter_context(custody.empty_profile(profile_name))
-        storage = appcontainer_storage(custody.profile_folder(text), local_appdata, profile_name, text)
-        writable = owned.enter_context(appcontainer_state(storage, custody.preserve_cleanup_failure))
         data = writable / "app-data"
         workspace = writable / "workspace"
         local_home = writable / "home"
@@ -386,9 +348,14 @@ def main():
         codex_home = writable / "codex-home"
         for folder in (data, workspace, local_home, temp, openclaw, codex_home):
             folder.mkdir()
-        (codex_home / "config.toml").write_text('approval_policy = "never"\nsandbox_mode = "read-only"\n'
-                                                'check_for_update_on_startup = false\n\n[features]\n'
-                                                'tool_suggest = false\nrecommended_plugins = false\n', encoding="ascii")
+        (codex_home / "config.toml").write_text(
+            'approval_policy = "never"\nsandbox_mode = "read-only"\ncheck_for_update_on_startup = false\n'
+            'cli_auth_credentials_store = "file"\nmcp_oauth_credentials_store = "file"\n'
+            '\n[features]\ntool_suggest = false\nrecommended_plugins = false\n'
+            '\n[analytics]\nenabled = false\n'
+            '\n[otel]\nexporter = "none"\nmetrics_exporter = "none"\ntrace_exporter = "none"\n',
+            encoding="ascii",
+        )
         (codex_home / "managed_config.toml").write_text("", encoding="ascii")
         expected = [seed_rollout(codex_home, workspace, datetime(2026, 11, day, 12, tzinfo=timezone.utc))
                     for day in (22, 21)]
@@ -403,45 +370,44 @@ def main():
                        "owned-codex-arg0": codex_home / "tmp" / "arg0-windows",
                        "owned-workspace": workspace, "owned-runtime": runtime, "owned-home": local_home,
                        "owned-temp": temp, "owned-app-data": data, "owned-writable-root": writable,
-                       "owned-appcontainer-profile": storage,
                        "owned-fixture-root": scratch, "runner-temp-ancestor": runner_temp,
                        "windows-system-root": system, "windows-common-app-data": system.parent / "ProgramData"}
 
-        access(system, scratch, runtime, writable, storage, text)
-        with custody.codex_process(binary, workspace, env, sid) as (process, stdin, stdout, stderr):
-            facts = {"stdoutTerminal": None, "stdoutFrameCount": 0, "stderrCategories": [],
-                     "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False,
-                     "stderrStartupContexts": [], "stderrAccessDenials": [], "stderrAccessDenialsCapped": False}
-            messages = Queue(maxsize=65)
-            readers = [Thread(target=drain_stdout, args=(stdout, messages, facts), daemon=True),
-                       Thread(target=drain_stderr, args=(stderr, facts, known_paths), daemon=True)]
-            for thread in readers:
-                thread.start()
-            try:
-                protocol(stdin, messages, codex_home, workspace, expected, facts)
-                custody.wait_for_success(process)
+        with program_firewall(system, firewall, binary, custody.preserve_cleanup_failure) as check_firewall:
+            with custody.codex_process(binary, workspace, env, check_firewall) as (process, stdin, stdout, stderr):
+                facts = {"stdoutTerminal": None, "stdoutFrameCount": 0, "stderrCategories": [],
+                         "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False,
+                         "stderrStartupContexts": [], "stderrAccessDenials": [], "stderrAccessDenialsCapped": False}
+                messages = Queue(maxsize=65)
+                readers = [Thread(target=drain_stdout, args=(stdout, messages, facts), daemon=True),
+                           Thread(target=drain_stderr, args=(stderr, facts, known_paths), daemon=True)]
                 for thread in readers:
-                    thread.join(timeout=3)
-                    need(not thread.is_alive(), "stdio-drain")
-            except Exception as failure:
-                code = custody.observe_native_exit(process)
-                if code is not None:
+                    thread.start()
+                try:
+                    protocol(stdin, messages, codex_home, workspace, expected, facts)
+                    custody.wait_for_success(process)
                     for thread in readers:
-                        thread.join(timeout=0.25)
-                failure.stdio_facts = {**facts, "nativeExitCode": code,
-                                       "nativeExitKind": NTSTATUS_CATEGORIES.get(code)}
-                raise
+                        thread.join(timeout=3)
+                        need(not thread.is_alive(), "stdio-drain")
+                except Exception as failure:
+                    code = custody.observe_native_exit(process)
+                    if code is not None:
+                        for thread in readers:
+                            thread.join(timeout=0.25)
+                    failure.stdio_facts = {**facts, "nativeExitCode": code,
+                                           "nativeExitKind": NTSTATUS_CATEGORIES.get(code)}
+                    raise
         for _, path, original in expected:
             need(path.read_bytes() == original, "synthetic-rollout-mutation")
         need(not (codex_home / "auth.json").exists(), "unexpected-credential-file")
     need(not scratch.exists(), "scratch-cleanup")
-    print(json.dumps({"packagedCodexOfflineStdioThreadCatalog": True, "version": VERSION,
+    print(json.dumps({"packagedCodexStdioThreadCatalog": True, "version": VERSION,
                       "archiveIntegrity": INTEGRITY, "nativeExecutableSha256": binary_sha,
-                      "zeroCapabilitiesVerifiedBeforeResume": True, "loopbackExemptionAbsent": True,
-                      "onlyOneProcessAllowed": True, "stdioInitialization": True, "catalogPages": 2,
+                      "normalWindowsTokenVerifiedBeforeResume": True, "activeExactProgramFirewallBlocks": 2,
+                      "firewallScope": "direct-program-ip-traffic", "ownedFirewallRulesRemoved": True,
+                      "onlyOneProcessAllowed": True, "jobMemoryMiB": 768, "stdioInitialization": True, "catalogPages": 2,
                       "syntheticRolloutsUnchanged": True, "processExited": True,
-                      "appContainerOwnedState": True, "appContainerStateRemoved": True,
-                      "appContainerProfileRemoved": True, "scratchRemoved": True}))
+                      "scratchRemoved": True}))
 
 
 def failure_receipt(error):
@@ -455,7 +421,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(json.dumps({"packagedCodexOfflineStdioThreadCatalog": False, **failure_receipt(error),
+        print(json.dumps({"packagedCodexStdioThreadCatalog": False, **failure_receipt(error),
                           "stdio": getattr(error, "stdio_facts", None),
                           "cleanupFailures": [failure_receipt(item) for item in
                                               getattr(error, "cleanup_failures", ())[:4]]}), file=sys.stderr)
