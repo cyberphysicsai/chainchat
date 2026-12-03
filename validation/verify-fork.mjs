@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
@@ -7,7 +7,6 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 
 const source = '2673e05884b414e26b7fa37e7466c235c3e90192';
 const [release, playwright, chrome] = await Promise.all(process.argv.slice(2).map(file => fs.realpath(file)));
@@ -61,6 +60,7 @@ const UI = { hello: 0, pageErrors: 0, blocked: 0, generation: 0, deprecatedFork:
 let gateway;
 let browser;
 let client;
+let browserAdmission;
 let stage = 'reserve-owned-loopback-and-configure';
 let guardRejected = false;
 const guardDenials = [];
@@ -284,23 +284,8 @@ try {
   assert.deepEqual(transcript(parentHistory), [first, second]);
   mark('parent-transcript-committed', { savedAssistantMessages: 2 });
 
-  stage = 'pair-fresh-browser-dashboard-cli';
-  let dashboard;
-  try {
-    dashboard = await promisify(execFile)(process.execPath, [cli, 'dashboard', '--json'], {
-      env: guardedEnv, cwd: scratch, timeout: 50_000, windowsHide: true,
-    });
-  } catch (error) {
-    const tail = typeof error.stderr === 'string' ? error.stderr.slice(-8192) : '';
-    for (const line of tail.split(/\r?\n/u)) {
-      if (line.startsWith('CHAINCHAT_FIXTURE_NETWORK_BLOCKED ')) collectGuardDenial(line, 'dashboard-captured-stderr');
-    }
-    throw new Error('The isolated dashboard command did not complete.');
-  }
-  const handoff = JSON.parse(dashboard.stdout);
-  assert.equal(handoff.ok, true);
-  assert.equal(new URL(handoff.browserUrl).origin, origin);
-  mark('stock-browser-handoff-issued');
+  const originalDevices = await rpc('device.pair.list', {});
+  assert.deepEqual(originalDevices.pending, []);
   stage = 'pair-fresh-browser-launch-chromium';
   browser = await chromium.launch({ executablePath: chrome, headless: true,
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
@@ -319,10 +304,23 @@ try {
   page.on('pageerror', () => { UI.pageErrors++; });
   page.on('websocket', socket => {
     const pending = new Map();
+    const connects = new Map();
     const asFrame = raw => { try { return JSON.parse(String(raw)); } catch { return null; } };
     socket.on('framesent', ({ payload }) => {
       const frame = asFrame(payload);
       if (frame?.type !== 'req') return;
+      if (frame.method === 'connect' && new URL(socket.url()).origin === endpoint) {
+        const params = frame.params;
+        const deviceId = params?.device?.id;
+        connects.set(frame.id, {
+          deviceId,
+          signedBrowser: params?.client?.id === 'openclaw-control-ui' &&
+            params.client.mode === 'webchat' && typeof deviceId === 'string' &&
+            /^[a-f0-9]{64}$/u.test(deviceId) && typeof params.device.signature === 'string' &&
+            params.device.signature.length > 0,
+          usedFixtureToken: params?.auth?.token === token,
+        });
+      }
       if (['chat.send', 'chat.steer', 'agent', 'agent.start'].includes(frame.method)) UI.generation++;
       if (frame.method === 'sessions.fork') UI.deprecatedFork++;
       if (frame.method === 'chat.inject') UI.adminInject++;
@@ -332,7 +330,15 @@ try {
     socket.on('framereceived', ({ payload }) => {
       const frame = asFrame(payload);
       if (frame?.type !== 'res') return;
-      if (frame.ok && frame.payload?.type === 'hello-ok') UI.hello++;
+      if (frame.ok && frame.payload?.type === 'hello-ok') {
+        UI.hello++;
+        const connected = connects.get(frame.id);
+        if (connected?.signedBrowser && connected.usedFixtureToken &&
+            frame.payload.auth?.role === 'operator' && frame.payload.auth.scopes?.includes('operator.read') &&
+            typeof frame.payload.auth.deviceToken === 'string' && frame.payload.auth.deviceToken.length > 0) {
+          browserAdmission ??= connected;
+        }
+      }
       if (!pending.has(frame.id)) return;
       calls.push({ ...pending.get(frame.id), ok: frame.ok, result: frame.payload });
       pending.delete(frame.id);
@@ -349,8 +355,21 @@ try {
     calls.slice(offset).find(call => call.method === method && call.ok && check(call.params)));
   const panel = suffix => page.goto(origin + '/sessions' + suffix);
   stage = 'pair-fresh-browser-authenticate';
-  await page.goto(handoff.browserUrl);
-  await waitFor(() => UI.hello > 0);
+  // The stock Control UI reads the synthetic secret from its fragment. The
+  // native, already verified loopback Gateway owns WebCrypto device pairing.
+  const entryUrl = new URL('/', origin);
+  entryUrl.hash = new URLSearchParams({ token }).toString();
+  await page.goto(entryUrl.href);
+  const admitted = await waitFor(() => browserAdmission);
+  await page.waitForFunction(() => !new URLSearchParams(location.hash.slice(1)).has('token'));
+  const devices = await rpc('device.pair.list', {});
+  assert.deepEqual(devices.pending, []);
+  assert.equal(originalDevices.paired.some(device => device.deviceId === admitted.deviceId), false);
+  const paired = devices.paired.find(device => device.deviceId === admitted.deviceId);
+  assert.ok(paired && paired.connected === true && paired.clientId === 'openclaw-control-ui');
+  assert.equal(paired.clientMode, 'webchat');
+  mark('stock-browser-signed-loopback-paired', { sharedFixtureTokenAccepted: true,
+    newDevicePaired: true, browserFragmentCleared: true });
   await panel('');
 
   stage = 'activate-the-native-threads-fork-menu';
