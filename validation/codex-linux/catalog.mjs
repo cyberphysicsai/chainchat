@@ -32,7 +32,7 @@ async function capabilities(pid) {
   assert.ok(uidMatch?.slice(1).every((value) => Number(value) === process.getuid()));
 }
 
-function observeParentPermissionDenials(root) {
+function observeParentPermissionDenials(root, getStage) {
   const channels = ['fs', 'child', 'worker', 'net', 'inspector', 'wasi', 'addon', 'ffi', 'openssl-store'];
   const scopes = new Set(['FileSystem', 'FileSystemRead', 'FileSystemWrite', 'ChildProcess', 'WorkerThreads',
     'Net', 'Inspector', 'WASI', 'Addon', 'FFI', 'OpenSSLStore']);
@@ -44,13 +44,23 @@ function observeParentPermissionDenials(root) {
       if (event?.drop === true) return;
       const scope = scopes.has(event?.permission) ? event.permission : 'other';
       const location = typeof event?.resource === 'string' ? event.resource : '';
-      const resource = location.startsWith(`${root}/state/`) ? 'fixture-state' :
+      const resource = location === '/etc/machine-id' ? 'machine-id' : location === '/etc/passwd' ? 'passwd' :
+        location === '/etc/shells' ? 'shells' : location === '/etc/group' ? 'group' :
+        location === '/etc/os-release' ? 'os-release' : location.startsWith(`${root}/state/`) ? 'fixture-state' :
         location.startsWith(`${root}/probe/`) ? 'fixture-probe' : location.startsWith(`${root}/install/`) ? 'installed-runtime' :
         location.startsWith('/proc/') ? 'private-proc' : location.startsWith('/tmp/') ? 'private-tmp' :
         location.startsWith('/run/') ? 'private-runtime' : location.startsWith('/dev/') ? 'private-device' :
         location.startsWith('/sys/') ? 'system-kernel' : location.startsWith('/etc/') ? 'system-config' :
         location.startsWith('/usr/') ? 'system-usr' : location ? 'other' : 'none';
-      const key = `${kind}/${scope}/${resource}`;
+      let caller = 'other';
+      if (kind === 'fs') {
+        const frames = new Error().stack ?? '';
+        if (/probeMachineIdentity|current-machine-identity/u.test(frames)) caller = 'machine-identity-probe';
+        else if (/getHostAccountName|host-account-name/u.test(frames)) caller = 'host-account-probe';
+        else if (/preparePrivateStoreFileSync|createPrivateStoreDirectorySync|private-store-file/u.test(frames)) caller = 'private-state-file';
+        else if (/openClawStateWorker|sqlite-worker-broker|openclaw-state-db|sqlite-database-admission/u.test(frames)) caller = 'state-open';
+      }
+      const key = `${getStage()}/${kind}/${scope}/${resource}/${caller}`;
       if (counters.size === 16 && !counters.has(key)) {
         dropped = Math.min(dropped + 1, 256);
       } else {
@@ -102,6 +112,7 @@ function failureFacts(error) {
 let client;
 let hooks;
 let parentPermissionBoundary;
+let stopParentPermissionObserver;
 let stage = 'package-and-environment';
 let pass = false;
 try {
@@ -165,6 +176,8 @@ try {
   }
   const pluginURL = pathToFileURL(plugin + path.sep).href;
   const installedResolver = pathToFileURL(path.join(release, 'resolve-owned-sdk.mjs')).href;
+  stage = 'stock-loader-registration';
+  stopParentPermissionObserver = observeParentPermissionDenials(scratch, () => stage);
   hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       if (context.parentURL?.startsWith(pluginURL) && (specifier.startsWith('openclaw/plugin-sdk/') ||
@@ -209,12 +222,9 @@ try {
   assert.ok(!invocation.shell);
 
   stage = 'stock-native-start';
-  const observe = observeParentPermissionDenials(scratch);
-  try {
-    client = await CodexAppServerClient.start(options);
-  } finally {
-    parentPermissionBoundary = observe();
-  }
+  client = await CodexAppServerClient.start(options);
+  parentPermissionBoundary = stopParentPermissionObserver();
+  stopParentPermissionObserver = undefined;
   stage = 'verify-native-membership';
   const nativePid = client.getTransportPid();
   assert.ok(Number.isSafeInteger(nativePid) && nativePid > 0 && nativePid !== process.pid);
@@ -268,6 +278,7 @@ try {
     promptInput: false, stockGracefulClose: true, nativeNamespaceIdentityVerified: true, parentPermissionBoundary });
   pass = true;
 } catch (error) {
+  if (stopParentPermissionObserver) parentPermissionBoundary = stopParentPermissionObserver();
   emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError', diagnostics: failureFacts(error),
     parentPermissionBoundary });
   process.exitCode = 1;
