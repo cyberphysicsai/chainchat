@@ -43,6 +43,9 @@ async function checked(file, expected) {
 const gatewayRuntime = path.join(packageRoot, 'dist', 'plugin-sdk', 'gateway-runtime.js');
 const broker = path.join(packageRoot, 'dist', 'process', 'spawn-broker', 'worker.js');
 const html = await checked(path.join(installedUi, 'index.html'), manifest.files['control-ui/index.html']);
+const sessionsRendererAsset = 'assets/sessions-page-ZWUIZkG1.js';
+const sessionsRendererDigest = '4f4b21dbec9e240f8a0221f93721f9f0962ef148fbf7e924a5e8f91ff9911136';
+assert.equal(manifest.files['control-ui/' + sessionsRendererAsset], sessionsRendererDigest);
 await checked(cli, 'eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a');
 await checked(gatewayRuntime, '00f7f0bd3a746ebc7469ad5206feb41872c6b86a171cc989c67ecc0ca5b65a80');
 await checked(broker, '03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c');
@@ -73,10 +76,33 @@ let offlineFeedPinMismatch = false;
 let gatewayError = false;
 let gatewayFailureKind;
 const calls = [];
+const forkLocations = [];
+const topologyMethods = new Set(['sessions.resolve', 'sessions.subscribe', 'sessions.unsubscribe',
+  'sessions.messages.subscribe', 'sessions.messages.unsubscribe', 'chat.subscribe', 'chat.unsubscribe',
+  'chat.history', 'chat.startup']);
 const childHydrationMethods = new Set(['chat.history', 'chat.startup']);
-const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'sessions.list', ...childHydrationMethods]);
+const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'sessions.list', ...topologyMethods]);
 let forkedKey;
+let observeFork = false;
+let sessionsRendererServed = false;
+let forkRouteError = false;
 const mark = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
+function chatRouteEvidence(url, key) {
+  const target = new URL(url);
+  const [, namespace, agent, segment, nested] = target.pathname.split('/');
+  const uuid = key?.split(':').at(-1);
+  const uuidMatches = Boolean(uuid && (
+    segment?.endsWith(uuid.replaceAll('-', '')) || nested === uuid
+  ));
+  return {
+    chatRoute: namespace === 'chat',
+    threadsRoute: namespace === 'sessions',
+    mainAgentPath: agent === 'main',
+    scopedDestination: namespace === 'chat' && agent === 'main' && Boolean(segment),
+    childUuidInRoute: uuidMatches,
+    carriesChildKey: target.searchParams.get('__openclawSessionKey') === key,
+  };
+}
 const denialKinds = {
   reason: ['unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'invalid-broker-registration',
     'unexpected-tcp-connection'],
@@ -305,6 +331,21 @@ try {
   page = await context.newPage();
   page.setDefaultTimeout(24_000);
   page.on('pageerror', () => { UI.pageErrors++; });
+  page.on('console', message => {
+    if (observeFork && message.type() === 'error' &&
+        message.text().startsWith('[openclaw] route navigation failed')) forkRouteError = true;
+  });
+  page.on('response', response => {
+    if (!response.ok() || response.url() !== origin + '/' + sessionsRendererAsset) return;
+    void response.body().then(body => {
+      sessionsRendererServed = sha(body) === sessionsRendererDigest;
+    }, () => undefined);
+  });
+  page.on('framenavigated', frame => {
+    if (observeFork && frame === page.mainFrame() && forkLocations.length < 8) {
+      forkLocations.push(frame.url());
+    }
+  });
   page.on('websocket', socket => {
     const pending = new Map();
     const connects = new Map();
@@ -383,6 +424,7 @@ try {
   await menu('Advanced').click();
   const beforeFork = calls.length;
   stage = 'select-the-native-threads-fork-action';
+  observeFork = true;
   await menu('Fork session').click();
   stage = 'verify-the-native-fork-creation-receipt';
   const fork = await browserReceipt(beforeFork, 'sessions.create');
@@ -420,14 +462,19 @@ try {
   assert.deepEqual(transcript(forkedHistory), [first, second]);
   mark('native-fork-history-readback', { distinctDurableHistory: true, copiedMessages: 2 });
   stage = 'verify-the-native-fork-chat-and-inherited-messages';
+  await page.locator('.chat-bubble:visible').getByText(first, { exact: true }).waitFor();
+  await page.locator('.chat-bubble:visible').getByText(second, { exact: true }).waitFor();
+  const destination = chatRouteEvidence(page.url(), child.key);
+  assert.ok(destination.chatRoute && destination.childUuidInRoute);
+  mark('native-fork-inherited-messages-rendered', { messages: 2, ...destination });
+
+  stage = 'verify-browser-history-hydration-of-the-confirmed-child';
   // Newer Control UI builds hydrate through chat.startup instead of a separate chat.history RPC.
   const hydration = await waitFor(() => calls.slice(beforeFork).find(call => call.ok &&
     childHydrationMethods.has(call.method) && call.params?.sessionKey === child.key));
   mark('native-fork-chat-hydrated', { method: hydration.method });
-  assert.ok(new URL(page.url()).pathname.startsWith('/chat'));
   await page.waitForFunction(() => !new URL(location.href).searchParams.has('__openclawSessionKey'));
-  await page.locator('.chat-bubble:visible').getByText(first, { exact: true }).waitFor();
-  await page.locator('.chat-bubble:visible').getByText(second, { exact: true }).waitFor();
+  assert.equal(sessionsRendererServed, true);
 
   stage = 'verify-independent-durable-fork-and-original';
   await inject(child.key, childOnly);
@@ -490,14 +537,21 @@ try {
     ownedBrokerConnected: brokerConnected, officialCatalogOffline });
 } catch (error) {
   if (page && forkedKey) {
-    const current = new URL(page.url());
     const read = calls.filter(call => childHydrationMethods.has(call.method));
     const children = read.filter(call => call.params?.sessionKey === forkedKey);
+    const topology = calls.filter(call => topologyMethods.has(call.method)).slice(-24).map(call => ({
+      method: call.method,
+      target: call.params?.sessionKey === forkedKey || call.params?.key === forkedKey ? 'child'
+        : call.params?.sessionKey === parentKey || call.params?.key === parentKey ? 'parent' : 'other',
+      succeeded: call.ok === true,
+      ...(call.refusal ? { refusal: call.refusal } : {}),
+    }));
     mark('native-fork-browser-route', {
-      chatRoute: /^\/chat(?:[/.]|$)/u.test(current.pathname),
-      threadsRoute: /^\/sessions(?:\/|$)/u.test(current.pathname),
-      childInRoute: [current.pathname, current.search, current.hash].some(part =>
-        part.includes(forkedKey) || part.includes(encodeURIComponent(forkedKey))),
+      ...chatRouteEvidence(page.url(), forkedKey),
+      routeTransitions: forkLocations.map(url => chatRouteEvidence(url, forkedKey)),
+      forkRouteError,
+      sessionsRendererServed,
+      topology,
       childHistorySucceeded: children.some(call => call.ok),
       childHistoryRefusals: [...new Set(children.map(call => call.refusal).filter(Boolean))],
       observedHistoryKinds: [...new Set(read.map(call => call.method))],
