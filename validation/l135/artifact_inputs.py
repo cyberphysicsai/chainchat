@@ -97,10 +97,12 @@ def fetch(output):
                 verified_stream(source, target / filename, expected, 120 * 1024 * 1024)
 
 
-def warm(installer_zip, cache):
+def warm(installer_zip, cache, install_root=None):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     assert cache.parent == temp and cache.name == "chainchat-61e1e2f2-runtime-cache"
     assert not cache.exists()
+    if install_root is not None:
+        assert install_root == temp / "cc-l31-install" and not install_root.exists()
     cache.mkdir()
     # The stock Windows wrapper reuses this exact cache entry if available. A
     # wrapper download on cache miss lives only in the wrapper's temp directory.
@@ -113,7 +115,7 @@ def warm(installer_zip, cache):
     with tempfile.TemporaryDirectory(prefix="cc-l135-warm-", dir=temp) as folder:
         scratch = Path(folder)
         assert scratch.resolve(strict=True) == scratch and scratch.parent == temp
-        root = scratch / "native"
+        root = install_root or (scratch / "native")
         name = SETUP_TEMPLATE.format(CURRENT)
         setup = scratch / name
         with canonical_assets(installer_zip) as assets, assets.open(name) as source:
@@ -131,7 +133,7 @@ def warm(installer_zip, cache):
         assert (cache / "npm-cache").is_dir() and any((cache / "npm-cache").iterdir())
         assert not (root / "update-control/owner.json").exists()
     print(json.dumps({"verifiedSetupCacheWarm": True, "verifiedPortablePythonArchive": True,
-                      "nativeGatewayStarted": False, "fixtureRetired": True}))
+                      "nativeGatewayStarted": False, "fixtureRetired": install_root is None}))
 
 
 def main():
@@ -142,11 +144,12 @@ def main():
     warm_config = commands.add_parser("warm")
     warm_config.add_argument("installers_zip", type=Path)
     warm_config.add_argument("cache", type=Path)
+    warm_config.add_argument("--install-root", type=Path)
     args = parser.parse_args()
     if args.operation == "fetch":
         fetch(args.output.absolute())
     else:
-        warm(args.installers_zip.resolve(strict=True), args.cache.absolute())
+        warm(args.installers_zip.resolve(strict=True), args.cache.absolute(), args.install_root)
 
 
 if __name__ == "__main__":

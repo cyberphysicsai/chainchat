@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createReadStream } from "node:fs";
+import fs from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { createServer as claimTcpPort } from "node:net";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+const [releaseArg, scratchArg] = process.argv.slice(2);
+assert.ok(releaseArg && scratchArg && process.argv.length === 4);
+const [release, scratch] = await Promise.all([fs.realpath(releaseArg), fs.realpath(scratchArg)]);
+assert.equal(process.platform, "win32");
+assert.match(path.basename(scratch), /^cc-talk-delegation-[0-9a-f]{32}$/u);
+for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR"]) {
+  assert.equal(path.resolve(process.env[key]), scratch, "The launcher must isolate all home and temp paths");
+}
+assert.deepEqual(await fs.readdir(scratch), [], "The fixture only accepts an empty owned root");
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+async function hashFile(file) {
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(file)) digest.update(chunk);
+  return digest.digest("hex");
+}
+const pins = {
+  "release-manifest.json": "e1369552439b1eabf2c828f50fba78e185b51f4e16a60ea3674df33547e06dcb",
+  "node/node.exe": "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb",
+  "python/python.exe": "d4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd",
+  "node_modules/openclaw/openclaw.mjs": "eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a",
+  "node_modules/openclaw/dist/build-info.json": "1f9bcb28812b30280c3622634ebb4d6cf559340255c7d76c008c48a484198d20",
+  "node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js": "cedbc7a75f8da6d33ff9867212e28385af0e9f8a9c2c47d95b091cb351c0aa15",
+  "node_modules/openclaw/dist/talk-DioM6xS-.mjs": "2082c81fd14d3960b56146b26def92f0175732a934008cc8de00dda9eb7e8f57",
+  "chainchat/index.js": "52d541d1409bdbc748c62b34110ccce1eedd9248640a95d5f78af6937e3ff1b3",
+};
+for (const [name, digest] of Object.entries(pins)) {
+  const full = path.join(release, name);
+  assert.equal(await fs.realpath(full), full, "Pinned fixture member redirected");
+  assert.equal(await hashFile(full), digest, "Pinned fixture member differs");
+}
+assert.equal((await fs.realpath(process.execPath)).toLowerCase(), path.join(release, "node", "node.exe").toLowerCase());
+const runtime = path.join(release, "node_modules", "openclaw");
+const manifest = JSON.parse(await fs.readFile(path.join(release, "release-manifest.json"), "utf8"));
+const build = JSON.parse(await fs.readFile(path.join(runtime, "dist", "build-info.json"), "utf8"));
+assert.equal(manifest.version, "2.0.2");
+assert.equal(manifest.source, "5e770ac7461276369d7e21d907409c60f3382202");
+assert.equal(build.commit, manifest.source);
+assert.equal(build.version, "2026.11.13");
+const { WebSocketServer } = createRequire(path.join(runtime, "package.json"))("ws");
+
+const gatewayToken = randomUUID();
+const voiceToken = randomUUID();
+const modelToken = randomUUID();
+const agentId = "talk-delegation-fixture";
+const textProvider = "talkfixture";
+const defaultModel = "text-fixture-default";
+const selectedModel = "text-fixture-selected";
+const voiceModel = "gpt-realtime-2.1";
+const consult = "openclaw_agent_consult";
+const readWord = "voice-readback-coral-citrine";
+const steerWord = "voice-steer-request-cobalt-orchard";
+const deniedWord = "voice-denied-request-untouched-azalea";
+const cancelWord = "voice-cancel-request-silver-lantern";
+const positiveQuestion = "Read the disposable note.txt and return its exact harmless test word.";
+const cancelQuestion = "Wait for the disposable fixture to finish the cancellation observation.";
+const assistantReply = "I read the local test note. Its test word is " + readWord + ".";
+const state = path.join(scratch, "state");
+const workspace = path.join(scratch, "workspace");
+const note = path.join(workspace, "note.txt");
+const configPath = path.join(state, "openclaw.json");
+const captured = { received: 0, completed: 0, blockedMethod: 0, relayConnections: 0, startedRead: 0 };
+const voiceOutputs = [];
+const events = [];
+const unrelatedEvents = [];
+const clients = [];
+const modelRequests = new Map();
+let socket, gateway, fault, stage = "initialize";
+let relayId;
+function progress(value) {
+  stage = value;
+  console.log(JSON.stringify({ talkDelegationStage: value }));
+}
+function redact(value) {
+  return [gatewayToken, voiceToken, modelToken, release, scratch].reduce(
+    (current, privateValue) => current.replaceAll(privateValue, "[fixture]"),
+    String(value),
+  );
+}
+function messageText(content) {
+  return typeof content === "string" ? content : (content ?? []).map((part) => part?.text ?? "").join("\n");
+}
+function allText(body) {
+  return body.messages.map((entry) => messageText(entry.content)).join("\n");
+}
+function sse(response, delta, stop) {
+  const responseMeta = { id: "chatcmpl-" + randomUUID(), object: "chat.completion.chunk", created: 1, model: selectedModel };
+  const write = (choices, extra = {}) => response.write("data: " + JSON.stringify({ ...responseMeta, choices, ...extra }) + "\n\n");
+  write([{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }]);
+  write([{ index: 0, delta: {}, finish_reason: stop }], {
+    usage: { prompt_tokens: 83, completion_tokens: 13, total_tokens: 96 },
+  });
+  response.end("data: [DONE]\n\n");
+}
+async function readBody(request) {
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += chunk.length;
+    assert.ok(bytes <= 1024 * 1024, "Oversized fixture model request");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+// The synthetic text peer intentionally cannot emit exec, writes or arbitrary tool input.
+const peer = createServer(async (request, response) => {
+  try {
+    if (request.method === "GET" && request.url === "/v1/models") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: selectedModel }, { id: defaultModel }] }));
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      captured.blockedMethod++;
+      response.writeHead(404).end();
+      return;
+    }
+    assert.ok(request.headers.authorization === "Bearer " + modelToken, "The synthetic model credential did not match");
+    const raw = await readBody(request);
+    assert.ok(![gatewayToken, voiceToken, modelToken, deniedWord].some((value) => raw.includes(value)), "An unauthorized value entered inference");
+    const body = JSON.parse(raw);
+    assert.equal(body.model, selectedModel, "Delegation must use the session text-model override");
+    assert.equal(body.stream, true);
+    const system = body.messages.filter((row) => row.role === "system" || row.role === "developer")
+      .map((row) => messageText(row.content)).join("\n");
+    assert.equal(system.split("[ChainChat Proof of Interaction]").length - 1, 1);
+    assert.match(system, /proof-of-interaction[\\/]+SKILL\.md/iu);
+    const names = (body.tools ?? []).map((row) => row.function?.name);
+    const read = names.find((name) => name?.toLowerCase() === "read");
+    assert.ok(read, "Configured safe read missing from the delegated tool grant");
+    assert.ok(!names.some((name) => /^(exec|process|write|edit|apply_patch|browser)$/iu.test(name)), "Delegated model gained a forbidden tool");
+    const content = allText(body);
+    const job = content.includes(cancelQuestion)
+      ? "cancel"
+      : content.includes(positiveQuestion)
+        ? content.includes(readWord) ? "read-complete" : "read-start"
+        : "unexpected";
+    assert.notEqual(job, "unexpected", "Unexpected synthetic model workload");
+    assert.ok(!modelRequests.has(job), "Duplicate delegated request");
+    captured.received++;
+    const exchange = { body, content, read, response, closedEarly: false, released: false };
+    modelRequests.set(job, exchange);
+    response.on("close", () => { exchange.closedEarly = !response.writableFinished; });
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    response.flushHeaders();
+    if (job === "read-complete") {
+      const result = body.messages.find((row) => row.role === "tool" && row.tool_call_id === "fixtureReadOnce");
+      assert.ok(messageText(result?.content).includes(readWord), "The actual native read result did not reach its delegated model");
+    }
+  } catch (error) {
+    fault ??= error;
+    if (!response.headersSent) {
+      response.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"Unexpected fixture inference"}}');
+    } else {
+      response.destroy();
+    }
+  }
+});
+const realtime = new WebSocketServer({ server: peer, path: "/realtime", maxPayload: 1024 * 1024 });
+realtime.on("error", (error) => { fault ??= error; });
+realtime.on("connection", (client, request) => {
+  try {
+    assert.equal(++captured.relayConnections, 1);
+    assert.ok(request.headers.authorization === "Bearer " + voiceToken);
+    assert.equal(new URL(request.url, "http://127.0.0.1").searchParams.get("model"), voiceModel);
+    socket = client;
+  } catch (error) {
+    fault ??= error;
+    client.close();
+    return;
+  }
+  client.on("error", (error) => { fault ??= error; });
+  client.on("message", (data) => {
+    try {
+      const message = JSON.parse(data.toString());
+      if (message.type === "session.update") {
+        const names = message.session?.tools?.map((tool) => tool.name) ?? [];
+        assert.ok(names.includes(consult), "The realtime configuration did not advertise its consult");
+        client.send(JSON.stringify({ type: "session.updated" }));
+      }
+      if (message.type === "conversation.item.create" && message.item?.type === "function_call_output") {
+        assert.ok(voiceOutputs.length < 12);
+        voiceOutputs.push({ id: message.item.call_id, output: message.item.output });
+      }
+    } catch (error) {
+      fault ??= error;
+    }
+  });
+});
+
+async function waitFor(callback, description, duration = 45_000) {
+  const deadline = Date.now() + duration;
+  while (Date.now() < deadline) {
+    if (fault) throw fault;
+    assert.ok(!gateway || gateway.exitCode === null, "Disposable Gateway exited");
+    const result = await callback();
+    if (result) return result;
+    await delay(90);
+  }
+  throw new Error("Timed out waiting for " + description);
+}
+function identity() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return {
+    deviceId: sha256(publicKey.export({ type: "spki", format: "der" }).subarray(-32)),
+    publicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }),
+  };
+}
+async function connect(GatewayClient, endpoint, scopes, sink) {
+  let ready = false;
+  const connection = new GatewayClient({
+    url: endpoint,
+    deviceAuthScope: endpoint,
+    token: gatewayToken,
+    role: "operator",
+    clientName: "cli",
+    mode: "backend",
+    scopes,
+    sharedStateMode: "read-only",
+    deviceIdentity: identity(),
+    onHelloOk: () => { ready = true; },
+    onConnectError: (error) => { fault ??= error; },
+    onEvent: (envelope) => {
+      if (["talk.event", "chat"].includes(envelope.event)) {
+        if (sink.length >= 600) {
+          fault ??= new Error("Fixture received an unexpected event volume");
+          return;
+        }
+        sink.push(envelope);
+      }
+    },
+  });
+  clients.push(connection);
+  connection.start();
+  await waitFor(() => ready, "synthetic authenticated operator");
+  return (method, params) => connection.request(method, params, { timeoutMs: 46_000 });
+}
+function ownedEvent(predicate) {
+  return events.find(({ event, payload }) => event === "talk.event" && payload?.relaySessionId === relayId && predicate(payload))?.payload;
+}
+async function beginConsult(owner, session, callId, question) {
+  const countBefore = captured.received;
+  await owner("talk.session.appendAudio", { sessionId: relayId, audioBase64: Buffer.alloc(960).toString("base64"), timestamp: Date.now() });
+  const responseId = "response_" + callId;
+  socket.send(JSON.stringify({ type: "response.created", response: { id: responseId, status: "in_progress" } }));
+  socket.send(JSON.stringify({
+    type: "response.done",
+    response: {
+      id: responseId,
+      status: "completed",
+      output: [{ id: "item_" + callId, type: "function_call", status: "completed", call_id: callId, name: consult, arguments: JSON.stringify({ question }) }],
+    },
+  }));
+  const toolEvent = await waitFor(
+    () => ownedEvent(({ type, name, args }) => type === "toolCall" && name === consult && args?.question === question),
+    "the native owner-scoped provider tool request",
+  );
+  assert.equal(captured.received, countBefore, "The browser-relay variant requires the native caller's consult RPC");
+  // This is the real packaged browser's submitRealtimeTalkConsult RPC contract.
+  const call = await owner("talk.client.toolCall", {
+    sessionKey: session.key,
+    callId: toolEvent.callId,
+    name: consult,
+    args: toolEvent.args,
+    relaySessionId: relayId,
+  });
+  assert.equal(call.agentId, agentId);
+  assert.equal(call.agentSessionKey, session.key);
+  assert.ok(call.runId);
+  return { runId: call.runId, relayCallId: toolEvent.callId };
+}
+
+try {
+  await Promise.all([workspace, state].map((directory) => fs.mkdir(directory, { mode: 0o700 })));
+  await fs.writeFile(note, readWord + "\n", { flag: "wx" });
+  const sourceBytes = await fs.readFile(note);
+  await once(peer.listen(0, "127.0.0.1"), "listening");
+  const peerPort = peer.address().port;
+  const claimant = claimTcpPort().listen(0, "127.0.0.1");
+  await once(claimant, "listening");
+  const gatewayPort = claimant.address().port;
+  await new Promise((resolve, reject) => claimant.close((error) => error ? reject(error) : resolve()));
+  const gatewayOrigin = "http://127.0.0.1:" + gatewayPort;
+  const endpoint = "ws://127.0.0.1:" + gatewayPort;
+  process.env.CC_TALK_FIXTURE_PORTS = peerPort + "," + gatewayPort;
+  await import("./loopback.mjs");
+  const providerRef = (model) => textProvider + "/" + model;
+  const fixtureConfig = {
+    gateway: { mode: "local", bind: "loopback", port: gatewayPort, auth: { mode: "token", token: gatewayToken }, controlUi: { enabled: false } },
+    logging: { consoleLevel: "silent", level: "silent" },
+    discovery: { mdns: { mode: "off" } },
+    update: { checkOnStart: false },
+    telemetry: { enabled: false },
+    agents: {
+      ownership: "explicit",
+      defaults: { model: { primary: providerRef(defaultModel), fallbacks: [] }, skipBootstrap: true, utilityModel: "", systemAgent: { agentId } },
+      entries: { [agentId]: { workspace } },
+    },
+    tools: {
+      profile: "minimal", alsoAllow: ["read"], deny: ["exec", "process", "write", "edit", "apply_patch", "browser"],
+      exec: { security: "deny", ask: "always" }, fs: { workspaceOnly: true }, codeMode: false,
+    },
+    plugins: {
+      allow: ["chainchat", "openai"], slots: { memory: "none" }, load: { paths: [path.join(release, "chainchat")] },
+      entries: {
+        chainchat: { enabled: true, hooks: { allowPromptModification: true, allowConversationAccess: true }, config: { pythonBin: path.join(release, "python", "python.exe") } },
+        openai: { enabled: true },
+      },
+    },
+    skills: { load: { watch: false } },
+    models: {
+      mode: "replace", catalogRefresh: { enabled: false },
+      providers: {
+        [textProvider]: {
+          api: "openai-completions", apiKey: modelToken, baseUrl: "http://127.0.0.1:" + peerPort + "/v1",
+          request: { allowPrivateNetwork: true },
+          models: [defaultModel, selectedModel].map((id) => ({ id, name: id, input: ["text"], contextWindow: 65536, maxTokens: 1024 })),
+        },
+      },
+    },
+    talk: {
+      consultThinkingLevel: "off",
+      realtime: {
+        provider: "openai", model: voiceModel, mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
+        providers: { openai: { apiKey: voiceToken, baseUrl: "ws://127.0.0.1:" + peerPort + "/realtime" } },
+      },
+    },
+  };
+  await fs.writeFile(configPath, JSON.stringify(fixtureConfig), { flag: "wx", mode: 0o600 });
+  const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(?:SystemRoot|WINDIR|COMSPEC|PATHEXT|PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|NO_COLOR|CI|NODE_DISABLE_COMPILE_CACHE)$/iu.test(key),
+  ));
+  const stateEnv = {
+    OPENCLAW_HOME: scratch, OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
+    OPENCLAW_NO_RESPAWN: "1", OPENCLAW_SKIP_CRON: "1", OPENCLAW_SKIP_CHANNELS: "1", OPENCLAW_NO_AUTO_UPDATE: "1",
+  };
+  const guardUrl = new URL("./loopback.mjs", import.meta.url).href;
+  progress("gateway-start");
+  gateway = spawn(process.execPath, [path.join(runtime, "openclaw.mjs"), "gateway", "run"], {
+    cwd: scratch,
+    env: {
+      ...isolatedEnv, ...stateEnv, CC_TALK_FIXTURE_PORTS: process.env.CC_TALK_FIXTURE_PORTS,
+      NODE_OPTIONS: "--import=" + guardUrl,
+    },
+    windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+  });
+  gateway.on("error", (error) => { fault ??= error; });
+  // Do not retain private runtime log text or credential-bearing argv/env.
+  for (const stream of [gateway.stdout, gateway.stderr]) stream.resume();
+  await waitFor(
+    () => fetch(gatewayOrigin + "/readyz", { redirect: "error", signal: AbortSignal.timeout(600) }).then((response) => response.ok, () => false),
+    "stock packaged Gateway readiness",
+    125_000,
+  );
+  Object.assign(process.env, stateEnv);
+  const { GatewayClient } = await import(pathToFileURL(path.join(runtime, "dist", "plugin-sdk", "gateway-runtime.js")).href);
+  const owner = await connect(GatewayClient, endpoint, ["operator.read", "operator.write", "operator.admin", "operator.talk"], events);
+  const outsider = await connect(GatewayClient, endpoint, ["operator.talk"], unrelatedEvents);
+  const session = await owner("sessions.create", { agentId, incognito: true, model: providerRef(selectedModel) });
+  assert.ok(session.key.startsWith("agent:" + agentId + ":") && session.runStarted !== true);
+
+  progress("gateway-relay-ready");
+  const relay = await owner("talk.session.create", {
+    sessionKey: session.key, provider: "openai", model: voiceModel, mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
+  });
+  relayId = relay.sessionId;
+  assert.ok(relayId && relayId === relay.voiceSessionId && relay.transport === "gateway-relay");
+  await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.ready"), "relay ready");
+
+  progress("delegated-selected-model-and-tool-grant");
+  const active = await beginConsult(owner, session, "positive", positiveQuestion);
+  const pending = await waitFor(() => modelRequests.get("read-start"), "delegated model, skill and permission validation");
+  const requestControl = (connection, mode, text) => connection("talk.session.steer", { sessionId: relayId, sessionKey: session.key, mode, text });
+  const status = await requestControl(owner, "status", "status");
+  assert.equal(status.ok, true);
+  assert.equal(status.mode, "status");
+  assert.equal(status.active, true);
+  assert.equal(status.sessionKey, session.key);
+  const refuses = /session|connection|scope|permission|forbidden/iu;
+  await assert.rejects(requestControl(outsider, "steer", deniedWord), refuses);
+  await assert.rejects(requestControl(outsider, "cancel", "cancel"), refuses);
+  assert.ok(!pending.closedEarly && !pending.released);
+  assert.equal((await requestControl(owner, "status", "status")).sessionId, status.sessionId);
+
+  progress("owned-active-steering");
+  const steeringResult = requestControl(owner, "steer", "Use the short label " + steerWord + ".");
+  void steeringResult.catch(() => {});
+  // The gateway may be waiting for delivery while the model's current turn is still open.
+  await Promise.race([steeringResult, delay(1650)]);
+  pending.released = true;
+  captured.startedRead++;
+  sse(pending.response, {
+    tool_calls: [{ index: 0, id: "fixtureReadOnce", type: "function", function: { name: pending.read, arguments: JSON.stringify({ path: note }) } }],
+  }, "tool_calls");
+  const answerExchange = await waitFor(() => modelRequests.get("read-complete"), "the native read and live steering delivery");
+  assert.equal(answerExchange.content.split(steerWord).length - 1, 1, "The steered text must reach the active delegated model exactly once");
+  const steering = await steeringResult;
+  assert.equal(steering.ok, true);
+  assert.equal(steering.queued, true);
+  assert.equal(steering.mode, "steer");
+  assert.equal(steering.sessionKey, status.sessionKey);
+  assert.equal(steering.sessionId, status.sessionId);
+  sse(answerExchange.response, { content: assistantReply }, "stop");
+  const final = await waitFor(() => events.find(({ event, payload }) =>
+    event === "chat" && payload?.runId === active.runId && payload?.state === "final" && messageText(payload.message?.content).includes(assistantReply)),
+  "same accepted Chat run returning the scoped read result");
+  assert.ok(final);
+  await owner("talk.session.submitToolResult", { sessionId: relayId, callId: active.relayCallId, result: { result: assistantReply } });
+  await waitFor(() => voiceOutputs.find(({ id, output }) => id === "positive" && output.includes(assistantReply)), "correlated result at the realtime peer");
+  captured.completed++;
+
+  progress("owned-cancellation-and-late-control");
+  const cancelled = await beginConsult(owner, session, "cancellation", cancelQuestion);
+  assert.notEqual(cancelled.runId, active.runId);
+  const held = await waitFor(() => modelRequests.get("cancel"), "the held synthetic second consult");
+  const cancelledStatus = await requestControl(owner, "status", "status");
+  assert.equal(cancelledStatus.active, true);
+  assert.equal(cancelledStatus.sessionId, status.sessionId);
+  const abort = await requestControl(owner, "cancel", "cancel " + cancelWord);
+  assert.equal(abort.ok, true);
+  assert.equal(abort.mode, "cancel");
+  assert.equal(abort.aborted, true);
+  assert.equal(abort.sessionId, status.sessionId);
+  await waitFor(() => held.closedEarly, "native cancellation closing the in-flight model response");
+  const chatAbort = await waitFor(() => events.find(({ event, payload }) =>
+    event === "chat" && payload?.runId === cancelled.runId && payload?.state === "aborted"),
+  "the exact correlated native Chat abort");
+  assert.ok(chatAbort);
+  await waitFor(async () => !(await requestControl(owner, "status", "status")).active, "the owned run to retire");
+  const late = await requestControl(owner, "steer", "Change the retired fixture's label.");
+  assert.equal(late.ok, false);
+  assert.equal(late.reason, "no_active_run");
+  assert.equal(late.queued, false);
+  assert.deepEqual(await owner("talk.session.close", { sessionId: relayId }), { ok: true });
+  await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.closed"), "terminal relay event");
+  await waitFor(() => socket.readyState === socket.CLOSED, "the realtime socket to close");
+  assert.equal(unrelatedEvents.filter(({ event }) => event === "talk.event").length, 0);
+  assert.equal(captured.blockedMethod, 0);
+  assert.equal(captured.received, 3);
+  assert.equal(captured.startedRead, 1);
+  assert.deepEqual(await fs.readdir(workspace), ["note.txt"]);
+  assert.deepEqual(await fs.readFile(note), sourceBytes);
+  console.log(JSON.stringify({
+    exactInstalledTalkRelayDelegation: true,
+    installed: manifest.version, openclaw: build.version, releaseSource: manifest.source,
+    sessionSelectedModel: true, automaticPoI: true, permissionProjection: true, fixedWorkspaceReads: 1,
+    ownerSteeringDeliveredOnce: true, crossConnectionControlDenied: true,
+    matchingRunAborted: true, providerStreamClosed: true, retiredRunSteeringRefused: true,
+    nativeProviderToolResult: true, completedConsults: captured.completed, syntheticTextRequests: captured.received,
+  }));
+} catch (error) {
+  console.error("Bounded Talk fixture failed at " + stage + "\n" + redact(error.stack ?? error));
+  process.exitCode = 1;
+} finally {
+  for (const { response } of modelRequests.values()) {
+    if (!response.writableFinished) response.destroy();
+  }
+  await Promise.allSettled(clients.map((connection) => connection.stopAndWait({ timeoutMs: 1500 })));
+  if (gateway && gateway.exitCode === null && gateway.signalCode === null) {
+    const ended = once(gateway, "exit");
+    gateway.kill();
+    await Promise.race([ended, delay(4500, undefined, { ref: false })]);
+    if (gateway.exitCode === null && gateway.signalCode === null) process.exitCode = 1;
+  }
+  for (const client of realtime.clients) client.terminate();
+  await new Promise((resolve) => realtime.close(resolve));
+  if (peer.listening) await new Promise((resolve) => {
+    peer.close(resolve);
+    peer.closeAllConnections();
+  });
+}

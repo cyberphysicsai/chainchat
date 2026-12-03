@@ -1,0 +1,61 @@
+name: ChainChat Windows Talk relay qualification
+
+on:
+  push:
+    branches: [codex-validation-native-l31-talk-relay-61e1e2f]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-talk-relay:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-talk-relay-61e1e2f'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Fetch the pinned qualification artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $inputs = Join-Path $env:RUNNER_TEMP 'cc-l135-inputs'
+          python -B validation/l135/artifact_inputs.py fetch $inputs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Attest and install the exact Windows artifact without launching it
+        run: |
+          $temp = Join-Path $env:RUNNER_TEMP 'cc-l31-temp'
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          if ((Resolve-Path -LiteralPath $temp).Path.Length -gt 54) { throw 'Runner temporary path is too long for Setup.' }
+          $env:TEMP = $env:TMP = $env:TMPDIR = $temp
+          $inputs = Join-Path $env:RUNNER_TEMP 'cc-l135-inputs'
+          $zip = Join-Path $inputs 'canonical-installers.zip'
+          $fork = Join-Path $inputs 'runtime/openclaw-2026.11.13.tgz'
+          $cache = Join-Path $env:RUNNER_TEMP 'chainchat-61e1e2f2-runtime-cache'
+          $root = Join-Path $env:RUNNER_TEMP 'cc-l31-install'
+          python -B validation/l135/prepare.py $zip --combined-fork $fork
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B validation/l135/artifact_inputs.py warm $zip $cache --install-root $root
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Talk delegation through the installed Windows Gateway
+        id: relay
+        run: |
+          $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
+          ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && steps.relay.outputs.l31_receipts != '' }}
+        with:
+          name: chainchat-61e1e2f-windows-l31-talk-relay-receipts
+          path: ${{ steps.relay.outputs.l31_receipts }}
+          if-no-files-found: error
+          retention-days: 7
