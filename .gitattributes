@@ -1,0 +1,3 @@
+native-distribution/openclaw-chainchat.bundle -text
+validation/loopback-only.mjs -text
+validation/monitor_windows_build.py -text

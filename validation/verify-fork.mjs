@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import fs from 'node:fs/promises';
+import { createServer } from 'node:net';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const source = '2673e05884b414e26b7fa37e7466c235c3e90192';
+const [release, playwright, chrome] = await Promise.all(process.argv.slice(2).map(file => fs.realpath(file)));
+const scratch = await fs.realpath(process.cwd());
+assert.equal(process.argv.length, 5);
+assert.equal(process.platform, 'win32');
+assert.match(path.basename(scratch), /^cc-threads-fork-[0-9a-f]{32}$/u);
+assert.equal(process.env.HOME, scratch);
+assert.equal(process.env.USERPROFILE, scratch);
+assert.equal(process.env.OPENCLAW_STATE_DIR, path.join(scratch, 'state'));
+assert.equal(await fs.realpath(process.execPath), path.join(release, 'node', 'node.exe'));
+const workspace = path.join(scratch, 'workspace');
+const state = path.join(scratch, 'state');
+const configPath = path.join(state, 'openclaw.json');
+assert.equal(process.env.OPENCLAW_CONFIG_PATH, configPath);
+const packageRoot = path.join(release, 'node_modules', 'openclaw');
+const cli = path.join(packageRoot, 'openclaw.mjs');
+const installedUi = path.join(release, 'control-ui');
+const manifest = JSON.parse(await fs.readFile(path.join(release, 'release-manifest.json'), 'utf8'));
+const buildInfo = JSON.parse(await fs.readFile(path.join(packageRoot, 'dist', 'build-info.json'), 'utf8'));
+assert.equal(manifest.version, '2.0.3');
+assert.equal(manifest.source, source);
+assert.equal(manifest.forkRuntime.source, source);
+assert.equal(buildInfo.commit, source);
+assert.equal(manifest.openclaw, buildInfo.version);
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+async function checked(file, expected) {
+  assert.equal(await fs.realpath(file), file);
+  assert.match(expected, /^[a-f0-9]{64}$/u);
+  const bytes = await fs.readFile(file);
+  assert.equal(sha(bytes), expected);
+  return bytes;
+}
+const gatewayRuntime = path.join(packageRoot, 'dist', 'plugin-sdk', 'gateway-runtime.js');
+const broker = path.join(packageRoot, 'dist', 'process', 'spawn-broker', 'worker.js');
+const html = await checked(path.join(installedUi, 'index.html'), manifest.files['control-ui/index.html']);
+await checked(cli, 'eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a');
+await checked(gatewayRuntime, '61e78632365cd8d0361d1cfc87876ed3bd05974a51df4413218625d41a74d9bb');
+await checked(broker, '03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c');
+await checked(path.join(playwright, 'index.mjs'), '3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd');
+const { chromium } = await import(pathToFileURL(path.join(playwright, 'index.mjs')).href);
+
+const token = randomUUID();
+const parentKey = 'agent:main:l42-disposable-fork-source';
+const parentLabel = 'L42 disposable Fork source';
+const renamedLabel = 'L42 renamed Fork source';
+const first = 'Synthetic saved checkpoint alpha.';
+const second = 'Synthetic saved checkpoint beta.';
+const childOnly = 'Synthetic fork-only checkpoint gamma.';
+const UI = { hello: 0, pageErrors: 0, blocked: 0, generation: 0, deprecatedFork: 0, adminInject: 0 };
+let gateway;
+let browser;
+let client;
+let stage = 'reserve-owned-loopback-and-configure';
+let guardRejected = false;
+let gatewayError = false;
+let gatewayFailureKind;
+const calls = [];
+const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'chat.history']);
+const mark = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
+async function waitFor(predicate, milliseconds = 30_000) {
+  const deadline = performance.now() + milliseconds;
+  while (performance.now() < deadline) {
+    assert.ok(!gatewayError && !guardRejected);
+    assert.ok(!gateway || (gateway.exitCode === null && gateway.signalCode === null));
+    const value = await predicate();
+    if (value) return value;
+    await delay(125);
+  }
+  throw new Error('Timed out waiting for fixture-owned state.');
+}
+const getText = content => typeof content === 'string' ? content
+  : (content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n');
+const transcript = history => history.messages.filter(message => message.role === 'assistant')
+  .map(message => getText(message.content).trim());
+
+try {
+  await Promise.all([workspace, state].map(folder => fs.mkdir(folder)));
+  const portClaim = createServer().listen(0, '127.0.0.1');
+  await once(portClaim, 'listening');
+  const port = portClaim.address().port;
+  await new Promise((resolve, reject) => portClaim.close(error => error ? reject(error) : resolve()));
+  const origin = `http://127.0.0.1:${port}`;
+  const endpoint = `ws://127.0.0.1:${port}`;
+  const cfg = {
+    gateway: { mode: 'local', bind: 'loopback', port, auth: { mode: 'token', token },
+      controlUi: { root: installedUi }, reload: { mode: 'off' },
+      nodes: { pairing: { autoApproveLocal: true, sshVerify: false } } },
+    agents: { defaults: { workspace, skipBootstrap: true, utilityModel: '' } },
+    browser: { enabled: false }, plugins: { enabled: false }, cron: { enabled: false },
+    discovery: { mdns: { mode: 'off' } }, telemetry: { enabled: false },
+    update: { checkOnStart: false, auto: { enabled: false } },
+    models: { mode: 'replace', catalogRefresh: { enabled: false } },
+    skills: { load: { watch: false } }, tools: { profile: 'minimal', deny: ['*'] },
+    logging: { level: 'warn', consoleLevel: 'warn', file: path.join(scratch, 'gateway.log') },
+  };
+  await fs.writeFile(configPath, JSON.stringify(cfg), { flag: 'wx' });
+  const guard = new URL('./loopback-only.mjs', import.meta.url).href;
+  Object.assign(process.env, { CHAINCHAT_FIXTURE_SCRATCH: scratch, CHAINCHAT_FIXTURE_BROKER_ENTRY: broker,
+    CHAINCHAT_FIXTURE_GATEWAY_PORT: String(port) });
+  await import(guard);
+  const guardedEnv = { ...process.env, NODE_OPTIONS: '--max-old-space-size=800 --import ' + guard };
+  stage = 'start-stock-instance-and-verify-packaged-control-ui';
+  gateway = spawn(process.execPath, [cli, 'gateway', 'run'], {
+    cwd: scratch, env: guardedEnv, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  gateway.on('error', () => { gatewayError = true; });
+  for (const stream of [gateway.stdout, gateway.stderr]) {
+    stream.on('data', bytes => {
+      const chunk = bytes.toString();
+      guardRejected ||= chunk.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED');
+      if (/invalid config|configuration is invalid|unknown configuration/iu.test(chunk)) gatewayFailureKind = 'config';
+      if (/heap out of memory|allocation failed/iu.test(chunk)) gatewayFailureKind = 'memory';
+    });
+  }
+  await waitFor(() => fetch(origin + '/readyz', {
+    signal: AbortSignal.timeout(600), redirect: 'error',
+  }).then(result => result.ok, () => false), 125_000);
+  const document = await fetch(origin + '/', { redirect: 'error', headers: { accept: 'text/html' } });
+  const entry = /<script[^>]+src="\.?\/(assets\/[^"/]+\.js)"/u.exec(html.toString('utf8'))?.[1];
+  assert.ok(entry && document.ok && (await document.text()).includes(entry));
+  const asset = await fetch(origin + '/' + entry, { redirect: 'error' });
+  assert.ok(asset.ok);
+  assert.equal(sha(Buffer.from(await asset.arrayBuffer())), manifest.files['control-ui/' + entry]);
+
+  stage = 'seed-one-durable-native-transcript-with-no-inference';
+  const { GatewayClient } = await import(pathToFileURL(gatewayRuntime).href);
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  let hello;
+  client = new GatewayClient({ url: endpoint, deviceAuthScope: endpoint, token,
+    role: 'operator', clientName: 'cli', mode: 'backend', sharedStateMode: 'read-only',
+    scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.pairing'],
+    deviceIdentity: { deviceId: sha(publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)),
+      publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }),
+      privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }) },
+    onHelloOk: value => { hello = value; }, onConnectError: () => { gatewayError = true; },
+  });
+  client.start();
+  await waitFor(() => hello?.auth?.scopes?.includes('operator.admin'));
+  const rpc = (method, params) => client.request(method, params, { timeoutMs: 20_000 });
+  const parent = await rpc('sessions.create', { key: parentKey, agentId: 'main', label: parentLabel });
+  assert.equal(parent.key, parentKey);
+  assert.ok(parent.sessionId);
+  const readHistory = key => rpc('chat.history', { sessionKey: key, limit: 12 });
+  const inject = async (key, message) => {
+    const receipt = await rpc('chat.inject', { sessionKey: key, agentId: 'main', message });
+    assert.ok(receipt.ok && receipt.messageId);
+    return receipt;
+  };
+  await inject(parentKey, first);
+  await inject(parentKey, second);
+  const parentHistory = await readHistory(parentKey);
+  assert.equal(parentHistory.sessionId, parent.sessionId);
+  assert.deepEqual(transcript(parentHistory), [first, second]);
+  mark('parent-transcript-committed', { savedAssistantMessages: 2 });
+
+  stage = 'pair-fresh-browser-with-the-exact-native-control-ui';
+  const { stdout } = await promisify(execFile)(process.execPath, [cli, 'dashboard', '--json'], {
+    env: guardedEnv, cwd: scratch, timeout: 50_000, windowsHide: true,
+  });
+  const handoff = JSON.parse(stdout);
+  assert.equal(handoff.ok, true);
+  assert.equal(new URL(handoff.browserUrl).origin, origin);
+  browser = await chromium.launch({ executablePath: chrome, headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
+  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+  await context.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    UI.blocked++;
+    return route.abort();
+  });
+  await context.routeWebSocket(url => url.origin !== endpoint, socket => {
+    UI.blocked++;
+    return socket.close();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(24_000);
+  page.on('pageerror', () => { UI.pageErrors++; });
+  page.on('websocket', socket => {
+    const pending = new Map();
+    const asFrame = raw => { try { return JSON.parse(String(raw)); } catch { return null; } };
+    socket.on('framesent', ({ payload }) => {
+      const frame = asFrame(payload);
+      if (frame?.type !== 'req') return;
+      if (['chat.send', 'chat.steer', 'agent', 'agent.start'].includes(frame.method)) UI.generation++;
+      if (frame.method === 'sessions.fork') UI.deprecatedFork++;
+      if (frame.method === 'chat.inject') UI.adminInject++;
+      if (!watchedMethods.has(frame.method)) return;
+      pending.set(frame.id, { method: frame.method, params: frame.params });
+    });
+    socket.on('framereceived', ({ payload }) => {
+      const frame = asFrame(payload);
+      if (frame?.type !== 'res') return;
+      if (frame.ok && frame.payload?.type === 'hello-ok') UI.hello++;
+      if (!pending.has(frame.id)) return;
+      calls.push({ ...pending.get(frame.id), ok: frame.ok, result: frame.payload });
+      pending.delete(frame.id);
+    });
+  });
+  const row = label => page.locator('tr.session-data-row').filter({ hasText: label });
+  const openMenu = async label => {
+    const selected = row(label);
+    await selected.waitFor();
+    await selected.getByRole('button', { name: 'Open session menu', exact: true }).click();
+  };
+  const menu = name => page.getByRole('menuitem', { name, exact: true });
+  const browserReceipt = (offset, method, check = () => true) => waitFor(() =>
+    calls.slice(offset).find(call => call.method === method && call.ok && check(call.params)));
+  const panel = suffix => page.goto(origin + '/sessions' + suffix);
+  await page.goto(handoff.browserUrl);
+  await waitFor(() => UI.hello > 0);
+  await panel('');
+
+  stage = 'activate-the-native-threads-fork-menu';
+  await openMenu(parentLabel);
+  await menu('Advanced').click();
+  const beforeFork = calls.length;
+  await menu('Fork session').click();
+  const fork = await browserReceipt(beforeFork, 'sessions.create');
+  assert.deepEqual(fork.params, { parentSessionKey: parentKey, fork: true, agentId: 'main' });
+  const child = fork.result;
+  assert.ok(child.key.startsWith('agent:main:') && child.key !== parentKey);
+  assert.ok(child.sessionId && child.sessionId !== parent.sessionId);
+  assert.equal(child.entry.parentSessionKey, parentKey);
+  assert.deepEqual(child.entry.forkSource, { sessionKey: parentKey, sessionId: parent.sessionId });
+  assert.equal(child.entry.forkedFromParent, true);
+  await browserReceipt(beforeFork, 'chat.history', input => input.sessionKey === child.key);
+  assert.ok(new URL(page.url()).pathname.startsWith('/chat'));
+  await page.locator('.chat-bubble:visible').getByText(first, { exact: true }).waitFor();
+  await page.locator('.chat-bubble:visible').getByText(second, { exact: true }).waitFor();
+  const forkedHistory = await readHistory(child.key);
+  assert.equal(forkedHistory.sessionId, child.sessionId);
+  assert.deepEqual(transcript(forkedHistory), [first, second]);
+
+  stage = 'verify-independent-durable-fork-and-original';
+  await inject(child.key, childOnly);
+  assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
+  assert.deepEqual(transcript(await readHistory(child.key)), [first, second, childOnly]);
+  mark('threads-fork-verified', { forkRequests: 1, savedPrefixMessages: 2, branchOnlyMessages: 1, parentUnchanged: true });
+
+  stage = 'rename-pin-archive-and-restore-the-parent-from-threads';
+  await panel('');
+  await openMenu(parentLabel);
+  let after = calls.length;
+  await menu('Rename…').click();
+  const field = page.locator('openclaw-modal-dialog input');
+  await field.fill(renamedLabel);
+  await field.press('Enter');
+  await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.label === renamedLabel);
+  await row(renamedLabel).waitFor();
+  await openMenu(renamedLabel);
+  await menu('Pin session').click();
+  await openMenu(renamedLabel);
+  await menu('Unpin session').waitFor();
+  await page.reload();
+  await openMenu(renamedLabel);
+  await menu('Unpin session').waitFor();
+  await page.keyboard.press('Escape');
+  await openMenu(renamedLabel);
+  after = calls.length;
+  await page.locator('[role="menuitem"][data-value="toggle-archived"]').click();
+  await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.archived === true);
+  await row(renamedLabel).waitFor({ state: 'detached' });
+  const parentRow = async () => (await rpc('sessions.list', { agentId: 'main', archived: 'all' })).sessions
+    .find(value => value.key === parentKey);
+  const archived = await parentRow();
+  assert.equal(archived.archived, true);
+  assert.equal(archived.archiveReason, 'manual');
+  assert.equal(archived.sessionId, parent.sessionId);
+  assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
+  await panel('?status=archived');
+  await openMenu(renamedLabel);
+  after = calls.length;
+  await page.locator('[role="menuitem"][data-value="toggle-archived"]').click();
+  await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.archived === false);
+  await row(renamedLabel).waitFor({ state: 'detached' });
+  const restored = await parentRow();
+  assert.equal(restored.archived, false);
+  assert.equal(restored.sessionId, parent.sessionId);
+  assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
+  assert.deepEqual(transcript(await readHistory(child.key)), [first, second, childOnly]);
+  assert.equal(calls.filter(call => call.method === 'sessions.create').length, 1);
+  assert.deepEqual({ blocked: UI.blocked, pageErrors: UI.pageErrors, generation: UI.generation,
+    deprecatedFork: UI.deprecatedFork, adminInject: UI.adminInject },
+  { blocked: 0, pageErrors: 0, generation: 0, deprecatedFork: 0, adminInject: 0 });
+  assert.equal(guardRejected, false);
+  mark('threads-fork-and-management-verified', { exactThreadsForkAndManagement: true, source,
+    realGateway: true, packagedControlUi: true, savedPrefixMessages: 2, branchOnlyMessages: 1,
+    renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0 });
+} catch (error) {
+  mark('threads-fork-stopped', { stage, gatewayError, guardRejected, gatewayFailureKind,
+    kind: error?.code === 'ERR_ASSERTION' ? 'assertion' : error?.name === 'TimeoutError' ? 'timeout' : 'runtime',
+    hello: UI.hello, pageErrors: UI.pageErrors, blocked: UI.blocked,
+    createReplies: calls.filter(call => call.method === 'sessions.create').length });
+  process.exitCode = 1;
+} finally {
+  try {
+    await browser?.close();
+  } finally {
+    client?.stop();
+    if (gateway && gateway.exitCode === null && gateway.signalCode === null) {
+      const retired = once(gateway, 'exit');
+      gateway.kill();
+      await Promise.race([retired, delay(15_000, null, { ref: false })]);
+      if (gateway.exitCode === null && gateway.signalCode === null) process.exitCode = 1;
+    }
+  }
+}
