@@ -1,0 +1,101 @@
+name: ChainChat Native 2673e058 Windows Threads trace, snooze and unread acceptance
+
+on:
+  push:
+    branches: [codex-validation-native-l42-threads-events-2673e058]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-threads-fork:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l42-threads-events-2673e058'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Isolate the browser cache
+        shell: pwsh
+        run: |
+          $browserCache = Join-Path $env:RUNNER_TEMP 'chainchat-2673e058-l42-threads-browser'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "PLAYWRIGHT_BROWSERS_PATH=$browserCache" -Encoding utf8
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the qualification installer artifact metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected='chainchat-2673e058-qualification-installers sha256:ef02fc92d53a88e71cd2fde7ef0f56b0dd8cb93ffa0e26766861577f22b6764d false 47100046441 499a42ed2907341289cb4ed618a33dc70c7b4a63'
+          actual="$(gh api repos/cyberphysicsai/chainchat/actions/artifacts/15716352783 --jq '
+            [.name, .digest, .expired, .workflow_run.id, .workflow_run.head_sha] | join(" ")')"
+          test "$actual" = "$expected"
+      - uses: actions/download-artifact@v4
+        with:
+          name: chainchat-2673e058-qualification-installers
+          path: candidate
+          github-token: ${{ github.token }}
+          repository: cyberphysicsai/chainchat
+          run-id: '47100046441'
+      - name: Reconstruct and verify the exact fork source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/verify-source.py openclaw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Restore the frozen Playwright toolchain and headless Chromium
+        working-directory: openclaw
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir ui exec playwright install --only-shell chromium
+      - name: Verify installed Threads trace, snooze and unread
+        working-directory: openclaw/ui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
+            throw 'This fixture requires an ephemeral GitHub-hosted Windows runner.'
+          }
+          $lookup = @'
+          const path = require("node:path");
+          const { createRequire } = require("node:module");
+          const playwright = require.resolve("playwright/package.json");
+          console.log(path.dirname(createRequire(playwright).resolve("playwright-core/package.json")));
+          '@
+          $playwright = node -e $lookup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $chrome = Join-Path $env:PLAYWRIGHT_BROWSERS_PATH 'chromium_headless_shell-1248/chrome-headless-shell-win64/chrome-headless-shell.exe'
+          $cache = Join-Path $env:RUNNER_TEMP 'chainchat-2673e058-l42-threads-runtime-cache'
+          $receipts = Join-Path $env:RUNNER_TEMP 'chainchat-2673e058-l42-threads-receipts'
+          New-Item -ItemType Directory -Path $cache,$receipts | Out-Null
+          python -B ../../distribution/validation/run-installed-threads-events.py .. ../../candidate $playwright $chrome --cache-dir $cache 2>&1 |
+            Tee-Object -FilePath (Join-Path $receipts 'installed-threads-fork.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chainchat-2673e058-windows-l42-threads-events-receipt
+          path: ${{ runner.temp }}/chainchat-2673e058-l42-threads-receipts
+          if-no-files-found: warn
+          retention-days: 7

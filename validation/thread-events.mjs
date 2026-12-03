@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+
+export const keys = {
+  visible: 'agent:main:l42-fixture-control',
+  trace: 'agent:main:l42-fixture-trace',
+  timer: 'agent:main:l42-fixture-timer',
+  wake: 'agent:main:l42-fixture-wake',
+};
+const labels = {
+  visible: 'L42 synthetic control', trace: 'L42 synthetic trace',
+  timer: 'L42 synthetic timer', wake: 'L42 synthetic wake',
+};
+const model = 'threads-event-fixture';
+const prompt = 'Answer this synthetic wake fixture with the fixed checkpoint.';
+const answer = 'L42 synthetic wake checkpoint.';
+const text = (content) => typeof content === 'string' ? content :
+  (content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n');
+
+export async function startModelPeer(gatewayToken) {
+  const modelToken = randomUUID();
+  let requests = 0;
+  let armed = false;
+  let rejected = false;
+  const server = createServer(async (request, response) => {
+    try {
+      assert.equal(request.socket.remoteAddress, '127.0.0.1');
+      assert.equal(request.method, 'POST');
+      assert.equal(request.url, '/v1/chat/completions');
+      assert.equal(request.headers.authorization, `Bearer ${modelToken}`);
+      assert.ok(armed && requests === 0);
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of request) {
+        bytes += chunk.length;
+        assert.ok(bytes <= 524_288);
+        chunks.push(chunk);
+      }
+      const raw = Buffer.concat(chunks).toString('utf8');
+      assert.ok(!raw.includes(gatewayToken) && !raw.includes(modelToken));
+      const body = JSON.parse(raw);
+      assert.equal(body.model, model);
+      const users = body.messages.filter((entry) => entry.role === 'user');
+      assert.ok(users.some((entry) => text(entry.content).includes(prompt)));
+      assert.ok(!users.some((entry) => /\/trace/u.test(text(entry.content))));
+      assert.deepEqual(body.tools ?? [], []);
+      requests++;
+      const frame = { id: 'chatcmpl-' + randomUUID(), model, created: Math.floor(Date.now() / 1000) };
+      const usage = { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 };
+      if (body.stream !== true) {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+          ...frame, object: 'chat.completion',
+          choices: [{ index: 0, message: { role: 'assistant', content: answer }, finish_reason: 'stop' }], usage,
+        }));
+        return;
+      }
+      const chunk = { ...frame, object: 'chat.completion.chunk' };
+      const frames = [
+        { ...chunk, choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: null }] },
+        { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage },
+      ];
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+        .end(frames.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
+    } catch {
+      rejected = true;
+      response.writeHead(400, { 'content-type': 'application/json' })
+        .end('{"error":{"message":"The owned fixture rejected an unexpected provider request."}}');
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = server.address().port;
+  return {
+    port, modelRef: `threads-fixture/${model}`,
+    config: { api: 'openai-completions', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: modelToken,
+      request: { allowPrivateNetwork: true },
+      models: [{ id: model, name: model, input: ['text'], contextWindow: 65536, maxTokens: 256 }] },
+    arm() { assert.equal(requests, 0); assert.equal(rejected, false); armed = true; },
+    count() { assert.equal(rejected, false); return requests; },
+    async close() {
+      server.closeAllConnections();
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    },
+  };
+}
+
+export async function seedThreads(rpc) {
+  const threads = {};
+  for (const [name, key] of Object.entries(keys)) {
+    const result = await rpc('sessions.create', { key, agentId: 'main', label: labels[name] });
+    assert.equal(result.key, key);
+    assert.ok(typeof result.sessionId === 'string' && result.sessionId.length > 0);
+    threads[name] = { key, sessionId: result.sessionId };
+  }
+  assert.equal(new Set(Object.values(threads).map(({ sessionId }) => sessionId)).size, 4);
+  return threads;
+}
+
+const readRow = async (rpc, target) => {
+  const list = await rpc('sessions.list', { agentId: 'main', archived: 'all', limit: 50 });
+  const rows = list.sessions.filter(({ key }) => key === target.key);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].sessionId, target.sessionId);
+  return rows[0];
+};
+const assertHistory = async (rpc, target, marker) => {
+  const history = await rpc('chat.history', { sessionKey: target.key, limit: 24 });
+  assert.equal(history.sessionId, target.sessionId);
+  return history.messages.some((row) => row.role === 'assistant' && text(row.content).includes(marker));
+};
+const patch = (rpc, target, fields) => rpc('sessions.patch', {
+  key: target.key, expectedSessionId: target.sessionId, ...fields,
+});
+const send = async (rpc, target, message) => {
+  const idempotencyKey = randomUUID();
+  const receipt = await rpc('chat.send', {
+    sessionKey: target.key, message, idempotencyKey, deliver: false,
+  });
+  assert.ok(typeof receipt.runId === 'string' && receipt.runId.length > 0);
+};
+
+export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, moveStage, peer, threads, calls }) {
+  const { trace, timer, wake, visible } = threads;
+  moveStage('admit-directive-only-native-trace');
+  for (const [message, level, reply] of [
+    ['/trace on', 'on', 'Plugin trace enabled.'],
+    ['/trace', 'on', 'Current trace level: on.'],
+    ['/trace off', 'off', 'Plugin trace disabled.'],
+  ]) {
+    await send(rpc, trace, message);
+    await waitFor(async () => (await readRow(rpc, trace)).traceLevel === level &&
+      await assertHistory(rpc, trace, reply), 25_000);
+    assert.equal(peer.count(), 0);
+    assert.equal((await readRow(rpc, visible)).traceLevel, undefined);
+  }
+  mark('native-trace-directive-admitted', { onQueryOff: true, separateSessionUnchanged: true, modelRequests: 0 });
+
+  moveStage('load-distinct-chat-and-observe-wall-clock-snooze');
+  await page.goto(`${origin}/chat/main/${visible.key.split(':').at(-1)}`);
+  const sidebar = page.locator('.sidebar-session-content');
+  const row = (target) => sidebar.locator(`[data-session-key="${target.key}"]`);
+  await row(visible).waitFor();
+  await row(timer).waitFor();
+  const until = Date.now() + 18_000;
+  await patch(rpc, timer, { snoozedUntil: until });
+  assert.equal((await readRow(rpc, timer)).snoozedUntil, until);
+  await row(timer).waitFor({ state: 'detached', timeout: 10_000 });
+  assert.ok(Date.now() < until);
+  await row(timer).waitFor({ state: 'visible', timeout: 30_000 });
+  assert.ok(Date.now() >= until);
+  // The stock UI expires the time predicate. The Gateway may still hold the historical timestamp.
+  assert.equal((await readRow(rpc, timer)).snoozedUntil, until);
+  mark('native-timed-snooze-expired-in-browser', { elapsedWithoutNavigation: true,
+    durableSnoozeTimestampRetained: true });
+
+  moveStage('wake-background-snooze-through-real-chat');
+  await patch(rpc, wake, { unread: false, snoozedUntil: Date.now() + 180_000 });
+  const baseline = await readRow(rpc, wake);
+  assert.equal(baseline.unread, false);
+  assert.ok(Number.isFinite(baseline.lastReadAt));
+  await row(wake).waitFor({ state: 'detached', timeout: 10_000 });
+  assert.ok(Date.now() < baseline.snoozedUntil);
+  peer.arm();
+  await send(rpc, wake, prompt);
+  await waitFor(async () => await assertHistory(rpc, wake, answer), 45_000);
+  const woke = await waitFor(async () => {
+    const current = await readRow(rpc, wake);
+    return current.snoozedUntil === undefined && current.unread === true ? current : null;
+  }, 25_000);
+  assert.equal(woke.lastReadAt, baseline.lastReadAt);
+  assert.equal(woke.markedUnreadAt, undefined);
+  assert.equal(peer.count(), 1);
+  await row(wake).waitFor({ state: 'visible' });
+  const unread = row(wake).locator('.session-unread-dot, .session-glyph__badge--unread');
+  await unread.first().waitFor({ state: 'visible' });
+  assert.ok(new URL(page.url()).pathname.endsWith('/' + visible.key.split(':').at(-1)));
+  assert.equal(calls.filter(({ method }) => method === 'chat.send').length, 0);
+  mark('native-background-snooze-woke-unread', { realChatSend: true, realLocalModelRequests: 1,
+    durableReply: true, derivedUnread: true, visibleSessionUnchanged: true, browserDidNotSend: true });
+
+  moveStage('persist-mark-unread-and-read');
+  await patch(rpc, wake, { unread: false });
+  await unread.first().waitFor({ state: 'detached' });
+  assert.equal((await readRow(rpc, wake)).unread, false);
+  await patch(rpc, wake, { unread: true });
+  const manual = await readRow(rpc, wake);
+  assert.equal(manual.unread, true);
+  assert.ok(Number.isFinite(manual.markedUnreadAt));
+  await unread.first().waitFor({ state: 'visible' });
+  await patch(rpc, wake, { unread: false, expectedMarkedUnreadAt: manual.markedUnreadAt });
+  await unread.first().waitFor({ state: 'detached' });
+  const read = await readRow(rpc, wake);
+  assert.equal(read.unread, false);
+  assert.equal(read.markedUnreadAt, undefined);
+  assert.ok(read.lastReadAt >= manual.markedUnreadAt);
+  assert.equal((await readRow(rpc, visible)).unread, false);
+  assert.equal(peer.count(), 1);
+  return { until, lastReadAt: read.lastReadAt };
+}
+
+export async function verifyAfterRestart(rpc, threads, before) {
+  assert.equal((await readRow(rpc, threads.trace)).traceLevel, 'off');
+  assert.ok(await assertHistory(rpc, threads.trace, 'Plugin trace disabled.'));
+  assert.equal((await readRow(rpc, threads.timer)).snoozedUntil, before.until);
+  const wake = await readRow(rpc, threads.wake);
+  assert.equal(wake.snoozedUntil, undefined);
+  assert.equal(wake.snoozedAt, undefined);
+  assert.equal(wake.unread, false);
+  assert.equal(wake.markedUnreadAt, undefined);
+  assert.equal(wake.lastReadAt, before.lastReadAt);
+  assert.ok(await assertHistory(rpc, threads.wake, answer));
+  assert.equal((await readRow(rpc, threads.visible)).unread, false);
+}

@@ -16,6 +16,8 @@ const brokerRun = process.env.CHAINCHAT_FIXTURE_BROKER_NONCE;
 assert.match(brokerRun, /^[0-9a-f]{32}$/u);
 const expectedPort = Number(process.env.CHAINCHAT_FIXTURE_GATEWAY_PORT);
 assert.ok(Number.isSafeInteger(expectedPort) && expectedPort >= 1024 && expectedPort <= 65535);
+const peerPort = Number(process.env.CHAINCHAT_FIXTURE_THREADS_PEER_PORT);
+assert.ok(Number.isSafeInteger(peerPort) && peerPort >= 1024 && peerPort <= 65535 && peerPort !== expectedPort);
 const brokerSha = '03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c';
 const clientName = 'resource-client-DY7p-12y.mjs';
 const lifecycleName = 'worker-native-lifecycle-BGULPPz3.mjs';
@@ -386,7 +388,10 @@ Socket.prototype.connect = function (...args) {
   }
   const port = typeof input === 'object' ? input?.port : input;
   const host = typeof input === 'object' ? input?.host : (normalized ? args[0][1] : args[1]);
-  if (Number(port) !== expectedPort || host !== '127.0.0.1') {
+  // The provider already owns its listener before this guard loads. Only the Gateway
+  // main process can dial that exact IPv4 loopback port.
+  const ownedProvider = Number(port) === peerPort && isGatewayRun && isMainThread;
+  if ((Number(port) !== expectedPort && !ownedProvider) || host !== '127.0.0.1') {
     return deny('unexpected-tcp-connection', 'connect', input, host, port, normalized);
   }
   return connect.apply(this, args);
