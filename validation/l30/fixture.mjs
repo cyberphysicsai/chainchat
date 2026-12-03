@@ -71,8 +71,21 @@ function fromPackage(name) {
 const mark = (event, facts = {}) => console.log(JSON.stringify({ event, ...facts }));
 let stage = 'owned state setup';
 let gateway;
+let gatewayDrained;
 let blockedAttempt = false;
 let childError = false;
+let spawnStatus = 'not-started';
+const startupTags = new Set();
+const startupPatterns = [
+  ['agent-roster-default', /multi-agent rosters require agents\.ownership/u],
+  ['invalid-config', /invalid config|configuration validation failed|Gateway start blocked/iu],
+  ['missing-node-module', /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/u],
+  ['invalid-node-url', /ERR_INVALID_URL|ERR_UNSUPPORTED_ESM_URL_SCHEME|ERR_INVALID_FILE_URL_PATH/u],
+  ['port-in-use', /EADDRINUSE|address already in use/u],
+  ['permission-denied', /EACCES|EPERM|ERR_ACCESS_DENIED/u],
+  ['resource-broker', /spawn broker|resource broker|broker.*not registered/u],
+  ['storage', /storage failure|SQLITE_CANTOPEN|SQLITE_IOERR|SQLITE_CORRUPT/u],
+];
 const running = () => gateway && !childError && gateway.exitCode === null && gateway.signalCode === null;
 const traces = async () => {
   const serialized = await fs.readFile(path.join(scratch, 'github-fixture-transport.jsonl'), 'utf8')
@@ -119,7 +132,9 @@ try {
       controlUi: { enabled: false, github: { token: fixtureIdentities.service.token } },
       reload: { mode: 'off' }, nodes: { pairing: { autoApproveLocal: true, sshVerify: false } } },
     agents: { defaults: { workspace, skipBootstrap: true, utilityModel: '' },
-      entries: mode === 'managed' ? { main: {}, research: agentOverride('research'), denied: agentOverride('denied') } : { main: {} } },
+      entries: mode === 'managed'
+        ? { main: { default: true }, research: agentOverride('research'), denied: agentOverride('denied') }
+        : { main: {} } },
     plugins: { enabled: false }, browser: { enabled: false }, cron: { enabled: false },
     discovery: { mdns: { mode: 'off' } }, models: { catalogRefresh: { enabled: false } },
     skills: { load: { watch: false } }, telemetry: { enabled: false },
@@ -136,12 +151,23 @@ try {
     cwd: scratch, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, NODE_OPTIONS: '--import ' + preload, GH_TOKEN: fixtureIdentities.ambient.token },
   });
-  gateway.on('error', () => { childError = true; });
+  gatewayDrained = new Promise(resolve => gateway.once('close', resolve));
+  spawnStatus = 'pending';
+  gateway.once('spawn', () => { spawnStatus = 'spawned'; });
+  gateway.on('error', error => {
+    childError = true;
+    spawnStatus = error?.code === 'ENOENT' ? 'missing-executable'
+      : error?.code === 'EACCES' || error?.code === 'EPERM' ? 'permission-denied' : 'spawn-error';
+  });
   for (const stream of [gateway.stdout, gateway.stderr]) {
     let receiptTail = '';
     stream.on('data', bytes => {
       receiptTail = (receiptTail + bytes.toString('utf8')).slice(-3000);
       blockedAttempt ||= receiptTail.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED');
+      if (stage !== 'start owned packaged Gateway') return;
+      for (const [label, pattern] of startupPatterns) {
+        if (pattern.test(receiptTail)) startupTags.add(label);
+      }
     });
   }
   const deadline = Date.now() + 95_000;
@@ -223,8 +249,12 @@ try {
     configuredRemoteOverLoopback: true, verifiedPackageFiles: Object.keys(packageFiles).length,
     transportRequests: (await traces()).length, actualExternalNetwork: false, tokenInRpcOutput: false });
 } catch (error) {
+  if (gatewayDrained && !running()) await Promise.race([gatewayDrained, delay(650)]);
+  const gatewayExit = !gateway ? 'not-started' : gateway.signalCode ? 'signaled'
+    : gateway.exitCode === null ? 'running' : gateway.exitCode === 0 ? 'zero' : 'nonzero';
   mark('github preview fixture failed', { stage, blockedAttempt,
-    gatewayRefused: typeof error?.gatewayCode === 'string', assertion: error?.name === 'AssertionError' });
+    gatewayRefused: typeof error?.gatewayCode === 'string', assertion: error?.name === 'AssertionError',
+    spawnStatus, gatewayExit, startupTags: [...startupTags].sort() });
   process.exitCode = 1;
 } finally {
   if (running()) {
