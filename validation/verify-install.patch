@@ -1,0 +1,41 @@
+--- a/chainchat-installer/verify-install.py
++++ b/chainchat-installer/verify-install.py
+@@ -42,6 +42,28 @@
+     return ["/bin/sh", str(stage / "Install ChainChat.sh")]
+ 
+ 
++def retire_acceptance_gateway(launcher, root, release, child):
++    pid = child.pid
++    # A fresh Gateway can answer readiness while startup still holds work.
++    # The stock suspension coordinator advertises a 20-second busy retry.
++    for delay in (20, 20, 0):
++        if child.pid != pid or child.poll() is not None or launcher.selected_release(root) != release:
++            raise RuntimeError("The acceptance Gateway changed before its handoff.")
++        handoff = launcher.retire_owned_gateway(root, release, child)
++        status = handoff.get("status")
++        if status == "committed":
++            if (handoff.get("pid") != pid or child.poll() != 0 or
++                    launcher.selected_release(root) != release):
++                raise RuntimeError("The committed acceptance handoff did not match the owned process.")
++            return
++        reason = handoff.get("reason")
++        if status != "busy" or reason not in {"active-work", "gateway-draining"}:
++            raise RuntimeError("The acceptance Gateway returned an unconfirmed handoff.")
++        if not delay:
++            raise RuntimeError(f"The acceptance Gateway stayed busy through three handoff attempts ({reason}).")
++        time.sleep(delay)
++
++
+ def launch_owned_gateway(launcher, root, release, logs):
+     state, env, cli = launcher.native_environment(root, release)
+     env["OPENCLAW_NO_RESPAWN"] = "1"
+@@ -67,8 +89,7 @@
+             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+             with opener.open(f"http://127.0.0.1:{port}/", timeout=15) as result:
+                 assert result.status == 200 and b"<openclaw-app" in result.read().lower()
+-            handoff = launcher.retire_owned_gateway(root, release, child)
+-            assert handoff["status"] == "committed"
++            retire_acceptance_gateway(launcher, root, release, child)
+         finally:
+             if child.poll() is None:
+                 child.terminate()
