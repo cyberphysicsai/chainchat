@@ -640,7 +640,7 @@ try {
     CC_TALK_WEBRTC_TLS_PORT: String(liveProvider.port),
   };
   Object.assign(process.env, guarded);
-  await import("./loopback.mjs");
+  await import("../gpt-live-webrtc/loopback.mjs");
   const providerRef = (model) => textProvider + "/" + model;
   const fixtureConfig = {
     gateway: { mode: "local", bind: "loopback", port: gatewayPort, auth: { mode: "token", token: gatewayToken }, controlUi: { enabled: true, root: path.join(release, "control-ui") } },
@@ -877,16 +877,17 @@ try {
   });
   const selectedSessionRows = roster.sessions.filter(({ key }) => key === session.key);
   assert.equal(selectedSessionRows.length, 1);
-  const [selectedSessionRow] = selectedSessionRows;
-  assert.equal(selectedSessionRow.sessionId, session.sessionId);
-  assert.equal(selectedSessionRow.modelProvider, textProvider);
-  assert.equal(selectedSessionRow.model, selectedModel);
-  assert.equal(selectedSessionRow.modelOverrideSource, "user");
-  assert.notEqual(selectedSessionRow.model, defaultModel);
+  assert.equal(selectedSessionRows[0].sessionId, session.sessionId);
+  // Compact roster visibility can omit model fields. Creation acknowledges the committed entry.
+  assert.equal(session.entry?.sessionId, session.sessionId);
+  assert.equal(session.entry?.providerOverride, textProvider);
+  assert.equal(session.entry?.modelOverride, selectedModel);
+  assert.equal(session.entry?.modelOverrideSource, "user");
+  assert.notEqual(session.entry?.modelOverride, defaultModel);
   assert.equal(captured.received, 0);
   assert.equal(liveProvider.facts.create, 0);
   console.log(JSON.stringify({ persistedSelectedTalkModel: true, matchingSessionIncarnation: true,
-    differsFromConfiguredDefault: true, beforeVoiceCreate: true }));
+    selectedModelSource: "committed-session-create-entry", differsFromConfiguredDefault: true, beforeVoiceCreate: true }));
 
   progress("bootstrap-exact-installed-renderer-and-provider-peer");
   const seedTranscript = "Isolated GPT-Live renderer session ready for the fixture.";

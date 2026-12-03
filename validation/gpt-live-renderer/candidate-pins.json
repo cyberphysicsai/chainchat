@@ -9,7 +9,7 @@
   "playwrightSha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd",
   "chromeSha256": "7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9",
   "fixtureFiles": {
-    "gpt-live-renderer/fixture.mjs": "926de2f164410ec71879c79ecb98e21fe2dda5a5110e6be18ee8ef34d4d787d2",
+    "gpt-live-renderer/fixture.mjs": "5c9f1808cdbc7282e9e0a17e4f2d2d16f1e21524a484d1978789f2bc1fb19418",
     "gpt-live-renderer/renderer-caller.mjs": "897499d83b007bd0e7e9432912117650251c0e89b8d967ed67e96efb10ac0658",
     "gpt-live-renderer/renderer-provider.mjs": "1cf16a956f50b42a3e0cc69733fe586ffa50cbba2fc3f8017c5032771fb52e0a",
     "gpt-live-renderer/make-certificate.py": "3323dee84df42c604d8543d8c58ba6560d522ea4b37fa0630c8bed70449dc626",
