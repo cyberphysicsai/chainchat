@@ -1,0 +1,93 @@
+diff --git a/ui/src/e2e/model-providers-layout.e2e.test.ts b/ui/src/e2e/model-providers-layout.e2e.test.ts
+index 91e357be495af92acd155f48a3f7310bc2dd08c8..9e1d834068f81f78fd4b7b75a236c6db6a5b6156 100644
+--- a/ui/src/e2e/model-providers-layout.e2e.test.ts
++++ b/ui/src/e2e/model-providers-layout.e2e.test.ts
+@@ -116,12 +116,15 @@ suite.define(() => {
+           const beforeDiscovery = await primary.boundingBox();
+           await primary.click();
+           await page.locator('.model-providers__defaults [role="listbox"]').first().waitFor();
+-          await gateway.setMethodResponse("models.list", {
++          const publishedCatalog = {
+             ...catalog,
+             models: [
+               ...models,
+               { id: "published", name: "Published model", provider: "openai", available: true },
+             ],
++          };
++          await gateway.setMethodResponse("models.list", {
++            ...publishedCatalog,
+             pendingProviders: ["openai"],
+           });
+           await gateway.emitGatewayEvent("chat.metadata.changed", {});
+@@ -130,8 +133,15 @@ suite.define(() => {
+             .first()
+             .waitFor();
+           const progress = page.locator('.model-providers__catalog-progress[role="status"]');
+-          expect(await progress.count()).toBe(0);
++          await progress.waitFor();
++          expect(await progress.textContent()).toBe("Checking models…");
+           expect(await primary.boundingBox()).toEqual(beforeDiscovery);
++          await gateway.setMethodResponse("models.list", {
++            ...publishedCatalog,
++            pendingProviders: [],
++          });
++          await gateway.emitGatewayEvent("chat.metadata.changed", {});
++          await progress.waitFor({ state: "hidden" });
+           await page.keyboard.press("Escape");
+         },
+       );
+diff --git a/ui/src/i18n/locales/en-settings.ts b/ui/src/i18n/locales/en-settings.ts
+index 2dd57cf0326ca9c20530fded6f35fa07a1c97b58..cb3413d4f0a6a210416ae1b3af3a409d6deea6ea 100644
+--- a/ui/src/i18n/locales/en-settings.ts
++++ b/ui/src/i18n/locales/en-settings.ts
+@@ -1313,6 +1313,7 @@ const enSettings = {
+       moreFallbacks: "{count} more fallbacks after this one",
+       selectModel: "Select a model",
+       discoveringMore: "Looking for more models in the background…",
++      checkingModels: "Checking models…",
+       savedDiscoveringMore: "Saved. Looking for more models in the background…",
+       discoverFailed: "Couldn’t load more models. Try again.",
+       discoverFailedFor: "Couldn’t load models from {providers}. Try again.",
+diff --git a/ui/src/pages/model-providers/default-models-view.tsx b/ui/src/pages/model-providers/default-models-view.tsx
+index 27069281a0c68e7a45ca120cd7fbdd1ca3ce6b02..520abfe4b75d5581756a191d908c3ac3b45918d7 100644
+--- a/ui/src/pages/model-providers/default-models-view.tsx
++++ b/ui/src/pages/model-providers/default-models-view.tsx
+@@ -1,5 +1,5 @@
+ import type { JSX } from "@solidjs/web";
+-import { createMemo, Errored, For, isPending, latest, Loading } from "solid-js";
++import { createMemo, Errored, For, isPending, latest, Loading, Show } from "solid-js";
+ import { splitTrailingAuthProfile } from "../../../../src/agents/model-ref-profile.js";
+ import { dedupeByKey } from "../../../../src/shared/dedupe-by-key.js";
+ import { formatFastModeValue } from "../../../../src/shared/fast-mode.js";
+@@ -56,6 +56,7 @@ export type DefaultModelsViewProps = {
+   fastModeOverridden: boolean;
+   loading?: boolean;
+   catalogDiscovering?: boolean;
++  pendingProviderDiscovery?: boolean;
+   catalogReceipt?: ModelProviderCatalogReceipt | null;
+   /** Retryable discovery error from the current catalog publication or explicit Retry. */
+   catalogDiscoveryError?: string | null;
+@@ -229,6 +230,11 @@ function CatalogProgress(props: DefaultModelsViewProps): JSX.Element {
+   });
+   return (
+     <div class="model-providers__catalog-feedback">
++      <Show when={props.pendingProviderDiscovery && !error()}>
++        <div class="model-providers__catalog-progress" role="status">
++          {t("modelProviders.defaults.checkingModels")}
++        </div>
++      </Show>
+       <Errored
+         fallback={(failure, reset) => {
+           const retry = () => {
+diff --git a/ui/src/pages/model-providers/model-providers-controller.ts b/ui/src/pages/model-providers/model-providers-controller.ts
+index d1d679846a6483c6fd3c609d5e59ec01eef2beff..c870e29535c303e1ab6292b93dfccd0b35a03cc6 100644
+--- a/ui/src/pages/model-providers/model-providers-controller.ts
++++ b/ui/src/pages/model-providers/model-providers-controller.ts
+@@ -657,6 +657,7 @@ export function createModelProviders(
+       ...values,
+       catalogReceipt: core.catalogReceipt,
+       catalogDiscovering: core.catalogLoading || Boolean(catalog?.pendingProviders?.length),
++      pendingProviderDiscovery: Boolean(catalog?.pendingProviders?.length),
+       catalogDiscoveryError: core.catalogLoading ? null : (core.catalogError ?? data.catalogError),
+       configBusy: modelProviderConfigBusy(context),
+       canViewProfiles: profilesVisible,

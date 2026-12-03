@@ -80,7 +80,7 @@ try {
     assets: Object.keys(files).length, manifestSha256, buildId: build.buildId }));
 
   const results = {};
-  const scenarios = ['checkout-links'];
+  const scenarios = ['model-discovery-publication'];
   for (const scenario of scenarios) {
     const scratch = path.join(home, 'cc-ui-' + randomUUID());
     await fs.mkdir(scratch);
@@ -93,19 +93,7 @@ try {
   assert.equal(sha(await fs.readFile(manifestFile)), manifestSha256);
   assert.deepEqual(await hashUi(ui, {}), files);
   console.log(JSON.stringify({ candidateBrowserFixtures: results, source: pin.source, manifestSha256 }));
-  const testHome = path.join(home, 'gateway-' + randomUUID());
-  await fs.mkdir(testHome);
-  const testEnv = { ...env, NODE_ENV: 'test' };
-  for (const key of homeKeys) testEnv[key] = testHome;
-  const vitest = path.join(source, 'node_modules/vitest/vitest.mjs');
-  const unit = run([
-    '--max-old-space-size=2000', vitest, 'run', '--config', 'test/vitest/vitest.ui.config.ts',
-    '--maxWorkers=1', '--no-passWithNoTests', 'ui/src/pages/chat/chat-session-rail.test.ts',
-    '-t', 'uses the selected checkout',
-  ], source, testEnv, 160_000);
-  console.log(JSON.stringify({ sideChatCheckoutInvalidation: unit, source: pin.source }));
   assert.deepEqual(results, Object.fromEntries(scenarios.map(scenario => [scenario, 0])));
-  assert.equal(unit, 0);
 } finally {
   assert.equal(path.dirname(await fs.realpath(home)), evidence);
   assert.match(path.basename(home), /^cc-followup-home-[a-zA-Z0-9]+$/u);

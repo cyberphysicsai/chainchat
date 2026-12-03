@@ -1,0 +1,26 @@
+{
+  "base": "ef7b6eda21fa6aa47f78bbdbf36938f9817fe1d9",
+  "baseTree": "a80787175837090711418a2bd7889822df00074d",
+  "candidate": "c8fb7d547db1af6a2669e4ff816e52f1915c64d6",
+  "tree": "288a28ae4aac5d093adfe2c16b6ad4350f6774e2",
+  "bundleSha256": "bfc359b8e6c991fd0adb27f64c01b61b9bf2e6e7c6bf436b8a255e3cccb6d24a",
+  "patchSha256": "1871096c2119b53d3529469d4b16bad1ff9176bd0f406fafd8ca2540de592c49",
+  "files": {
+    "ui/src/e2e/model-providers-layout.e2e.test.ts": {
+      "blob": "9e1d834068f81f78fd4b7b75a236c6db6a5b6156",
+      "sha256": "af7a05f8c9c6d5a0ec5267e718bf726fea6ad46e64d68879357e9259f46bfeb6"
+    },
+    "ui/src/i18n/locales/en-settings.ts": {
+      "blob": "cb3413d4f0a6a210416ae1b3af3a409d6deea6ea",
+      "sha256": "7492d786265407cee0f51ddaf8180ba0e2d86b489077a26dc9a4d545914c642c"
+    },
+    "ui/src/pages/model-providers/default-models-view.tsx": {
+      "blob": "520abfe4b75d5581756a191d908c3ac3b45918d7",
+      "sha256": "8ba38fbdb7dea6434b3d568424dd3d9aa7624d08ee41e3412dceb84bc9551a23"
+    },
+    "ui/src/pages/model-providers/model-providers-controller.ts": {
+      "blob": "c870e29535c303e1ab6292b93dfccd0b35a03cc6",
+      "sha256": "7dc3f068f5b5bd9c899fc1e5c784f73188a1b844a5b59c924d86202a065035ce"
+    }
+  }
+}

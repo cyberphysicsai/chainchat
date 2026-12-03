@@ -1,15 +1,15 @@
-name: ChainChat main and Side Chat checkout link qualification
+name: ChainChat Models discovery and retry qualification
 
 on:
   push:
-    branches: [codex-validation-native-side-checkout-ef7b6ed]
+    branches: [codex-validation-native-model-discovery-c8fb7d5]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-side-checkout-ef7b6ed'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-model-discovery-c8fb7d5'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     env:
@@ -47,11 +47,11 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = ef7b6eda21fa6aa47f78bbdbf36938f9817fe1d9
+          test "$(git rev-parse HEAD)" = c8fb7d547db1af6a2669e4ff816e52f1915c64d6
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify settled and retired checkout links in both bundled chat surfaces
+      - name: Verify discovery status, ordered refresh and Retry in bundled Models
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \

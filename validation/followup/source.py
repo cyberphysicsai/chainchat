@@ -18,6 +18,7 @@ LINKS = "83ee78450b9022ecfa7f5a6c26f30d4d3cac18dc"
 LABS = "823e60fcb418a5edbb139d0f3b54ae087a865ac4"
 CHECKOUT_REFRESH = "707c374812113d973a6a60bc1c535aed5e97f196"
 SIDE_CHECKOUT = "ef7b6eda21fa6aa47f78bbdbf36938f9817fe1d9"
+MODEL_DISCOVERY = "c8fb7d547db1af6a2669e4ff816e52f1915c64d6"
 
 
 def file_digest(name):
@@ -33,6 +34,12 @@ def verify_source(checkout, should_import):
     labs = json.loads((HERE / "model-labs-source-scope.json").read_bytes())
     refresh = json.loads((HERE / "checkout-refresh-scope.json").read_bytes())
     side = json.loads((HERE / "checkout-side-scope.json").read_bytes())
+    discovery = json.loads((HERE / "model-discovery-scope.json").read_bytes())
+    assert (discovery["base"], discovery["candidate"], discovery["baseTree"]) == (
+        SIDE_CHECKOUT, MODEL_DISCOVERY, side["tree"],
+    )
+    assert len(discovery["files"]) == 4
+    assert file_digest("model-discovery.patch") == discovery["patchSha256"]
     assert (side["base"], side["candidate"], side["baseTree"]) == (
         CHECKOUT_REFRESH, SIDE_CHECKOUT, refresh["tree"],
     )
@@ -104,8 +111,10 @@ def verify_source(checkout, should_import):
         import_bundle("renderer-707c374.bundle", refresh["bundleSha256"], LABS, CHECKOUT_REFRESH)
         assert ref("HEAD^{tree}") == refresh["tree"]
         import_bundle("renderer-ef7b6ed.bundle", side["bundleSha256"], CHECKOUT_REFRESH, SIDE_CHECKOUT)
+        assert ref("HEAD^{tree}") == side["tree"]
+        import_bundle("renderer-c8fb7d5.bundle", discovery["bundleSha256"], SIDE_CHECKOUT, MODEL_DISCOVERY)
 
-    assert ref("HEAD") == SIDE_CHECKOUT
+    assert ref("HEAD") == MODEL_DISCOVERY
     assert ref(f"{BASE}^{{tree}}") == prior["baseTree"]
     assert ref(f"{RENDERER}^") == BASE
     assert ref(f"{RENDERER}^{{tree}}") == followup["baseTree"]
@@ -125,8 +134,10 @@ def verify_source(checkout, should_import):
     assert ref(f"{LABS}^{{tree}}") == labs["tree"]
     assert ref(f"{CHECKOUT_REFRESH}^") == LABS
     assert ref(f"{CHECKOUT_REFRESH}^{{tree}}") == refresh["tree"]
-    assert ref("HEAD^") == CHECKOUT_REFRESH
-    assert ref("HEAD^{tree}") == side["tree"]
+    assert ref(f"{SIDE_CHECKOUT}^") == CHECKOUT_REFRESH
+    assert ref(f"{SIDE_CHECKOUT}^{{tree}}") == side["tree"]
+    assert ref("HEAD^") == SIDE_CHECKOUT
+    assert ref("HEAD^{tree}") == discovery["tree"]
     assert ref("HEAD:pnpm-lock.yaml") == prior["lockBlob"]
     assert hashlib.sha256(git("show", "HEAD:pnpm-lock.yaml")).hexdigest() == followup["lockSha256"]
     assert ref("HEAD:extensions/chainchat/skill/proof-of-interaction") == followup["skillTree"]
@@ -140,14 +151,15 @@ def verify_source(checkout, should_import):
         (LINKS, LABS, labs["files"]),
         (LABS, CHECKOUT_REFRESH, refresh["files"]),
         (CHECKOUT_REFRESH, SIDE_CHECKOUT, side["files"]),
+        (SIDE_CHECKOUT, MODEL_DISCOVERY, discovery["files"]),
     ):
         names = git("diff", "--name-only", "--no-renames", "-z", base, candidate).decode("utf-8")
         assert names.split("\0")[:-1] == list(files)
         for name, expected in files.items():
             assert ref(f"{candidate}:{name}") == expected["blob"], name
             assert hashlib.sha256(git("show", f"{candidate}:{name}")).hexdigest() == expected["sha256"], name
-    return {"source": SIDE_CHECKOUT, "tree": side["tree"], "base": CHECKOUT_REFRESH,
-            "lockSha256": followup["lockSha256"], "deltaSha256": side["patchSha256"]}
+    return {"source": MODEL_DISCOVERY, "tree": discovery["tree"], "base": SIDE_CHECKOUT,
+            "lockSha256": followup["lockSha256"], "deltaSha256": discovery["patchSha256"]}
 
 
 if __name__ == "__main__":
