@@ -1,0 +1,290 @@
+name: ChainChat Native 61e1e2f2 integrated desktop qualification
+
+on:
+  push:
+    branches: [codex-validation-native-integrated-61e1e2f2]
+
+permissions:
+  contents: read
+
+env:
+  QUALIFICATION_INSTALLER_VERSION: '2.0.3'
+
+jobs:
+  fork-runtime:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-integrated-61e1e2f2'
+    name: Build the pinned full fork archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the verified fork
+        run: python -B distribution/native-distribution/reconstruct.py openclaw
+      - name: Verify the integrated desktop commit, scope and pinned skill tree
+        shell: bash
+        run: python -B distribution/validation/verify-source.py openclaw
+      - name: Build and pack the full runtime
+        working-directory: openclaw
+        env:
+          OPENCLAW_CONTROL_UI_RELEASE_BUILD: '1'
+          OPENCLAW_PREPACK_PREPARED: '1'
+          OPENCLAW_PREPACK_ALLOW_UNRELEASED_CHANGELOG: '1'
+        run: |
+          set -euo pipefail
+          export GIT_COMMIT="$(git rev-parse HEAD)"
+          commit_date="$(git show -s --format=%cI HEAD)"
+          export OPENCLAW_BUILD_TIMESTAMP="$(node -p 'new Date(process.argv[1]).toISOString()' "$commit_date")"
+          output="$RUNNER_TEMP/openclaw-fork-runtime"
+          mkdir -p "$output"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm build
+          if [[ ! -f dist/control-ui/index.html ]]; then pnpm ui:build; fi
+          pnpm run prepack
+          trap 'pnpm run --if-present postpack' EXIT
+          node --import ./scripts/tsx.mjs scripts/lib/sanitize-bundler-helper-dts-exports.mts dist
+          node --import ./scripts/tsx.mjs scripts/write-package-dist-inventory.ts
+          pnpm pack --config.ignore-scripts=true --config.node-linker=hoisted --pack-destination "$output"
+          test -f "$output/openclaw-2026.11.13.tgz"
+          curl --fail --location --proto '=https' --proto-redir '=https' \
+            --output "$output/openclaw-official.tgz" \
+            https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz
+      - name: Verify candidate archive through the installer admission contract
+        run: python -B distribution/validation/verify-combined-archive.py openclaw "$RUNNER_TEMP/openclaw-fork-runtime"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chainchat-61e1e2f2-fork-runtime
+          path: ${{ runner.temp }}/openclaw-fork-runtime/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  native-acceptance:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-integrated-61e1e2f2'
+    name: Native acceptance (${{ matrix.os }})
+    needs: fork-runtime
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the verified fork
+        run: python -B distribution/native-distribution/reconstruct.py openclaw
+      - name: Use a short owned temporary directory on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $shortTemp = Join-Path $env:RUNNER_TEMP 'ccq'
+          New-Item -ItemType Directory -Force -Path $shortTemp | Out-Null
+          $shortTemp = (Resolve-Path -LiteralPath $shortTemp).Path
+          if ($shortTemp.Length -gt 54) { throw 'The Windows qualification runner needs a shorter temporary root.' }
+          @("TEMP=$shortTemp", "TMP=$shortTemp", "TMPDIR=$shortTemp") | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify the integrated desktop commit, scope and pinned skill tree
+        shell: bash
+        run: python -B distribution/validation/verify-source.py openclaw
+      - name: Run the installer and supervisor source regressions
+        working-directory: openclaw
+        run: python -B -m unittest discover -s chainchat-installer -p "*_test.py" -v
+      - name: Install locked source dependencies
+        working-directory: openclaw
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the combined Gateway source regressions
+        if: runner.os == 'Linux'
+        working-directory: openclaw
+        run: >-
+          node scripts/test-projects.mts --maxWorkers=1
+          src/gateway/server-methods/session-discovery.authority.test.ts
+          src/skills/runtime/discovery.integration.test.ts
+          src/gateway/server-methods/config.cache-recovery.test.ts
+          src/gateway/server-methods/config-write-flow.test.ts
+          extensions/chainchat/src/activation.test.ts
+          extensions/chainchat/src/desktop-updates.test.ts
+      - name: Run the canonical composer unit regression
+        if: runner.os == 'Linux'
+        working-directory: openclaw
+        run: >-
+          node scripts/ui.js test --project unit --maxWorkers 1
+          src/pages/chat/chat-composer-actions.test.ts
+          src/pages/config/updates-page.chainchat.test.tsx
+      - name: Run the desktop feature audit regressions
+        if: runner.os == 'Linux'
+        working-directory: openclaw
+        run: |
+          node scripts/test-projects.mts --maxWorkers=1 \
+            src/cron/service.list-page-sort-guards.test.ts \
+            src/infra/session-cost-usage.test.ts
+          node scripts/ui.js test --project unit --maxWorkers 1 \
+            src/lib/cron/index.test.ts \
+            src/lib/cron/inventory.test.ts \
+            src/lib/cron/read-retirement.test.ts \
+            src/pages/approvals/approvals-page.test.tsx \
+            src/pages/chat/components/chat-transcript-follow-continuity.test.tsx \
+            src/pages/cron/cron-page.native.test.tsx \
+            src/pages/systems/systems-page.test.ts \
+            src/pages/usage/view-details.test.ts
+      - name: Build the exact native runtime and Control UI
+        working-directory: openclaw
+        run: pnpm build:runtime
+      - name: Verify Timechain copy and preservation
+        working-directory: openclaw
+        run: python -B scripts/chainchat-import-timechain.test.py
+      - name: Exercise native Gateway features via fixture providers
+        working-directory: openclaw
+        run: node scripts/chainchat-native-smoke.mjs --features --staged-goal
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: chainchat-61e1e2f2-fork-runtime
+          path: ${{ runner.temp }}/openclaw-fork-runtime
+      - name: Build disposable qualification installers
+        if: runner.os == 'Windows'
+        working-directory: openclaw
+        shell: pwsh
+        run: |
+          $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
+          python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version $env:QUALIFICATION_INSTALLER_VERSION `
+            --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
+            --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
+      - name: Upload installer candidates
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chainchat-61e1e2f2-qualification-installers
+          path: ${{ runner.temp }}/chainchat-release/
+          if-no-files-found: error
+          retention-days: 3
+
+  installer-acceptance:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-integrated-61e1e2f2'
+    name: Installer acceptance (${{ matrix.os }})
+    needs: native-acceptance
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: chainchat-61e1e2f2-qualification-installers
+          path: candidate
+      - name: Reconstruct the verified fork and installer harness
+        run: python -B distribution/native-distribution/reconstruct.py openclaw
+      - name: Use a short owned temporary directory on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $shortTemp = Join-Path $env:RUNNER_TEMP 'ccq'
+          New-Item -ItemType Directory -Force -Path $shortTemp | Out-Null
+          $shortTemp = (Resolve-Path -LiteralPath $shortTemp).Path
+          if ($shortTemp.Length -gt 54) { throw 'The Windows qualification runner needs a shorter temporary root.' }
+          @("TEMP=$shortTemp", "TMP=$shortTemp", "TMPDIR=$shortTemp") | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify the integrated desktop commit, scope and pinned skill tree
+        shell: bash
+        run: python -B distribution/validation/verify-source.py openclaw
+      - name: Install, start the native Gateway and verify preservation after reinstall
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'chainchat-61e1e2f2-runtime-cache'
+          New-Item -ItemType Directory -Path $cache -Force | Out-Null
+          python -B openclaw/chainchat-installer/verify-install.py candidate --cache-dir $cache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Install pinned Playwright dependencies and Chromium
+        working-directory: openclaw
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          if [[ "$RUNNER_OS" = Linux ]]; then
+            pnpm --dir ui exec playwright install --with-deps chromium
+          else
+            pnpm --dir ui exec playwright install chromium
+          fi
+      - name: Exercise the exact installed UI in a temporary profile
+        working-directory: openclaw/ui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lookup = @'
+          const path = require("node:path");
+          const { createRequire } = require("node:module");
+          const pkg = require.resolve("playwright/package.json");
+          const core = path.dirname(createRequire(pkg).resolve("playwright-core/package.json"));
+          const { chromium } = require("playwright");
+          console.log(JSON.stringify({core, executable:chromium.executablePath()}));
+          '@
+          $playwright = node -e $lookup | ConvertFrom-Json
+          $receipts = Join-Path $env:RUNNER_TEMP 'chainchat-61e1e2f2-receipts'
+          $cache = Join-Path $env:RUNNER_TEMP 'chainchat-61e1e2f2-runtime-cache'
+          New-Item -ItemType Directory -Path $receipts -Force | Out-Null
+          python -B ../../distribution/validation/run-installed-browser-regressions.py .. ../../candidate $playwright.core $playwright.executable --cache-dir $cache 2>&1 |
+            Tee-Object -FilePath (Join-Path $receipts 'installed-browser-regression.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chainchat-61e1e2f2-${{ matrix.os }}-browser-receipts
+          path: ${{ runner.temp }}/chainchat-61e1e2f2-receipts
+          if-no-files-found: warn
+          retention-days: 7
