@@ -123,12 +123,56 @@ FIREWALL_DETAILS = {
     "cleanup-admission", "cleanup-ambiguous", "cleanup-missing-admission", "cleanup-readback",
     "install-collision", "unclassified",
 }
+CIM_ENFORCEMENT_CLASSES = (
+    "Invalid", "Full", "FirewallOffInProfile", "CategoryOff", "DisabledObject", "InactiveProfile",
+    "LocalAddressResolutionEmpty", "RemoteAddressResolutionEmpty", "LocalPortResolutionEmpty",
+    "RemotePortResolutionEmpty", "InterfaceResolutionEmpty", "ApplicationResolutionEmpty",
+    "RemoteMachineEmpty", "RemoteUserEmpty", "LocalGlobalOpenPortsDisallowed",
+    "LocalAuthorizedApplicationsDisallowed", "LocalFirewallRulesDisallowed", "LocalConsecRulesDisallowed",
+    "NotTargetPlatform", "OptimizedOut", "LocalUserEmpty", "TransportMachinesEmpty", "TunnelMachinesEmpty",
+    "TupleResolutionEmpty",
+)
+RULE_CHECK_CLASSES = {
+    "policySource": {"None", "Local", "GroupPolicy", "Dynamic", "Generated", "Hardcoded"},
+    "enabled": {"True", "False"},
+    "profile": {"Any", "Domain", "Private", "Public", "Domain, Private", "Domain, Public",
+                "Private, Public", "Domain, Private, Public"},
+    "primaryStatus": {"Unknown", "OK", "Inactive", "Degraded", "Error"},
+    "edgeTraversal": {"Block", "Allow", "DeferToUser", "DeferToApp"},
+    "enforcement": {*CIM_ENFORCEMENT_CLASSES, "Multiple"},
+}
+
+
+def active_rule_diagnostics(raw):
+    if len(raw) > 1800:
+        return None
+    try:
+        values = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    other_fields = {"direction", "cimEnforcementCodes", "cimEnforcementCapped"}
+    if type(values) is not dict or set(values) != {*RULE_CHECK_CLASSES, *other_fields}:
+        return None
+    if values["direction"] not in ("Inbound", "Outbound") or type(values["cimEnforcementCapped"]) is not bool:
+        return None
+    codes = values.pop("cimEnforcementCodes")
+    if type(codes) is not list or len(codes) > 24 or any(type(code) is not int or
+                                                       not -1 <= code < len(CIM_ENFORCEMENT_CLASSES) for code in codes):
+        return None
+    for field, accepted in RULE_CHECK_CLASSES.items():
+        check = values[field]
+        if (type(check) is not dict or set(check) != {"matched", "enumClass"} or type(check["matched"]) is not bool
+                or type(check["enumClass"]) is not str or check["enumClass"] not in {*accepted, "Missing", "Unrecognized"}):
+            return None
+    values["cimEnforcement"] = [CIM_ENFORCEMENT_CLASSES[code] if code >= 0 else "Unrecognized" for code in codes]
+    return values
 
 
 def firewall_failure(raw, mode):
+    fields = raw.split("|", 5)
     marker = re.fullmatch(
         r"([a-z-]{1,64})\|(parameter-binding|cim|unauthorized|io|script)\|(-?\d{1,10})\|(-?\d{1,3})\|([a-z-]{1,40})",
-        raw,
+        "|".join(fields[:5]),
     )
     if marker:
         stage, kind, hresult, cim_status, detail = marker.groups()
@@ -137,6 +181,9 @@ def firewall_failure(raw, mode):
             failure.firewall_diagnostics = {
                 "kind": kind, "hresult": int(hresult), "cimStatus": int(cim_status), "detail": detail,
             }
+            if detail == "active-enforcement" and len(fields) == 6:
+                if rule := active_rule_diagnostics(fields[5]):
+                    failure.firewall_diagnostics["ruleChecks"] = rule
             return failure
     return CheckFailed(f"firewall-{mode.lower()}-unconfirmed")
 

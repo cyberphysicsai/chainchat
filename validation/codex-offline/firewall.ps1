@@ -9,6 +9,16 @@ $ErrorActionPreference = 'Stop'
 $prefix = "ChainChat.CodexCatalog.$RunNonce"
 $owner = "ChainChat hosted Codex catalog $RunNonce"
 $directions = @('Inbound', 'Outbound')
+$activeRuleFacts = $null
+$enforcementClasses = @(
+    'Invalid', 'Full', 'FirewallOffInProfile', 'CategoryOff', 'DisabledObject', 'InactiveProfile',
+    'LocalAddressResolutionEmpty', 'RemoteAddressResolutionEmpty', 'LocalPortResolutionEmpty',
+    'RemotePortResolutionEmpty', 'InterfaceResolutionEmpty', 'ApplicationResolutionEmpty',
+    'RemoteMachineEmpty', 'RemoteUserEmpty', 'LocalGlobalOpenPortsDisallowed',
+    'LocalAuthorizedApplicationsDisallowed', 'LocalFirewallRulesDisallowed', 'LocalConsecRulesDisallowed',
+    'NotTargetPlatform', 'OptimizedOut', 'LocalUserEmpty', 'TransportMachinesEmpty', 'TunnelMachinesEmpty',
+    'TupleResolutionEmpty'
+)
 
 function Assert-ScratchProgram {
     if ($Binary -notmatch '^[A-Z]:\\' -or $Binary -match '[*?%]') { throw 'path-shape' }
@@ -58,15 +68,57 @@ function Assert-OwnedRule($Rule, [string]$Direction) {
     }
 }
 
+function Get-EnumClass($Value, [string[]]$Allowed) {
+    $text = [string]$Value
+    if (-not $text) { return 'Missing' }
+    foreach ($item in $Allowed) {
+        if ($text -ieq $item) { return $item }
+    }
+    return 'Unrecognized'
+}
+
+function Get-ActiveRuleFacts($Rule, [string]$Direction) {
+    $source = [string]$Rule.PolicyStoreSourceType
+    $enabled = [string]$Rule.Enabled
+    $profile = [string]$Rule.Profile
+    $health = [string]$Rule.PrimaryStatus
+    $edge = [string]$Rule.EdgeTraversalPolicy
+    $formatted = @($Rule.EnforcementStatus | Where-Object { $null -ne $_ })
+    $formattedClass = if ($formatted.Count -gt 1) { 'Multiple' } else {
+        Get-EnumClass ($formatted -join ',') $enforcementClasses
+    }
+    # The stock PowerShell property formats the documented UInt16[] field for display.
+    $raw = @()
+    if ($Rule -is [Microsoft.Management.Infrastructure.CimInstance]) {
+        $raw = @($Rule.PSBase.CimInstanceProperties['EnforcementStatus'].Value | Where-Object { $null -ne $_ })
+    }
+    $rawCodes = @($raw | Select-Object -First 24 | ForEach-Object {
+        if ($_ -is [uint16] -and $_ -lt $enforcementClasses.Count) { [int]$_ } else { -1 }
+    })
+    [ordered]@{
+        direction = $Direction
+        policySource = @{ matched = $source -eq 'Local'; enumClass = Get-EnumClass $source @('None', 'Local', 'GroupPolicy', 'Dynamic', 'Generated', 'Hardcoded') }
+        enabled = @{ matched = $enabled -eq 'True'; enumClass = Get-EnumClass $enabled @('True', 'False') }
+        profile = @{ matched = $profile -eq 'Any'; enumClass = Get-EnumClass $profile @('Any', 'Domain', 'Private', 'Public', 'Domain, Private', 'Domain, Public', 'Private, Public', 'Domain, Private, Public') }
+        primaryStatus = @{ matched = $health -eq 'OK'; enumClass = Get-EnumClass $health @('Unknown', 'OK', 'Inactive', 'Degraded', 'Error') }
+        edgeTraversal = @{ matched = $edge -eq 'Block'; enumClass = Get-EnumClass $edge @('Block', 'Allow', 'DeferToUser', 'DeferToApp') }
+        enforcement = @{ matched = ($formatted -join ',') -eq 'Full'; enumClass = $formattedClass }
+        cimEnforcementCodes = $rawCodes
+        cimEnforcementCapped = $raw.Count -gt 24
+    }
+}
+
 function Assert-ActiveRule([string]$Direction) {
     $matches = @(Find-ExactRules 'ActiveStore' "$prefix.$Direction")
     if ($matches.Count -ne 1) { throw 'active-count' }
     $rule = $matches[0]
     Assert-OwnedRule $rule $Direction
-    if ([string]$rule.PolicyStoreSourceType -ne 'Local' -or [string]$rule.Enabled -ne 'True' -or
-        [string]$rule.Profile -ne 'Any' -or [string]$rule.PrimaryStatus -ne 'OK' -or
-        (@($rule.EnforcementStatus) -join ',') -ne 'Full' -or
-        [string]$rule.EdgeTraversalPolicy -ne 'Block') { throw 'active-enforcement' }
+    $facts = Get-ActiveRuleFacts $rule $Direction
+    if (-not ($facts.policySource.matched -and $facts.enabled.matched -and $facts.profile.matched -and
+              $facts.primaryStatus.matched -and $facts.edgeTraversal.matched -and $facts.enforcement.matched)) {
+        $script:activeRuleFacts = $facts
+        throw 'active-enforcement'
+    }
     $address = @($rule | Get-NetFirewallAddressFilter)
     $port = @($rule | Get-NetFirewallPortFilter)
     $adapter = @($rule | Get-NetFirewallInterfaceFilter)
@@ -203,6 +255,10 @@ try {
                                'install-collision')) {
         $detail = $failure.Message
     }
-    [Console]::Out.WriteLine("$stage|${kind}|$($failure.HResult)|$cimStatus|$detail")
+    $line = "$stage|${kind}|$($failure.HResult)|$cimStatus|$detail"
+    if ($detail -ceq 'active-enforcement' -and $null -ne $activeRuleFacts) {
+        $line += '|' + (ConvertTo-Json -InputObject $activeRuleFacts -Compress -Depth 4)
+    }
+    [Console]::Out.WriteLine($line)
     exit 1
 }
