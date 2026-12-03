@@ -24,7 +24,7 @@ def main():
     version = json.loads((distribution / "native-distribution/source.json").read_bytes())
     candidate = output / "openclaw-2026.11.13.tgz"
     reference = output / "openclaw-official.tgz"
-    if source["candidate"] != "b8828b96fb374d7443521f8adfc0cb4df474d115":
+    if source["candidate"] != "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0":
         raise SystemExit("Qualification requires the exact audited desktop source.")
     with tempfile.TemporaryDirectory(prefix="chainchat-combined-archive-check-") as scratch:
         manifest = stage_fork_archive(Path(scratch), candidate, reference, source["candidate"], OFFICIAL)

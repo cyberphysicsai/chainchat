@@ -1,8 +1,8 @@
 {
   "base": "16ad011211f3f058afc3ee740d2606f60cebf378",
-  "candidate": "b8828b96fb374d7443521f8adfc0cb4df474d115",
-  "tree": "74339ac007fd518cc373b8301da520fc1385433f",
-  "bundleSha256": "8ca7a7426d142f69f00951573301214ee398052d4e86f1e94455f1c5e0ee6165",
+  "candidate": "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0",
+  "tree": "8e1f6060ff93f51aeab3937e194869c2836c045b",
+  "bundleSha256": "7c5f8f0e05ece1c2fc51cd4a7cda164a6a99517c0602d4596f654282ba0b65cc",
   "files": {
     "extensions/chainchat/openclaw.plugin.json": {
       "blob": "1a373d9b3ca7f05bdc5238fbe1e7137dfdf40920",
@@ -13,8 +13,8 @@
       "sha256": "517912044842cbd96646e75f12eeaf167862ca8ca4a3e9f80ca233711c44e866"
     },
     "src/agents/harness/chainchat-desktop-policy.test.ts": {
-      "blob": "c12cf66731a0902082fbf2d88ffea930d4227da0",
-      "sha256": "40351e03fbe99009280b4e93d9ea1e15b4e6a4f7e2067578eb1567b951ba0e39"
+      "blob": "7b2ec583d02b167625b648603f5180bb0f9a0b99",
+      "sha256": "ae9fa603a8626bba94e6fecb98003ad104467d1f3f7d5626021cf6e22ebcb936"
     },
     "src/agents/harness/chainchat-desktop-policy.ts": {
       "blob": "c52da7779705518ec2fdf8d51edb6dce5f139312",
@@ -25,8 +25,8 @@
       "sha256": "2b9383e9ed0f32d61422c86d134e29d6c9439a2a885a4cbc1e34b72c654be0c1"
     },
     "src/agents/prepared-model-runtime.plugin-context.ts": {
-      "blob": "3a54948777ab384f01efd0d5048ff70e4eda5f49",
-      "sha256": "613aa8ad1891255d6c76e012d8b7687c521de59c8c035eed377d0b6b62d374d8"
+      "blob": "a1fa7788e5f1721aad7946ee7d47de420959300e",
+      "sha256": "de988cedf4a94424eff9131cb1b27c30dc1e83a8ae26b61a33cdfee7622e9d4b"
     },
     "src/agents/runtime-plugins.ts": {
       "blob": "c5a9782789288b0210e53201f6e61201c1f8c75b",
@@ -37,8 +37,8 @@
       "sha256": "adb119fe1cafc9802591846b27dd494b9b1ee2067f273109fb291b845c2465d1"
     },
     "ui/src/pages/sessions/sessions-page.test.ts": {
-      "blob": "4d5c31c3325e0de04e6fd4839bcc69484de37f47",
-      "sha256": "3ddbc27857e3e9b1300c5e3d857d3650c966f2813732843bd54b2ddb74946a4f"
+      "blob": "d3e895a3aa6e3a593282869f6ac53e250a615fa8",
+      "sha256": "7562f977f6b670ea66631b89525449cc8fbc92407b445de8b62731c5566c3aea"
     }
   }
 }
