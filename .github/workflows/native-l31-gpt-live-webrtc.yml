@@ -1,0 +1,135 @@
+name: ChainChat Windows 33c4a14 installed GPT-Live WebRTC
+
+on:
+  push:
+    branches: [codex-validation-native-l31-gpt-live-webrtc-33c4a14]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-gpt-live-webrtc:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-33c4a14'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Isolate the pinned browser cache
+        shell: pwsh
+        run: "Add-Content -LiteralPath $env:GITHUB_ENV -Value ('PLAYWRIGHT_BROWSERS_PATH=' + (Join-Path $env:RUNNER_TEMP 'cc-gpt-live-chromium'))"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: distribution
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the locked browser toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          cd openclaw
+          test "$(git rev-parse HEAD)" = 61e1e2f259fd7c00ff0bb1c0f7040308303f6b52
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir ui exec playwright install --no-shell chromium
+      - name: Admit the exact Windows qualification artifact
+        working-directory: distribution
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15756449616 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($metadata.name -cne 'chainchat-poi-thread-33c4a14-windows-qualification-installer' -or
+              $metadata.digest -cne 'sha256:2d4feb4c8868fd03aa32cb7171834d6b34ae30290d1c18d1f8cf1eef7004aae6' -or $metadata.expired -ne $false -or
+              $metadata.workflow_run.head_branch -cne 'codex-validation-native-poi-thread-package' -or
+              $metadata.workflow_run.id -ne 47165500997 -or
+              $metadata.workflow_run.head_sha -cne 'd2436545cb9349d58be31f13c2f9183dc1b674f3') {
+            throw 'The Windows build does not match the reviewed installer artifact.'
+          }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: chainchat-poi-thread-33c4a14-windows-qualification-installer
+          path: ${{ runner.temp }}/cc-l31-assets
+          github-token: ${{ github.token }}
+          repository: cyberphysicsai/chainchat
+          run-id: '47165500997'
+      - name: Verify the executable and install in scratch without launching
+        id: install
+        shell: pwsh
+        working-directory: distribution
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $temp = Join-Path $env:RUNNER_TEMP 'cc-l31-temp'
+          $assets = Join-Path $env:RUNNER_TEMP 'cc-l31-assets'
+          $cache = Join-Path $env:RUNNER_TEMP 'cc-l31-cache'
+          $root = Join-Path $env:RUNNER_TEMP 'cc-l31-install'
+          if ((Test-Path -LiteralPath $temp) -or (Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $cache)) {
+            throw 'The qualification requires fresh install paths.'
+          }
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          if ((Resolve-Path -LiteralPath $temp).Path.Length -gt 54) { throw 'Runner temporary path is too long for Setup.' }
+          $setup = Join-Path $assets 'CypherTempre-ChainChat-Setup-2.0.3-windows-x64.exe'
+          $pinSource = './validation/talk-relay/hosted/verified-runtime.json'
+          $pins = Get-Content -LiteralPath $pinSource -Raw | ConvertFrom-Json
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pins.installerSha256) {
+            throw 'The isolated Setup did not match the independently verified executable.'
+          }
+          Copy-Item -LiteralPath $pinSource -Destination (Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json')
+          $env:TEMP = $env:TMP = $env:TMPDIR = $temp
+          & $setup --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $setup --quiet --no-launch --install-root $root --cache-dir $cache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify installed GPT-Live WebRTC and Gateway steering
+        id: browser
+        working-directory: openclaw/ui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lookup = @'
+          const path = require('node:path');
+          const { createRequire } = require('node:module');
+          const playwright = require.resolve('playwright/package.json');
+          console.log(path.join(path.dirname(createRequire(playwright).resolve('playwright-core/package.json')), 'index.mjs'));
+          '@
+          $entry = node -e $lookup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $chrome = Join-Path $env:PLAYWRIGHT_BROWSERS_PATH 'chromium-1248/chrome-win64/chrome.exe'
+          $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
+          $fixtureArgs = @{
+            Release = $release
+            PlaywrightEntry = $entry
+            Chrome = $chrome
+            JobMonitor = '../../distribution/validation/monitor_windows_build.py'
+            RuntimePins = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
+            RuntimePinsSha256 = 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d'
+          }
+          & ../../distribution/validation/gpt-live-webrtc/qualify.ps1 @fixtureArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && steps.browser.outputs.webrtc_receipts != '' }}
+        with:
+          name: chainchat-33c4a14-windows-gpt-live-webrtc-receipts
+          path: ${{ steps.browser.outputs.webrtc_receipts }}
+          if-no-files-found: error
+          retention-days: 7
