@@ -1,0 +1,102 @@
+name: ChainChat 16ad011 Advisor packaged Windows acceptance
+
+on:
+  push:
+    branches: [codex-validation-native-advisor-durable-acceptance]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  advisor:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable-acceptance'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify the exact source, tree, lock and reviewed Advisor delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          echo 'eee14728c007338759bdcb1214624d4246d6b39cfa45a449c5639ffad30bd2b7  distribution/validation/advisor-durable/candidate.bundle' | sha256sum --check --strict
+          python -I -B distribution/native-distribution/reconstruct.py openclaw
+          python -I -B distribution/validation/followup/source.py --import openclaw
+          python -I -B distribution/validation/advisor-durable/source.py openclaw
+          test "$(git -C openclaw rev-parse HEAD)" = 16ad011211f3f058afc3ee740d2606f60cebf378
+          test "$(git -C openclaw rev-parse 'HEAD^{tree}')" = db7da1c3dd5b07479b31a34e7659d5d73b9dc13f
+      - name: Retrieve the verified Windows installer from the exact build run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repository = 'repos/cyberphysicsai/chainchat'
+          $repositoryId = 1450729874
+          $runId = 47156472256
+          $buildHead = 'b08b1f093417b6c818c66f5d62fa1d410201d589'
+          $artifactName = 'chainchat-advisor-durable-16ad011-windows-qualification-installer'
+          $run = gh api "$repository/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($run.id -ne $runId -or $run.head_sha -cne $buildHead -or
+              $run.head_branch -cne 'codex-validation-native-advisor-durable-package' -or
+              $run.path -cne '.github/workflows/native-advisor-durable-package.yml' -or $run.run_attempt -ne 1 -or
+              $run.repository.id -ne $repositoryId -or $run.head_repository.id -ne $repositoryId -or
+              $run.event -cne 'push' -or $run.status -cne 'completed' -or $run.conclusion -cne 'success') {
+            throw 'The pinned package build has not succeeded'
+          }
+          $response = gh api "$repository/actions/runs/$runId/artifacts" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $matching = @($response.artifacts | Where-Object { $_.name -ceq $artifactName })
+          if ($matching.Count -ne 1) { throw 'Expected exactly one Windows qualification artifact' }
+          $artifact = $matching[0]
+          if ($artifact.expired -ne $false -or $artifact.workflow_run.id -ne $runId -or
+              $artifact.workflow_run.repository_id -ne $repositoryId -or $artifact.workflow_run.head_repository_id -ne $repositoryId -or
+              $artifact.workflow_run.head_sha -cne $buildHead -or $artifact.id -lt 1 -or
+              $artifact.size_in_bytes -lt 1 -or $artifact.size_in_bytes -gt 272629760 -or
+              $artifact.digest -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Windows artifact metadata differs from the pinned build' }
+          $zip = Join-Path $env:RUNNER_TEMP 'cc-advisor-16ad011.zip'
+          $metadata = $zip + '.json'
+          if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $metadata)) { throw 'Artifact paths must be fresh' }
+          $endpoint = "$repository/actions/artifacts/$($artifact.id)/zip"
+          ("header = " + [char]34 + "Authorization: Bearer $env:GH_TOKEN" + [char]34) |
+            curl.exe --disable --config - --silent --show-error --fail --location --max-time 240 --max-filesize $artifact.size_in_bytes --proto '=https' --proto-redir '=https' --output $zip "https://api.github.com/$endpoint"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [ordered]@{ id = $artifact.id; name = $artifactName; size = $artifact.size_in_bytes;
+                      digest = $artifact.digest; run = $runId; head = $buildHead } |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $metadata -Encoding utf8NoBOM
+      - name: Attest the executable, embedded fork and exact installed Advisor runtime
+        id: admit
+        shell: pwsh
+        run: |
+          python -I -B distribution/validation/advisor-gateway/admit-install.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify live steering, durable result evidence and one-use late advice
+        id: advisor
+        shell: pwsh
+        env:
+          ADVISOR_PINS_SHA256: ${{ steps.admit.outputs.pins_sha256 }}
+        run: |
+          $release = Join-Path $env:RUNNER_TEMP 'cc-advisor-16ad011-package/native/releases/2.0.3'
+          ./distribution/validation/advisor-gateway/run.ps1 -Release $release -JobMonitor ./distribution/validation/monitor_windows_build.py -PinsSha256 $env:ADVISOR_PINS_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && steps.advisor.outputs.l70_receipts != '' }}
+        with:
+          name: chainchat-16ad011-windows-advisor-gateway-receipts
+          path: ${{ steps.advisor.outputs.l70_receipts }}
+          if-no-files-found: error
+          retention-days: 7
