@@ -83,6 +83,7 @@ let unexpectedBrowserSockets = 0;
 let withheldBrowserProxyRequests = 0;
 let privateCredentialObservedInBrowser = false;
 let rejectedGatewayBoundary = 0;
+let optionalCatalogOffline = 0;
 const gatewayBoundaryDenials = [];
 const gatewayDenialCategories = new Set([
   "denied-broker-listener", "denied-unowned-listener", "denied-broker-client",
@@ -280,7 +281,7 @@ try {
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       /^(?:SystemRoot|WINDIR|COMSPEC|PATHEXT|PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|NO_COLOR|CI|NODE_DISABLE_COMPILE_CACHE)$/iu.test(name))),
-    ...stateEnv, ...guarded, NODE_OPTIONS: "--import=" + new URL("./loopback.mjs", import.meta.url).href,
+    ...stateEnv, ...guarded, NODE_OPTIONS: "--import=" + new URL("./network-gate.mjs", import.meta.url).href,
   };
   Object.assign(process.env, stateEnv);
   stage = "issue the stock one-use handoff before Gateway startup";
@@ -302,7 +303,10 @@ try {
     stream.on("data", (message) => {
       const lines = (pending + message).split(/\r?\n/u);
       pending = lines.pop().slice(-4096);
-      for (const line of lines) inspectGatewayBoundaryDenial(line);
+      for (const line of lines) {
+        if (line === "CC_XAI_OFFICIAL_PLUGIN_CATALOG_OFFLINE") optionalCatalogOffline++;
+        else inspectGatewayBoundaryDenial(line);
+      }
     });
   }
   await waitFor(() => fetch(origin + "/readyz", { redirect: "error", signal: AbortSignal.timeout(500) })
@@ -476,6 +480,7 @@ try {
   assert.equal(blockedBrowserHttp, 0);
   assert.equal(unexpectedBrowserSockets, 0);
   assert.equal(rejectedGatewayBoundary, 0);
+  assert.equal(optionalCatalogOffline, 1, "This isolated run must identify the formerly rejected catalog lookup");
   assert.equal(privateCredentialObservedInBrowser, false, "The browser must never receive the xAI bearer");
   console.log(JSON.stringify({
     exactInstalledXaiVoiceRelay: true, releaseSource: manifest.source, backendOnlyRelaySelected: true,
@@ -484,7 +489,7 @@ try {
     providerPcmReceived: pcmOut.length, browserPlaybackScheduledMuted: true, browserTranscriptRendered: true,
     browserTalkStopped: true, microphoneTracksReleased: true, providerSocketClosed: true,
     modelRequests: httpRequests, pageErrors: browserErrors.length, providerCredentialAbsentFromBrowser: true,
-    withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets, rejectedGatewayBoundary,
+    withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets, rejectedGatewayBoundary, optionalCatalogOffline,
   }));
 } catch (error) {
   console.error("Native browser Talk fixture failed at " + stage + "\n" + redacted((errors[0] ?? error).stack ?? error));
@@ -493,7 +498,7 @@ try {
     browserMethods: calls.map(({ method, ok }) => [method, ok]).slice(0, 30),
     browserEvents: [...new Set(events.map(({ type }) => type))],
     withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets,
-    rejectedGatewayBoundary, gatewayBoundaryDenials, privateCredentialObservedInBrowser,
+    rejectedGatewayBoundary, gatewayBoundaryDenials, optionalCatalogOffline, privateCredentialObservedInBrowser,
     talkCatalog: calls.filter(({ method, ok }) => method === "talk.catalog" && ok).map(({ reply }) => ({
       ready: reply?.realtime?.ready, activeProvider: reply?.realtime?.activeProvider,
       providers: reply?.realtime?.providers?.map(({ id, configured, transports }) => ({ id, configured, transports })),

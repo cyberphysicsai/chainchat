@@ -72,9 +72,12 @@ $node = Join-Path $current 'node/node.exe'
 $python = Join-Path $current 'python/python.exe'
 $scenario = Join-Path $PSScriptRoot 'fixture.mjs'
 $loopback = Join-Path $commonFixture 'loopback.mjs'
-$scenarioSha256 = '79103dbbb7a3a0ad1efd2d02ab56fa952fc59b09620608e2635da05b449e9b88'
+$networkGate = Join-Path $PSScriptRoot 'network-gate.mjs'
+$scenarioSha256 = '42e8855031eb7fcbbff81805c24bd65ea9afd791278cbec9b9810fdffae959f0'
+$networkGateSha256 = 'a6cf8cbbf013a453b4e0e9c722bb1d5a3b815b9becafdfecc517fd41b028ae68'
 Assert-FileDigest $scenario $scenarioSha256
 Assert-FileDigest $loopback $pins.guardSha256
+Assert-FileDigest $networkGate $networkGateSha256
 Assert-FileDigest $monitor $pins.monitorSha256
 Assert-FileDigest $node $runtime.files['node/node.exe']
 Assert-FileDigest $python $runtime.files['python/python.exe']
@@ -90,10 +93,12 @@ $fixture = Join-Path $code 'fixture.mjs'
 Copy-Item -LiteralPath $scenario -Destination $fixture
 Assert-FileDigest $fixture $scenarioSha256
 Copy-Item -LiteralPath $loopback -Destination (Join-Path $code 'loopback.mjs')
+Copy-Item -LiteralPath $networkGate -Destination (Join-Path $code 'network-gate.mjs')
 $copiedRuntimePins = Join-Path $code 'candidate-runtime.json'
 Copy-Item -LiteralPath $runtimePinPath -Destination $copiedRuntimePins
 Assert-FileDigest $copiedRuntimePins $RuntimePinsSha256
 Assert-FileDigest (Join-Path $code 'loopback.mjs') $pins.guardSha256
+Assert-FileDigest (Join-Path $code 'network-gate.mjs') $networkGateSha256
 
 $system = Get-PlainPath $env:SystemRoot
 $environment = @{
@@ -120,6 +125,7 @@ $receipt = Join-Path $report 'qualification.json'
     expectedInstallerSha256 = $runtime.installerSha256
     inspectedDesktopForkSha256 = $runtime.files['openclaw-fork.tgz']
     scenarioSha256 = $scenarioSha256
+    networkGateSha256 = $networkGateSha256
     runtimePinsSha256 = $RuntimePinsSha256
     installedCandidate = $pins.version
     scenario = 'browser-backend-only-xai-relay'
