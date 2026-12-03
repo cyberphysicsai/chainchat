@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { entries, fallback, jobs, legacyBytes, paths, syntheticToken } from './seed.mjs';
 
 const source = '2673e05884b414e26b7fa37e7466c235c3e90192';
@@ -253,22 +253,32 @@ try {
 
   stage = 'stock Doctor commits legacy configuration and Cron state migration';
   await runStock(stockDoctor, 'doctorCompleted');
+  stage = 'read back migrated configuration and archive';
   const firstConfig = await fs.readFile(owned.config);
   const migrated = JSON.parse(firstConfig);
-  assert.equal(Object.hasOwn(migrated.cron, 'webhook'), false);
-  assert.deepEqual(migrated.cron, { enabled: false, webhookToken: syntheticToken });
-  assert.equal(migrated.agents.defaults.workspace, workspace);
-  assert.equal(migrated.agents.defaults.skipBootstrap, true);
-  assert.equal(migrated.gateway.mode, 'local');
-  assert.equal(migrated.gateway.bind, 'loopback');
-  assert.equal(migrated.gateway.port, port);
-  assert.equal(migrated.browser.enabled, false);
-  assert.equal(migrated.plugins.enabled, false);
-  assert.equal(await exists(owned.store), false);
+  const archived = await exists(owned.archive);
+  const checks = {
+    legacyConfigKeyRemoved: Boolean(migrated.cron && !Object.hasOwn(migrated.cron, 'webhook')),
+    remainingCronSettingsPreserved: isDeepStrictEqual(migrated.cron, { enabled: false, webhookToken: syntheticToken }),
+    workspacePreserved: migrated.agents?.defaults?.workspace === workspace,
+    bootstrapSkipped: migrated.agents?.defaults?.skipBootstrap === true,
+    loopbackGatewayPreserved: migrated.gateway?.mode === 'local' && migrated.gateway?.bind === 'loopback' && migrated.gateway?.port === port,
+    browserRemainedDisabled: migrated.browser?.enabled === false,
+    pluginsRemainedDisabled: migrated.plugins?.enabled === false,
+    legacyJobFileRetired: !(await exists(owned.store)),
+    legacyArchivePresent: archived,
+  };
+  report('first-doctor-config-and-file-checks', checks);
+  assert.ok(Object.values(checks).every(Boolean));
   await plain(owned.archive, false, true);
   const firstArchive = await fs.readFile(owned.archive);
   assert.ok(firstArchive.equals(Buffer.from(legacyBytes)));
+
+  stage = 'read back migrated SQLite job rows';
   const firstRows = await stockRows();
+  report('first-doctor-row-counts', { expectedSetupJobs: setupRows.length, readBackJobs: firstRows.length,
+    originalSetupJobPresent: firstRows.some(row => row.job_id === setupRows[0].job_id),
+    allLegacyJobsPresent: jobs.every(job => firstRows.some(row => row.job_id === job.id)) });
   verifyPausedRows(firstRows, setupRows);
   report('first-doctor-durable-readback', { pausedMigrated: 4, stockSetupRows: 1, cronRuns: 0,
     legacyConfigKeyRemoved: true, archiveByteExact: true });
