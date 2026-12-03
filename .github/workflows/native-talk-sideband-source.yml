@@ -52,14 +52,14 @@ jobs:
             --config test/vitest/vitest.extension-provider-openai.config.ts --maxWorkers=1 --no-passWithNoTests \
             extensions/openai/realtime-quicksilver-gateway-bridge.test.ts \
             extensions/openai/realtime-quicksilver-delegation.test.ts
-      - name: Verify Talk authority and permission parity through the Gateway database-worker shard
+      - name: Verify Talk authority and permission parity with prepared native process owners
         working-directory: openclaw
         run: |
           set -euo pipefail
           scratch="$(mktemp -d "$RUNNER_TEMP/cc-talk-authority.XXXXXX")"
           env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
-            node --max-old-space-size=3072 node_modules/vitest/vitest.mjs run \
-            --config test/vitest/vitest.gateway-database-workers.config.ts --maxWorkers=1 --no-passWithNoTests \
+            node --max-old-space-size=3072 scripts/test-projects.mts \
             src/gateway/talk/client-authority.test.ts \
             src/gateway/talk/client-permission-parity.test.ts \
-            src/gateway/talk/client-gateway-control.agent-consult.test.ts
+            src/gateway/talk/client-gateway-control.agent-consult.test.ts \
+            -- --maxWorkers=1 --no-passWithNoTests
