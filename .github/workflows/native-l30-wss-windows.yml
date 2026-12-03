@@ -1,0 +1,74 @@
+name: ChainChat 2.0.2 Windows remote browser GitHub preview qualification
+
+on:
+  push:
+    branches: [codex-validation-native-l30-wss-202]
+
+permissions:
+  contents: read
+
+jobs:
+  installed-remote-browser:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l30-wss-202'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Isolate the pinned browser cache
+        shell: pwsh
+        run: "Add-Content -LiteralPath $env:GITHUB_ENV -Value ('PLAYWRIGHT_BROWSERS_PATH=' + (Join-Path $env:RUNNER_TEMP 'cc-l30-wss-chromium'))"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: distribution
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the locked browser toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          cd openclaw
+          test "$(git rev-parse HEAD)" = 61e1e2f259fd7c00ff0bb1c0f7040308303f6b52
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir ui exec playwright install --no-shell chromium
+      - name: Connect the installed browser to its paired TLS Gateway and verify GitHub previews
+        working-directory: openclaw/ui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lookup = @'
+          const path = require('node:path');
+          const { createRequire } = require('node:module');
+          const playwright = require.resolve('playwright/package.json');
+          console.log(path.join(path.dirname(createRequire(playwright).resolve('playwright-core/package.json')), 'index.mjs'));
+          '@
+          $entry = node -e $lookup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $chrome = Join-Path $env:PLAYWRIGHT_BROWSERS_PATH 'chromium-1248/chrome-win64/chrome.exe'
+          & ../../distribution/validation/l30-wss/run-hosted.ps1 `
+            -PlaywrightEntry $entry -PlaywrightEntrySha256 '3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd' `
+            -Chrome $chrome -ChromeSha256 '7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chainchat-202-windows-l30-remote-browser-receipts
+          path: ${{ runner.temp }}/cc-l30-wss-receipts
+          if-no-files-found: warn
+          retention-days: 7

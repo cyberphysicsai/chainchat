@@ -1,0 +1,2 @@
+monitor_windows_build.py -text
+*.mjs text eol=lf
