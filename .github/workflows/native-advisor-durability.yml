@@ -41,7 +41,7 @@ jobs:
           python -B distribution/validation/followup/source.py --import openclaw
           python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread
           cd openclaw
-          test "$(git rev-parse HEAD)" = b8828b96fb374d7443521f8adfc0cb4df474d115
+          test "$(git rev-parse HEAD)" = 33c4a1428c55337d7f0c06b9eeae8c3cb51113d0
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify scoped runtime admission and uncached Threads navigation
         working-directory: openclaw
