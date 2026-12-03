@@ -19,12 +19,12 @@ def main():
     from build import OFFICIAL
     from fork_runtime import stage_fork_archive
 
-    source = json.loads((Path(__file__).resolve().parent.parent / "managed-titles" / "scope.json").read_bytes())
+    source = json.loads((Path(__file__).resolve().parent.parent / "talk-model-selection" / "scope.json").read_bytes())
     distribution = Path(__file__).resolve().parents[2]
     version = json.loads((distribution / "native-distribution/source.json").read_bytes())
     candidate = output / "openclaw-2026.11.13.tgz"
     reference = output / "openclaw-official.tgz"
-    if source["candidate"] != "67386c09e4f642a2b2951ae8bd061146bfbd69ee":
+    if source["candidate"] != "c42897647f1cc789c0cc0c432d951c29c22bac5a":
         raise SystemExit("Qualification requires the exact audited desktop source.")
     with tempfile.TemporaryDirectory(prefix="chainchat-combined-archive-check-") as scratch:
         manifest = stage_fork_archive(Path(scratch), candidate, reference, source["candidate"], OFFICIAL)

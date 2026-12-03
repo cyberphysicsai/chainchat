@@ -44,8 +44,8 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles
-          test "$(git -C openclaw rev-parse HEAD)" = 67386c09e4f642a2b2951ae8bd061146bfbd69ee
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
+          test "$(git -C openclaw rev-parse HEAD)" = c42897647f1cc789c0cc0c432d951c29c22bac5a
       - name: Build and pack the full runtime
         working-directory: openclaw
         env:
@@ -75,7 +75,7 @@ jobs:
         run: python -B distribution/validation/advisor-durable/verify-combined-archive.py openclaw "$RUNNER_TEMP/openclaw-fork-runtime"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: chainchat-poi-thread-67386c0-fork-runtime
+          name: chainchat-poi-thread-c428976-fork-runtime
           path: ${{ runner.temp }}/openclaw-fork-runtime/
           compression-level: 0
           if-no-files-found: error
@@ -123,8 +123,8 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles
-          test "$(git -C openclaw rev-parse HEAD)" = 67386c09e4f642a2b2951ae8bd061146bfbd69ee
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
+          test "$(git -C openclaw rev-parse HEAD)" = c42897647f1cc789c0cc0c432d951c29c22bac5a
       - name: Install locked source dependencies
         working-directory: openclaw
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -133,7 +133,7 @@ jobs:
         run: pnpm build:runtime
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-poi-thread-67386c0-fork-runtime
+          name: chainchat-poi-thread-c428976-fork-runtime
           path: ${{ runner.temp }}/openclaw-fork-runtime
       - name: Build and self-test the disposable Windows installer
         working-directory: openclaw
@@ -143,7 +143,7 @@ jobs:
           $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
           python -B ../distribution/validation/advisor-durable/verify-combined-archive.py . $archives
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $output = Join-Path $env:RUNNER_TEMP 'chainchat-poi-thread-67386c0-windows'
+          $output = Join-Path $env:RUNNER_TEMP 'chainchat-poi-thread-c428976-windows'
           python -B chainchat-installer/build.py --output-dir $output --version $env:QUALIFICATION_INSTALLER_VERSION --platform windows `
             --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
             --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
@@ -152,7 +152,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: chainchat-poi-thread-67386c0-windows-qualification-installer
-          path: ${{ runner.temp }}/chainchat-poi-thread-67386c0-windows/
+          name: chainchat-poi-thread-c428976-windows-qualification-installer
+          path: ${{ runner.temp }}/chainchat-poi-thread-c428976-windows/
           if-no-files-found: error
           retention-days: 3
