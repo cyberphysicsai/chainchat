@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+from threading import Event, Thread
 from time import monotonic, sleep
 
 import msvcrt
@@ -63,6 +64,10 @@ class JobProcessIds(c.Structure):
     _fields_ = [("assigned", w.DWORD), ("count", w.DWORD), ("pids", SIZE * 16)]
 
 
+class JobCompletionPort(c.Structure):
+    _fields_ = [("key", P), ("port", w.HANDLE)]
+
+
 open_process = bind(kernel, "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 open_token = bind(advapi, "OpenProcessToken", w.BOOL, w.HANDLE, w.DWORD, c.POINTER(w.HANDLE))
 token_info = bind(advapi, "GetTokenInformation", w.BOOL, w.HANDLE, c.c_int, P, w.DWORD, c.POINTER(w.DWORD))
@@ -86,6 +91,10 @@ exit_code = bind(kernel, "GetExitCodeProcess", w.BOOL, w.HANDLE, c.POINTER(w.DWO
 system_directory = bind(kernel, "GetSystemDirectoryW", w.UINT, w.LPWSTR, w.UINT)
 open_file = bind(kernel, "CreateFileW", w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, P,
                  w.DWORD, w.DWORD, w.HANDLE)
+create_completion_port = bind(kernel, "CreateIoCompletionPort", w.HANDLE, w.HANDLE, w.HANDLE, SIZE, w.DWORD)
+read_completion_port = bind(kernel, "GetQueuedCompletionStatus", w.BOOL, w.HANDLE, c.POINTER(w.DWORD),
+                            c.POINTER(SIZE), c.POINTER(P), w.DWORD)
+post_completion_port = bind(kernel, "PostQueuedCompletionStatus", w.BOOL, w.HANDLE, w.DWORD, SIZE, P)
 
 
 def require(condition, stage):
@@ -187,7 +196,7 @@ def verify_process(process, binary, job):
         close_handle(token)
 
 
-def classify_owned_image(job, pid, node, codex, system):
+def classify_owned_image(job, pid, node, codex, system, *, birth=False):
     # Only diagnostic and only called for IDs returned by the private Job query.
     handle = open_process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
@@ -195,10 +204,11 @@ def classify_owned_image(job, pid, node, codex, system):
     try:
         code = w.DWORD()
         member = w.BOOL()
-        if exit_code(handle, c.byref(code)) and code.value != 259:  # STILL_ACTIVE
+        exited = exit_code(handle, c.byref(code)) and code.value != 259  # STILL_ACTIVE
+        if exited and not birth:
             return "exited"
         if not in_job(handle, job, c.byref(member)) or not member.value:
-            return "unclassified"
+            return "exited" if exited else "unclassified"
         size = w.DWORD(32768)
         image = c.create_unicode_buffer(size.value)
         if not process_image(handle, 0, image, c.byref(size)):
@@ -212,6 +222,12 @@ def classify_owned_image(job, pid, node, codex, system):
             return "system32-conhost"
         if path == os.path.join(system, "system32", "openconsole.exe"):
             return "system32-openconsole"
+        if birth:
+            for relative, kind in (("cmd.exe", "system32-cmd"), ("where.exe", "system32-where"),
+                                   ("whoami.exe", "system32-whoami"), ("reg.exe", "system32-reg"),
+                                   (os.path.join("windowspowershell", "v1.0", "powershell.exe"), "system32-powershell")):
+                if path == os.path.join(system, "system32", relative):
+                    return kind
         if path.startswith(system + os.sep):
             return "system-other"
         return "unclassified"
@@ -219,11 +235,67 @@ def classify_owned_image(job, pid, node, codex, system):
         close_handle(handle)
 
 
+class JobProcessEvents:
+    """Best-effort birth/exit evidence scoped to the fixture's private Job."""
+
+    def __init__(self, job, observations):
+        self.job, self.observations = job, observations
+        self.birth_kinds, self.exit_kinds, self.active = {}, {}, {}
+        self.errors = 0
+        self.shutdown = Event()
+        self.port = create_completion_port(INVALID_HANDLE, None, 0, 1)
+        self.thread = None
+        if self.port:
+            association = JobCompletionPort(1, self.port)
+            if set_job(job, 7, c.byref(association), c.sizeof(association)):
+                self.thread = Thread(target=self.poll, daemon=True, name="owned-job-process-notices")
+                self.thread.start()
+
+    def poll(self):
+        while not self.shutdown.is_set():
+            message, key, payload = w.DWORD(), SIZE(), P()
+            if not read_completion_port(self.port, c.byref(message), c.byref(key), c.byref(payload), 50):
+                if c.get_last_error() != 258:
+                    self.errors += 1
+                    return
+                continue
+            if key.value == 2 and message.value == 0 and payload.value is None:
+                return
+            pid = payload.value
+            if key.value != 1 or not pid or pid >= 2**32:
+                continue
+            if message.value == 6:  # JOB_OBJECT_MSG_NEW_PROCESS
+                observed = self.observations
+                kind = classify_owned_image(self.job, pid, observed.node, observed.codex, observed.system, birth=True)
+                if len(self.active) >= 16 or pid in self.active:
+                    self.errors += 1
+                    continue
+                self.active[pid] = kind
+                self.birth_kinds[kind] = self.birth_kinds.get(kind, 0) + 1
+            elif message.value in (7, 8):  # EXIT_PROCESS or ABNORMAL_EXIT_PROCESS
+                kind = self.active.pop(pid, "missing-birth")
+                self.exit_kinds[kind] = self.exit_kinds.get(kind, 0) + 1
+
+    def close(self):
+        if self.thread is not None:
+            post_completion_port(self.port, 0, 2, None)
+            self.thread.join(timeout=0.5)
+            self.shutdown.set()
+            self.thread.join(timeout=0.3)
+        if self.port:
+            close_handle(self.port)
+        self.observations.process_events = {
+            "monitorStarted": self.thread is not None, "monitorExited": self.thread is not None and not self.thread.is_alive(),
+            "birthKinds": dict(self.birth_kinds), "exitKinds": dict(self.exit_kinds), "noticeErrors": self.errors,
+        }
+
+
 class JobObservations:
     def __init__(self, node, codex, system):
         self.node, self.codex, self.system = (os.path.normcase(os.path.normpath(str(value)))
                                               for value in (node, codex, system))
         self.checkpoints = []
+        self.process_events = None
 
     def __enter__(self):
         return self
@@ -231,6 +303,7 @@ class JobObservations:
     def __exit__(self, _kind, failure, _traceback):
         if failure is not None:
             failure.job_checkpoints = self.checkpoints
+            failure.job_process_events = self.process_events
 
     def record(self, stage, job, members, returned, accounting):
         limits = JobLimits()
@@ -381,6 +454,7 @@ def node_driver(binary, arguments, cwd, environment, check_firewall, observation
     require(job, "create-job")
     attributes = None
     attributes_ready = False
+    lifecycle = None
     assigned = False
     primary = None
     fds = set()
@@ -402,6 +476,7 @@ def node_driver(binary, arguments, cwd, environment, check_firewall, observation
         return stream
 
     try:
+        lifecycle = JobProcessEvents(job, observations)
         limits = JobLimits()
         limits.basic.flags = JOB_FLAGS
         limits.basic.process_count = MAX_PROCESSES
@@ -473,6 +548,8 @@ def node_driver(binary, arguments, cwd, environment, check_firewall, observation
                     close_handle(process.thread)
                     close_handle(process.process)
         finally:
+            if lifecycle is not None:
+                lifecycle.close()
             if job:
                 close_handle(job)
             if attributes_ready:

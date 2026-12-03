@@ -335,6 +335,7 @@ if __name__ == "__main__":
                           "windowsError": getattr(error, "winerror", None) or getattr(error, "errno", None),
                           "jobMembership": membership,
                           "jobCheckpoints": getattr(error, "job_checkpoints", None),
+                          "jobProcessEvents": getattr(error, "job_process_events", None),
                           "driver": getattr(error, "driver_facts", None),
                           "stdio": getattr(error, "stdio_facts", None),
                           "firewall": getattr(error, "firewall_diagnostics", None),
