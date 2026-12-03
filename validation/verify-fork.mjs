@@ -499,6 +499,7 @@ try {
   await field.press('Enter');
   await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.label === renamedLabel);
   await row(renamedLabel).waitFor();
+  mark('native-threads-parent-renamed', { rosterUpdated: true });
   stage = 'pin-the-parent-and-verify-it-after-reload';
   await openMenu(renamedLabel);
   await menu('Pin session').click();
@@ -507,12 +508,14 @@ try {
   await page.reload();
   await openMenu(renamedLabel);
   await menu('Unpin session').waitFor();
+  mark('native-threads-parent-pin-restored', { retainedAfterReload: true });
   await page.keyboard.press('Escape');
   stage = 'archive-the-parent-and-verify-the-retained-transcript';
   await openMenu(renamedLabel);
   after = calls.length;
   await page.locator('[role="menuitem"][data-value="toggle-archived"]').click();
   await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.archived === true);
+  mark('native-threads-parent-archive-applied', { patchAcknowledged: true });
   await row(renamedLabel).waitFor({ state: 'detached' });
   const parentRow = async () => (await rpc('sessions.list', { agentId: 'main', archived: 'all' })).sessions
     .find(value => value.key === parentKey);

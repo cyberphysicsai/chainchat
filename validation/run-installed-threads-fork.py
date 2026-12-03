@@ -86,7 +86,7 @@ def verify_browser(scratch, stage, release, playwright, chrome):
     result = subprocess.run(
         [str(python), "-I", "-B", str(monitor), "--stage", "hosted-windows-203-threads-fork",
          "--cwd", str(scratch), "--env-file", str(environment_file), "--log", str(log),
-         "--start-mib", "5120", "--floor-mib", "2304", "--job-cap-mib", "2560",
+         "--start-mib", "6144", "--floor-mib", "2304", "--job-cap-mib", "3328",
          "--baseline-seconds", "8", "--timeout-seconds", "310", "--", str(node), "--max-old-space-size=352",
          str(HERE / "verify-fork.mjs"), str(release), str(playwright), str(chrome)],
         cwd=stage, env=isolated_environment(scratch, scratch), check=False, timeout=370,
