@@ -1,0 +1,23 @@
+{
+  "files": {
+    "builtin-harness": {
+      "builtin-openclaw-C1Oh-N9Z.mjs": "63c158e11d62000ede932fc952fa681346b4a833b6d3415ff3e26d73ef1a1de7",
+      "builtin-openclaw-lel0DUYu.mjs": "29c1c8efb9b78ac56900477c6dd5707b4e605d04933f560d804421ecd1b3e8ba"
+    },
+    "desktop-policy": {
+      "chainchat-desktop-policy-CC6F49--.mjs": "ba5751d3b39a81ef16047a470d459b98f1dd9ebb6a9a7b6b083b796cf83d6386"
+    },
+    "embedded-agent": {
+      "embedded-agent-C9SnIi22.mjs": "ca00931cd728af2d21238818d611811871dcdafbde9361c3079f22545642c5d4",
+      "embedded-agent-OeyKUXs8.mjs": "242ebb9df554f6027c38aad19f3f838ce28a74307175565bbf8e8ac69050e183"
+    },
+    "embedded-attempt": {
+      "attempt-CwSvGmr_.mjs": "862636df9e86b02ea6359c58fc1a5637956e062d2a0ccb37701ebed9385bf73e"
+    },
+    "harness-selection": {
+      "selection-CAUNuEBP.mjs": "f1a654119499aa21e381a942aedff4dfb7f5c8c0c2fdd737b534cea18adbe16c",
+      "selection-Cf5OW3kV.mjs": "b055f013c9f53bc054856927eaeaf595c4fc276bdfbdcbe0044f83cb1a03fcf7"
+    }
+  },
+  "source": "6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0"
+}

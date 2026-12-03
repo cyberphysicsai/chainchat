@@ -52,16 +52,28 @@ for (const [file, expected] of [
 const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-worker";
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
-const watchedRuntimeModules = new Map([
-  ["attempt-CHIWiz0B.mjs", "embedded-attempt"],
-  ["chainchat-desktop-policy-CCp7bK4v.mjs", "desktop-policy"],
-  ["builtin-openclaw-B8cONehH.mjs", "builtin-harness"],
-  ["builtin-openclaw-D3a2llGz.mjs", "builtin-harness"],
-  ["embedded-agent-ByWL5Fro.mjs", "embedded-agent"],
-  ["embedded-agent-hRHkuIDZ.mjs", "embedded-agent"],
-  ["selection-Cc-bmD21.mjs", "harness-selection"],
-  ["selection-Cf5OW3kV.mjs", "harness-selection"],
-]);
+const compiledObservers = JSON.parse(readFileSync(new URL("./compiled-observers.json", import.meta.url), "utf8"));
+assert.equal(compiledObservers.source, "6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0");
+const observerFamilies = {
+  "embedded-attempt": "attempt",
+  "desktop-policy": "chainchat-desktop-policy",
+  "builtin-harness": "builtin-openclaw",
+  "embedded-agent": "embedded-agent",
+  "harness-selection": "selection",
+};
+assert.ok(compiledObservers.files, "The compiled fixture observer modules have not been attested");
+assert.deepEqual(Object.keys(compiledObservers.files).sort(), Object.keys(observerFamilies).sort());
+const watchedRuntimeModules = new Map();
+for (const [role, family] of Object.entries(observerFamilies)) {
+  const modules = Object.entries(compiledObservers.files[role]);
+  assert.ok(modules.length >= 1 && modules.length <= 2);
+  const validName = new RegExp("^" + family + "-[A-Za-z0-9_-]{8}\\.mjs$", "u");
+  for (const [name, expected] of modules) {
+    assert.match(name, validName);
+    assert.match(expected, /^[a-f0-9]{64}$/u);
+    watchedRuntimeModules.set(name, role);
+  }
+}
 const loadedRuntimeModules = new Set();
 if (gatewayMain) registerHooks({
   load(url, context, nextLoad) {
@@ -69,8 +81,10 @@ if (gatewayMain) registerHooks({
     if (!url.startsWith("file:")) return result;
     const file = fileURLToPath(url);
     if (path.relative(path.join(runtime, "dist"), path.dirname(file)) !== "") return result;
-    const owner = watchedRuntimeModules.get(path.basename(file));
-    if (owner && !loadedRuntimeModules.has(owner)) {
+    const name = path.basename(file);
+    const owner = watchedRuntimeModules.get(name);
+    if (owner && !loadedRuntimeModules.has(owner) &&
+        digest(readFileSync(file)) === compiledObservers.files[owner][name]) {
       loadedRuntimeModules.add(owner);
       process.stderr.write("CC_TALK_POI_MODULE " + owner + "\n");
     }
@@ -116,8 +130,7 @@ if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
     };
     const stack = (new Error().stack ?? "").replaceAll("\\", "/");
     const callers = [
-      "attempt-CHIWiz0B", "runtime-plugins-CRlL_bNm", "runtime-plugins-bughfPe7",
-      "prepared-model-runtime.facts-CBWUiDY_", "prepared-model-runtime.facts-LhVL3lY0", "agent-session-loop",
+      "agent-session-loop",
       "agent-harness", "openai-completions", "undici",
     ].filter((kind) => stack.includes(kind));
     process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective, desktopEnv, callers }) + "\n");

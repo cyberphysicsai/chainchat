@@ -1,8 +1,8 @@
-name: ChainChat Windows d2b560e installed GPT-Live WebRTC
+name: ChainChat Windows 6e8bbb5 installed GPT-Live WebRTC
 
 on:
   push:
-    branches: [codex-validation-native-l31-gpt-live-webrtc-d2b560e]
+    branches: [codex-validation-native-l31-gpt-live-webrtc-6e8bbb5]
 
 permissions:
   actions: read
@@ -10,13 +10,21 @@ permissions:
 
 jobs:
   installed-gpt-live-webrtc:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-d2b560e'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-6e8bbb5'
     runs-on: windows-2025
     timeout-minutes: 45
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      CC_L31_RUNTIME_RECEIPT_SHA256: '9f1f3f4ef38f93465b930581dbaba8dfa37e4fb1e834d35077138a72eacfaf83'
-      CC_L31_PACKAGE_RECEIPT_SHA256: 'a21fde2576acc688182ae79e575b4fbb0c8d56c57681ded02aaaa423705a0395'
+      CC_L31_RUNTIME_RECEIPT_SHA256: '46dc3d8420534577fb3406fd14520211519fc603496e917abf12c52c9e05865f'
+      CC_L31_PACKAGE_RECEIPT_SHA256: '6b046b253ada035c5dd77a6a3de9135d4a53571b709170bfeb46462eb76d23c2'
+      CC_L31_FIXTURE_MANIFEST_SHA256: 'eb4d5b4e9285cbaa034b5c888bf6249d7314fa830e100e244d8d473a6ab13ec2'
+      CC_L31_SOURCE_RUN: '47212793611'
+      CC_L31_ARTIFACT_ID: '15779132143'
+      CC_L31_ARTIFACT_NAME: 'chainchat-talk-direct-authority-product-windows-qualification-installer'
+      CC_L31_ARTIFACT_SHA256: '04e7be6c99a9197078fe51c53e4402250fa71c926cc39240a14f502ebc28b570'
+      CC_L31_BUILD_BRANCH: 'codex-validation-native-talk-direct-authority-package'
+      CC_L31_BUILD_HEAD: '44f60ea061ff4a39351e058526d044c6483edf66'
+      CC_L31_WRAPPER_SHA256: '63077cf2aad373679588c39f6eed727c718c6d13342ae93197c87f88fe7c0fbc'
     steps:
       - name: Isolate the pinned browser cache
         shell: pwsh
@@ -42,6 +50,57 @@ jobs:
         with:
           version: 12.15.0
           run_install: false
+      - name: Verify the scoped acceptance checkout and its exact pins
+        working-directory: distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CC_L31_SOURCE_RUN -notmatch '^[1-9][0-9]+$' -or
+              $env:CC_L31_ARTIFACT_ID -notmatch '^[1-9][0-9]+$' -or
+              $env:CC_L31_ARTIFACT_NAME -notmatch '^[a-z0-9][a-z0-9._-]{1,128}$' -or
+              $env:CC_L31_ARTIFACT_NAME -eq 'UNPINNED' -or
+              $env:CC_L31_BUILD_BRANCH -notmatch '^codex-validation-[a-z0-9][a-z0-9-]{1,100}$' -or
+              $env:CC_L31_BUILD_HEAD -notmatch '^[a-f0-9]{40}$' -or
+              $env:CC_L31_ARTIFACT_SHA256 -notmatch '^[a-f0-9]{64}$' -or
+              $env:CC_L31_RUNTIME_RECEIPT_SHA256 -notmatch '^[a-f0-9]{64}$' -or
+              $env:CC_L31_PACKAGE_RECEIPT_SHA256 -notmatch '^[a-f0-9]{64}$' -or
+              $env:CC_L31_FIXTURE_MANIFEST_SHA256 -notmatch '^[a-f0-9]{64}$' -or
+              $env:CC_L31_WRAPPER_SHA256 -notmatch '^[a-f0-9]{64}$') {
+            throw 'The acceptance test is awaiting the independently verified 6e8bbb5 Windows package.'
+          }
+          $folder = 'validation/gpt-live-webrtc'
+          function Assert-PinnedLf([string]$Relative, [string]$Digest) {
+            $file = Join-Path $folder $Relative
+            $attribute = git check-attr eol -- $file
+            if ($LASTEXITCODE -ne 0 -or $attribute -notmatch ': eol: lf$') {
+              throw ('Expected a Git LF attribute for ' + $Relative)
+            }
+            $absolute = (Resolve-Path -LiteralPath $file).Path
+            if (([IO.File]::ReadAllBytes($absolute) -contains [byte]13) -or
+                (Get-FileHash -LiteralPath $absolute -Algorithm SHA256).Hash -ne $Digest) {
+              throw ('Acceptance input differs from its pin: ' + $Relative)
+            }
+          }
+          Assert-PinnedLf 'candidate-pins.json' $env:CC_L31_FIXTURE_MANIFEST_SHA256
+          Assert-PinnedLf 'qualify.ps1' $env:CC_L31_WRAPPER_SHA256
+          Assert-PinnedLf 'verified-runtime.json' $env:CC_L31_RUNTIME_RECEIPT_SHA256
+          Assert-PinnedLf 'verified-package.json' $env:CC_L31_PACKAGE_RECEIPT_SHA256
+          $pins = Get-Content -LiteralPath (Join-Path $folder 'candidate-pins.json') -Raw | ConvertFrom-Json -AsHashtable
+          if ($pins.workflowRun -ne [long]$env:CC_L31_SOURCE_RUN) { throw 'The fixture needs the same Windows build run pin.' }
+          foreach ($member in $pins.fixtureFiles.GetEnumerator()) { Assert-PinnedLf $member.Key $member.Value }
+          $setupProof = Get-Content -LiteralPath (Join-Path $folder 'verified-package.json') -Raw | ConvertFrom-Json -AsHashtable
+          if ($setupProof.guardInventorySha256 -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'The Setup proof lacks its guard inventory pin.'
+          }
+          Assert-PinnedLf 'verified-guard-inventory.json' $setupProof.guardInventorySha256
+          $guards = Get-Content -LiteralPath (Join-Path $folder 'verified-guard-inventory.json') -Raw | ConvertFrom-Json -AsHashtable
+          $observerPins = Get-Content -LiteralPath (Join-Path $folder 'compiled-observers.json') -Raw | ConvertFrom-Json -AsHashtable
+          if ($guards.source -cne $pins.source -or $guards.tree -cne $pins.tree -or
+              $guards.requiresLoopbackGuardReview -ne $false -or $guards.productDiagnosticChannelAndProducerAbsent -ne $true -or
+              $guards.compiledObserversSha256 -cne $pins.fixtureFiles['compiled-observers.json'] -or
+              $observerPins.source -cne $pins.source -or !$observerPins.files) {
+            throw 'The installed acceptance requires unchanged broker guards and exactly attested compiler modules.'
+          }
       - name: Reconstruct the locked browser toolchain
         shell: bash
         run: |
@@ -66,32 +125,45 @@ jobs:
             throw 'The independent Windows package and exact runtime receipt hashes are required.'
           }
           $candidate = Get-Content -LiteralPath $releasePinPath -Raw | ConvertFrom-Json
-          $package = Get-Content -LiteralPath $packagePinPath -Raw | ConvertFrom-Json
-          if ($package.buildHead -cne '67644d4821f1f1164b8340c744ad67d9acf2bca4' -or
-              $package.artifactName -cne 'chainchat-poi-thread-d2b560e-windows-qualification-installer') {
+          $package = Get-Content -LiteralPath $packagePinPath -Raw | ConvertFrom-Json -AsHashtable
+          $installer = $package.artifacts[$env:CC_L31_ARTIFACT_NAME]
+          if ($package.buildHead -cne $env:CC_L31_BUILD_HEAD -or
+              $package.branch -cne $env:CC_L31_BUILD_BRANCH -or
+              $package.workflowRun -ne [long]$env:CC_L31_SOURCE_RUN -or
+              $package.source -cne $candidate.source -or $package.tree -cne $candidate.tree -or
+              $package.skillTree -cne $candidate.skillTree -or
+              $package.runtimePinsSha256 -cne $env:CC_L31_RUNTIME_RECEIPT_SHA256 -or
+              $package.releaseManifestSha256 -cne $candidate.files.'release-manifest.json' -or
+              $package.embeddedForkSha256 -cne $candidate.files.'openclaw-fork.tgz' -or
+              $package.installerSha256 -cne $candidate.installerSha256 -or
+              $installer.name -cne $env:CC_L31_ARTIFACT_NAME -or
+              $installer.id -ne [long]$env:CC_L31_ARTIFACT_ID -or
+              $installer.digest -cne ('sha256:' + $env:CC_L31_ARTIFACT_SHA256)) {
             throw 'The independent package receipt refers to another Windows build.'
           }
-          if ($candidate.source -cne 'd2b560e2b26135dfb32f7e7182d6953b988dd2c4' -or
-              $candidate.workflowRun -ne 47189129628 -or $candidate.artifactId -ne 15767004310 -or
-              $candidate.artifactZipSha256 -cne '5469e22ecaf201a068e68e1cd98ad292f8b6344ca87317a6b2501b2e2ad3a98e') {
+          if ($candidate.source -cne '6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0' -or
+              $candidate.tree -cne '58c44fdf708f4d6bb7fbb9bc3497cab4187ab687' -or
+              $candidate.workflowRun -ne [long]$env:CC_L31_SOURCE_RUN -or $candidate.artifactId -ne [long]$env:CC_L31_ARTIFACT_ID -or
+              $candidate.artifactZipSha256 -cne $env:CC_L31_ARTIFACT_SHA256) {
             throw 'The fixed Windows candidate has not been independently attested.'
           }
-          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15767004310 | ConvertFrom-Json
+          $metadata = gh api ("repos/cyberphysicsai/chainchat/actions/artifacts/" + $env:CC_L31_ARTIFACT_ID) | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($metadata.name -cne 'chainchat-poi-thread-d2b560e-windows-qualification-installer' -or
-              $metadata.digest -cne 'sha256:5469e22ecaf201a068e68e1cd98ad292f8b6344ca87317a6b2501b2e2ad3a98e' -or $metadata.expired -ne $false -or
-              $metadata.workflow_run.head_branch -cne 'codex-validation-native-poi-thread-package' -or
-              $metadata.workflow_run.id -ne 47189129628 -or
-              $metadata.workflow_run.head_sha -cne '67644d4821f1f1164b8340c744ad67d9acf2bca4') {
+          if ($metadata.name -cne $env:CC_L31_ARTIFACT_NAME -or
+              $metadata.size_in_bytes -ne $installer.size_in_bytes -or
+              $metadata.digest -cne ('sha256:' + $env:CC_L31_ARTIFACT_SHA256) -or $metadata.expired -ne $false -or
+              $metadata.workflow_run.head_branch -cne $env:CC_L31_BUILD_BRANCH -or
+              $metadata.workflow_run.id -ne [long]$env:CC_L31_SOURCE_RUN -or
+              $metadata.workflow_run.head_sha -cne $env:CC_L31_BUILD_HEAD) {
             throw 'The Windows build does not match the reviewed installer artifact.'
           }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-poi-thread-d2b560e-windows-qualification-installer
+          name: ${{ env.CC_L31_ARTIFACT_NAME }}
           path: ${{ runner.temp }}/cc-l31-assets
           github-token: ${{ github.token }}
           repository: cyberphysicsai/chainchat
-          run-id: '47189129628'
+          run-id: ${{ env.CC_L31_SOURCE_RUN }}
       - name: Verify the executable and install in scratch without launching
         id: install
         shell: pwsh
@@ -124,7 +196,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $setup --quiet --no-launch --install-root $root --cache-dir $cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify installed GPT-Live WebRTC and Gateway steering
+      - name: Verify installed GPT-Live WebRTC steering
         id: browser
         working-directory: openclaw/ui
         shell: pwsh
@@ -153,7 +225,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.browser.outputs.webrtc_receipts != '' }}
         with:
-          name: chainchat-d2b560e-windows-gpt-live-webrtc-receipts
+          name: chainchat-6e8bbb5-windows-gpt-live-webrtc-receipts
           path: ${{ steps.browser.outputs.webrtc_receipts }}
           if-no-files-found: error
           retention-days: 7

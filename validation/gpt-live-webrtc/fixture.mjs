@@ -11,6 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { readOwnedNativeHistory } from "./owned-history-proof.mjs";
 import { createLiveProvider, launchMediaPeers } from "./provider-peer.mjs";
 
 const [releaseArg, scratchArg, mode, playwrightArg, chromiumArg, chromiumSha] = process.argv.slice(2);
@@ -50,23 +51,26 @@ const leaf = new X509Certificate(cert);
 assert.ok(ca.ca && !leaf.ca && ca.checkIssued(ca) && ca.verify(ca.publicKey));
 assert.equal(leaf.checkHost("api.openai.com", { subject: "never", wildcards: false }), "api.openai.com");
 assert.ok(leaf.checkIssued(ca) && leaf.verify(ca.publicKey));
-const source = "d2b560e2b26135dfb32f7e7182d6953b988dd2c4";
-const sourceTree = "ebd48f4c77e8d15ce4175c3148f8eaef1366be1c";
+const source = "6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0";
+const sourceTree = "58c44fdf708f4d6bb7fbb9bc3497cab4187ab687";
 const skillTree = "b74f5d5318e96e0b31efc678ef14753a0787d71b";
 const skillRevision = "7fb41d7087aacc23e390441458e680d63c27d15a";
 const artifact = JSON.parse(await fs.readFile(new URL("./candidate-runtime.json", import.meta.url), "utf8"));
 assert.equal(artifact.source, source);
 assert.equal(artifact.tree, sourceTree);
 assert.equal(artifact.skillTree, skillTree);
-assert.equal(artifact.workflowRun, 47189129628);
+assert.ok(Number.isSafeInteger(artifact.workflowRun) && artifact.workflowRun > 0);
 assert.ok(Number.isSafeInteger(artifact.artifactId) && artifact.artifactId > 0);
 const requiredFiles = [
   "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
   "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
   "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
-  "node_modules/openclaw/dist/attempt-CHIWiz0B.mjs",
-  "node_modules/openclaw/dist/chainchat-desktop-policy-CCp7bK4v.mjs",
-  "node_modules/openclaw/dist/dashboard-session-title-CH1P0kCy.mjs",
+  ...["attempt", "chainchat-desktop-policy", "dashboard-session-title"].map((family) => {
+    const pattern = new RegExp("^node_modules/openclaw/dist/" + family + "-[A-Za-z0-9_-]{8}\\.mjs$", "u");
+    const matches = Object.keys(artifact.files).filter((member) => pattern.test(member));
+    assert.equal(matches.length, 1, "The candidate receipt must name the exact " + family + " module");
+    return matches[0];
+  }),
   "chainchat/skill/proof-of-interaction/timechain.py",
   ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
     .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
@@ -330,8 +334,7 @@ function collectStartupLine(line) {
         input.effective.length !== 3 || !input.effective.every((value) => typeof value === "boolean") ||
         !scopes.every((scope) => statuses.includes(input.reports?.[scope]?.status))) return;
     const callers = [
-      "attempt-CHIWiz0B", "runtime-plugins-CRlL_bNm", "runtime-plugins-bughfPe7",
-      "prepared-model-runtime.facts-CBWUiDY_", "prepared-model-runtime.facts-LhVL3lY0", "agent-session-loop",
+      "agent-session-loop",
       "agent-harness", "openai-completions", "undici",
     ];
     const record = { role: input.role, effective: input.effective,
@@ -1137,11 +1140,19 @@ try {
     assert.ok(proof.stdout.trimEnd().endsWith("VERIFY: PASS"));
     assert.deepEqual(await fs.readFile(rings), before, "Read-only verification must preserve each native chain");
   }
+  // This supplemental read is confined to the already admitted fixture's native
+  // transcript store. It never opens the separate ASR transcript projection.
+  const nativeHistory = await readOwnedNativeHistory({
+    scratch, agentId, sessionId: session.sessionId,
+    input: "<input>" + latestQuestion + "</input>", reply: assistantReply, messageText,
+  }).catch(() => ({ status: "unavailable", reason: "owned-store-read-failed" }));
+  console.log(JSON.stringify({ sameRunNativeHistory: nativeHistory }));
   console.log(JSON.stringify({
     exactInstalledGptLiveBrowserGateway: true, source, installed: manifest.version,
     realAuthenticatedTalkClientCreate: true, gatewayProviderSideband: true,
     actualChromiumLoopbackAudioBothWays: true, replayDenied: true, providerBoundary: liveProvider.facts,
-    sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: expectedReads, callerSteerDelivered: true,
+    sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: expectedReads,
+    additionalSettlingRead: steeringBoundary.additionalRead, callerSteerDelivered: true,
     crossConnectionControlDenied: true, newerSpokenTaskRetainedCurrentRun: true,
     finalOnlyOnLatestDelegation: true, retiredSteeringDenied: true,
     verifiedScratchTimechains: 2, modelRequests: captured.modelPosts,

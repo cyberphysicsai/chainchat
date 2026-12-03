@@ -1,6 +1,46 @@
 {
-  "buildHead": "67644d4821f1f1164b8340c744ad67d9acf2bca4",
-  "artifactName": "chainchat-poi-thread-d2b560e-windows-qualification-installer",
-  "publisherManifestSha256": "4bf6630d024493231e310103dae73aa8566c9040862ffcb42b0f4578bd1aa12c",
-  "runtimeLockSha256": "e48bf8f359f7ed91f6d0f0eca2cb9060b2faaff850ce5407ce117c3aa6b8349e"
+  "artifacts": {
+    "chainchat-talk-direct-authority-product-fork-runtime": {
+      "digest": "sha256:d7b4ffd250c10885dcce3b87e1658e42c9d4cc48c12f9f0814b5ea6804eef4d2",
+      "expires_at": "2026-12-05T22:11:29Z",
+      "id": 15777972424,
+      "name": "chainchat-talk-direct-authority-product-fork-runtime",
+      "size_in_bytes": 222666682
+    },
+    "chainchat-talk-direct-authority-product-windows-qualification-installer": {
+      "digest": "sha256:04e7be6c99a9197078fe51c53e4402250fa71c926cc39240a14f502ebc28b570",
+      "expires_at": "2026-12-05T22:15:23Z",
+      "id": 15779132143,
+      "name": "chainchat-talk-direct-authority-product-windows-qualification-installer",
+      "size_in_bytes": 138859460
+    }
+  },
+  "branch": "codex-validation-native-talk-direct-authority-package",
+  "buildHead": "44f60ea061ff4a39351e058526d044c6483edf66",
+  "canonicalPnpmLockSha256": "2238edfe2d35a6488c7ba7d858be64acd33a24014d68e89dc97ee365f8bcbed3",
+  "embeddedForkSha256": "cdca6e3d6c53fa50704b6c09242b8b2b27286f8535797d8d9839a08905c3d013",
+  "embeddedPortableBinaryHashesEstablishedByUnchangedLock": true,
+  "guardInventorySha256": "17efd78878db97f530b50d7db537f3ee4b58c5b56e8371c211bca173eab4521f",
+  "installerLockEntries": 600,
+  "installerLockSha256": "53c4e3f5e4b3272a43b82333c175eb75ef1170b881c88d209b06a3d615c3bffa",
+  "installerSha256": "20c68ec715b2924f9e6dd122c25fd525bcd935f0eea226a97bb5af06a8cb6983",
+  "jobs": {
+    "Build the disposable direct-authority product Windows x64 installer": 144641185663,
+    "Build the pinned direct-authority product fork archive": 144634320699
+  },
+  "officialOpenClawSha256": "2fae5b891a0bafa93fcd9b293d1ea09eaf282b099a44c2cfdbf0587ac169ce84",
+  "originalForkSha256": "f693855280499fb220a082ce95ed7723b066fb67e8ea4da782f5c8aa8e5c54ba",
+  "publisherManifestSha256": "1c5451968026aafd218a0b020834e4a7bb18b671d63c336d24743c6ba0b2a82a",
+  "releaseManifestSha256": "b058cceaa95f0ac9c82566d0fbf59b067313a7556f1d802bc95a91a36bf8fd91",
+  "runtimeLockSha256": "e48bf8f359f7ed91f6d0f0eca2cb9060b2faaff850ce5407ce117c3aa6b8349e",
+  "runtimePinsSha256": "46dc3d8420534577fb3406fd14520211519fc603496e917abf12c52c9e05865f",
+  "setupPayloadSha256": "0768ad000fb9237cee060564489cfd87de57798425cd3d2453c23ea790193400",
+  "skillCommit": "7fb41d7087aacc23e390441458e680d63c27d15a",
+  "skillFiles": 69,
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "source": "6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0",
+  "tree": "58c44fdf708f4d6bb7fbb9bc3497cab4187ab687",
+  "unchangedBundledDependencyFiles": 723,
+  "unchangedForkFiles": 20779,
+  "workflowRun": 47212793611
 }

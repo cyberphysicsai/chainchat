@@ -1,0 +1,103 @@
+{
+  "compiledMembersScanned": 16697,
+  "compiledModuleFamilies": {
+    "agent-harness": {},
+    "agent-session-loop": {},
+    "attempt": {
+      "dist/attempt-CwSvGmr_.mjs": "862636df9e86b02ea6359c58fc1a5637956e062d2a0ccb37701ebed9385bf73e"
+    },
+    "builtin-openclaw": {
+      "dist/builtin-openclaw-C1Oh-N9Z.mjs": "63c158e11d62000ede932fc952fa681346b4a833b6d3415ff3e26d73ef1a1de7",
+      "dist/builtin-openclaw-lel0DUYu.mjs": "29c1c8efb9b78ac56900477c6dd5707b4e605d04933f560d804421ecd1b3e8ba"
+    },
+    "chainchat-desktop-policy": {
+      "dist/chainchat-desktop-policy-CC6F49--.mjs": "ba5751d3b39a81ef16047a470d459b98f1dd9ebb6a9a7b6b083b796cf83d6386"
+    },
+    "dashboard-session-title": {
+      "dist/dashboard-session-title-FY8xxAti.mjs": "4636b9885cf5b5a569e00c70409bc09741dd00d08b501dbe7678d9fdabc82cc2"
+    },
+    "embedded-agent": {
+      "dist/embedded-agent-C9SnIi22.mjs": "ca00931cd728af2d21238818d611811871dcdafbde9361c3079f22545642c5d4",
+      "dist/embedded-agent-OeyKUXs8.mjs": "242ebb9df554f6027c38aad19f3f838ce28a74307175565bbf8e8ac69050e183"
+    },
+    "loader-runtime-load": {
+      "dist/loader-runtime-load-DMd8BfZE.mjs": "687c4d97c6d1db89998e16dbe84de1c2cba8a3be63bab1bd15f4cc1f1a044772",
+      "dist/loader-runtime-load-L34TGYsG.mjs": "35c80358aa4113242a0b772bb5db8aadf17ac3ddec4da03067b2790217ba920d"
+    },
+    "openai-completions": {},
+    "prepared-model-runtime.facts": {
+      "dist/prepared-model-runtime.facts-B4L_-L1w.mjs": "42de6aada7f1627dab3cd4e78406421bd93b89cf971f2e644e0bf6a7be983d3d",
+      "dist/prepared-model-runtime.facts-DCXnfv82.mjs": "eafd364d7ab1f8657350121bad674c4e78d2c3c4bd1d7af771c3da9ef65f3e5f"
+    },
+    "resource-client": {
+      "dist/resource-client-DY7p-12y.mjs": "9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36"
+    },
+    "runtime-plugins": {
+      "dist/runtime-plugins-DMTxUfsE.mjs": "b8c9ac0585819d5e3a728833878eb4d08245692e4c31e5231a7f46cfdfe685e7",
+      "dist/runtime-plugins-O5BOaR0v.mjs": "90a04221fb0f399f61062d6e631d1dbe6b119b2906893d33c72cdb811acf3c8a"
+    },
+    "selection": {
+      "dist/selection-CAUNuEBP.mjs": "f1a654119499aa21e381a942aedff4dfb7f5c8c0c2fdd737b534cea18adbe16c",
+      "dist/selection-Cf5OW3kV.mjs": "b055f013c9f53bc054856927eaeaf595c4fc276bdfbdcbe0044f83cb1a03fcf7"
+    },
+    "worker-native-lifecycle": {
+      "dist/worker-native-lifecycle-BGULPPz3.mjs": "a474aab7e0e120a41ee3ce650fcf19960437ef4520e39d7d3fbc583f0a11c03b",
+      "dist/worker-native-lifecycle-Bedx091K.mjs": "b253244b25fda65496f6152a96c0677a4309ff037ceebc2767fa22978dd7477e",
+      "dist/worker-native-lifecycle-DPLOHXn1.mjs": "6d06a79c7486f2c9161c59fdd5ea6821636d2dd184acfea22cc65a07ab253c38",
+      "dist/worker-native-lifecycle-aLyGPqso.mjs": "6d06a79c7486f2c9161c59fdd5ea6821636d2dd184acfea22cc65a07ab253c38",
+      "dist/worker-native-lifecycle-f9m3SNRo.mjs": "ba1ec5917510c1b359dd87bf4fba1597916a0f985ba8e40ede894c240a50b802",
+      "dist/worker-native-lifecycle-kel3eorD.mjs": "6d06a79c7486f2c9161c59fdd5ea6821636d2dd184acfea22cc65a07ab253c38"
+    }
+  },
+  "compiledObserversSha256": "c30b8bfa39a4e632a002ce49ee2068a3d00033a0711e57ba878a67ed6c1cec1d",
+  "compiledSymbolOwners": {
+    "registry-hook-runner": {
+      "dist/hook-runner-global-Bew7_7BR.mjs": "c5322ae2a518b85d795fae2efc50f82307cbd8b67b3416c0c096ff1532ebfd13"
+    },
+    "registry-invocation": {
+      "dist/managed-handoff-runtime.mjs": "7d4b7d274c24ee1bc0cc4d58ba9c477cd92436a9cc5d187d93d516feafe101fc",
+      "dist/package-update-activation-recovery.mjs": "fe7a61e439c81e428495aa1c039ddd038e4f61af0949094ea759d4ca9f2e4d59",
+      "dist/plugin-instance-invocation-na_CYyUz.mjs": "cb26664f2c341020c03b48e73f6bec87ac25e72b27d4e793860259070586c557"
+    },
+    "registry-root": {
+      "dist/managed-handoff-runtime.mjs": "7d4b7d274c24ee1bc0cc4d58ba9c477cd92436a9cc5d187d93d516feafe101fc",
+      "dist/runtime-state-key-BVC-O1g3.mjs": "de6d791db9f2b269c48a8d48faa5bd36098b091d02e1394d2cd66eb39fbfe887"
+    }
+  },
+  "guards": {
+    "broker": {
+      "matchesPreviousGuard": true,
+      "member": "dist/process/spawn-broker/worker.js",
+      "sha256": "03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c"
+    },
+    "carrier": {
+      "matchesPreviousGuard": true,
+      "member": "dist/infra/worker-native-lifecycle.worker.js",
+      "sha256": "bfa91c4bf158de5265cc21b3c19f1aab2fd1701de3453f30b3d41a7d0c3b0f3e"
+    },
+    "resource-client": {
+      "matchesPreviousGuard": true,
+      "member": "dist/resource-client-DY7p-12y.mjs",
+      "sha256": "9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36"
+    },
+    "worker-native-lifecycle": {
+      "matchesPreviousGuard": true,
+      "member": "dist/worker-native-lifecycle-BGULPPz3.mjs",
+      "sha256": "a474aab7e0e120a41ee3ce650fcf19960437ef4520e39d7d3fbc583f0a11c03b"
+    }
+  },
+  "loaderModules": {
+    "implementation": {
+      "member": "dist/loader-runtime-load-DMd8BfZE.mjs",
+      "sha256": "687c4d97c6d1db89998e16dbe84de1c2cba8a3be63bab1bd15f4cc1f1a044772"
+    },
+    "wrapper": {
+      "member": "dist/loader-runtime-load-L34TGYsG.mjs",
+      "sha256": "35c80358aa4113242a0b772bb5db8aadf17ac3ddec4da03067b2790217ba920d"
+    }
+  },
+  "productDiagnosticChannelAndProducerAbsent": true,
+  "requiresLoopbackGuardReview": false,
+  "source": "6e8bbb5d4ed19db97543e42fc9d1dcc3002368c0",
+  "tree": "58c44fdf708f4d6bb7fbb9bc3497cab4187ab687"
+}

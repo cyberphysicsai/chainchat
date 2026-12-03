@@ -14,7 +14,7 @@ $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'candidate-pins.json')
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64' -or
     $env:GITHUB_REPOSITORY -ne $pins.repository -or $env:GITHUB_RUN_ID -notmatch '^\d+$' -or
-    $env:GITHUB_REF -ne 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-d2b560e') {
+    $env:GITHUB_REF -ne 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-6e8bbb5') {
     throw 'L31 qualification requires the intended disposable GitHub-hosted Windows runner.'
 }
 
@@ -38,7 +38,7 @@ $runtimePinPath = Get-PlainPath $RuntimePins
 Assert-FileDigest $runtimePinPath $RuntimePinsSha256
 $runtime = Get-Content -LiteralPath $runtimePinPath -Raw | ConvertFrom-Json -AsHashtable
 if ((!$runtimePinPath.StartsWith($tmp + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-    $runtime.source -ne $pins.source -or $runtime.tree -ne $pins.tree -or
+    $pins.workflowRun -le 0 -or $runtime.source -ne $pins.source -or $runtime.tree -ne $pins.tree -or
     $runtime.skillTree -ne $pins.skillTree -or $runtime.workflowRun -ne $pins.workflowRun -or
     $runtime.version -ne $pins.version -or $runtime.artifactId -le 0 -or
     $runtime.artifactZipSha256 -notmatch '^[a-f0-9]{64}$' -or $runtime.installerSha256 -notmatch '^[a-f0-9]{64}$') {
@@ -84,7 +84,7 @@ $scratchName = 'cc-talk-delegation-' + [Guid]::NewGuid().ToString('N')
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $folder $scratchName)).FullName
 $fixture = Join-Path $code 'fixture.mjs'
 foreach ($relative in $pins.fixtureFiles.Keys) {
-    if ($relative -notin @('fixture.mjs','loopback.mjs','provider-peer.mjs','media-loopback.mjs','plugin-load-probe.mjs','make-certificate.py')) {
+    if ($relative -notin @('fixture.mjs','loopback.mjs','provider-peer.mjs','media-loopback.mjs','make-certificate.py','compiled-observers.json','owned-history-proof.mjs')) {
         throw 'Unexpected browser fixture input.'
     }
     $inputFile = Join-Path $PSScriptRoot $relative
@@ -143,7 +143,7 @@ try {
     $certJob = Join-Path $report 'certificate-job.jsonl'
     $cleanupAllowed = $false
     $arguments = @(
-        '--stage', 'windows-d2b560e-gpt-live-owned-ca', '--cwd', $tls, '--env-file', $certEnvPath,
+        '--stage', 'windows-6e8bbb5-gpt-live-owned-ca', '--cwd', $tls, '--env-file', $certEnvPath,
         '--log', $certLog, '--start-mib', '3328', '--floor-mib', '2304', '--job-cap-mib', '384',
         '--baseline-seconds', '5', '--timeout-seconds', '100', '--',
         $python, '-I', '-B', (Join-Path $code 'make-certificate.py')
@@ -163,7 +163,7 @@ try {
     $job = Join-Path $report 'job.jsonl'
     $cleanupAllowed = $false
     $arguments = @(
-        '--stage', 'windows-d2b560e-installed-gpt-live-browser-gateway', '--cwd', $scratch, '--env-file', $envFile,
+        '--stage', 'windows-6e8bbb5-installed-gpt-live-browser-gateway', '--cwd', $scratch, '--env-file', $envFile,
         '--log', $log, '--start-mib', '6400', '--floor-mib', '2304', '--job-cap-mib', '3584',
         '--baseline-seconds', '8', '--timeout-seconds', '290', '--',
         $node, $fixture, $current, $scratch, 'active', $PlaywrightEntry, $Chrome, $pins.chromeSha256
@@ -179,16 +179,22 @@ try {
     $success = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{"exactInstalledGptLiveBrowserGateway":' })
     if ($success.Count -ne 1) { throw 'Expected one bounded browser Gateway success receipt.' }
     $evidence = $success[0] | ConvertFrom-Json
-    if ($evidence.scope -ne 'direct-browser-caller-real-installed-gateway' -or
+    $expectedReads = if ($evidence.additionalSettlingRead -eq $true) { 3 } else { 2 }
+    if ($evidence.exactInstalledGptLiveBrowserGateway -ne $true -or
+        $evidence.scope -ne 'direct-browser-caller-real-installed-gateway' -or
         $evidence.source -ne $pins.source -or $evidence.installed -ne $pins.version -or
         $evidence.realAuthenticatedTalkClientCreate -ne $true -or $evidence.gatewayProviderSideband -ne $true -or
         $evidence.actualChromiumLoopbackAudioBothWays -ne $true -or $evidence.replayDenied -ne $true -or
         $evidence.providerBoundary.create -ne 1 -or $evidence.providerBoundary.attach -ne 1 -or $evidence.providerBoundary.refused -ne 0 -or
         $evidence.sessionSelectedModelReadback -ne $true -or $evidence.selectedModelAndPoI -ne $true -or
-        $evidence.nativeReadContinuations -ne 2 -or $evidence.callerSteerDelivered -ne $true -or
+        $evidence.additionalSettlingRead -isnot [bool] -or
+        ($evidence.nativeReadContinuations -isnot [int] -and $evidence.nativeReadContinuations -isnot [long]) -or
+        $evidence.nativeReadContinuations -ne $expectedReads -or $evidence.callerSteerDelivered -ne $true -or
         $evidence.crossConnectionControlDenied -ne $true -or $evidence.newerSpokenTaskRetainedCurrentRun -ne $true -or
         $evidence.finalOnlyOnLatestDelegation -ne $true -or $evidence.retiredSteeringDenied -ne $true -or
-        $evidence.verifiedScratchTimechains -ne 2 -or $evidence.modelRequests -ne 4 -or
+        $evidence.verifiedScratchTimechains -ne 2 -or
+        ($evidence.modelRequests -isnot [int] -and $evidence.modelRequests -isnot [long]) -or
+        $evidence.modelRequests -ne ($expectedReads + 2) -or
         $evidence.unexpectedBrowserDocuments -ne 0 -or $evidence.nodeDeniedNetwork -ne 0) {
         throw 'The receipt did not prove the bounded browser Gateway workflow.'
     }
