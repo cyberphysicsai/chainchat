@@ -514,16 +514,24 @@ try {
   await openMenu(renamedLabel);
   after = calls.length;
   await page.locator('[role="menuitem"][data-value="toggle-archived"]').click();
+  const archiveChoice = page.locator('openclaw-modal-dialog:visible').filter({
+    hasText: 'Also archive nested sessions?',
+  });
+  await archiveChoice.getByRole('button', { name: 'Archive all (2)', exact: true }).waitFor();
+  await archiveChoice.getByRole('button', { name: 'Archive only this session', exact: true }).click();
   await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.archived === true);
   mark('native-threads-parent-archive-applied', { patchAcknowledged: true });
   await row(renamedLabel).waitFor({ state: 'detached' });
-  const parentRow = async () => (await rpc('sessions.list', { agentId: 'main', archived: 'all' })).sessions
-    .find(value => value.key === parentKey);
-  const archived = await parentRow();
+  const durableRow = async key => (await rpc('sessions.list', { agentId: 'main', archived: 'all' })).sessions
+    .find(value => value.key === key);
+  const archived = await durableRow(parentKey);
   assert.equal(archived.archived, true);
   assert.equal(archived.archiveReason, 'manual');
   assert.equal(archived.sessionId, parent.sessionId);
   assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
+  const retainedChild = await durableRow(child.key);
+  assert.notEqual(retainedChild?.archived, true);
+  assert.equal(retainedChild?.sessionId, child.sessionId);
   stage = 'restore-the-parent-from-the-archived-roster';
   await panel('?status=archived');
   await openMenu(renamedLabel);
@@ -531,7 +539,7 @@ try {
   await page.locator('[role="menuitem"][data-value="toggle-archived"]').click();
   await browserReceipt(after, 'sessions.patch', input => input.key === parentKey && input.archived === false);
   await row(renamedLabel).waitFor({ state: 'detached' });
-  const restored = await parentRow();
+  const restored = await durableRow(parentKey);
   assert.equal(restored.archived, false);
   assert.equal(restored.sessionId, parent.sessionId);
   assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
