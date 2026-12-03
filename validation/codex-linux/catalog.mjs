@@ -90,7 +90,8 @@ try {
     assert.notEqual(actualNamespaces[names], hostNamespaces[names]);
   }
   await capabilities('self');
-  for (const scope of ['net', 'addon', 'ffi']) assert.equal(process.permission.has(scope), false);
+  assert.equal(process.permission.has('net'), true); // Required for the private native-resource Unix broker.
+  for (const scope of ['addon', 'ffi']) assert.equal(process.permission.has(scope), false);
   assert.equal(process.permission.has('fs.write', release), false);
   assert.equal(process.permission.has('fs.read', path.dirname(scratch)), false);
   assert.equal(process.permission.has('child'), true);

@@ -1,6 +1,7 @@
 """Admit signed-distribution commitments and prepare a synthetic local catalog."""
 
 from datetime import datetime, timezone
+import errno
 from hashlib import file_digest
 from importlib import util
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import socket
 import sys
 import tarfile
 from uuid import UUID
@@ -178,11 +180,24 @@ def execute(root):
     boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
     verify(re.fullmatch(r"[a-f0-9-]{36}", boot_id), "private-proc-boot-identity")
     print(json.dumps({"privateProcessGroupVisible": True, "createdPrivateSession": not group_was_visible}), flush=True)
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            created = socket.socket(family, socket.SOCK_STREAM)
+        except OSError as failure:
+            verify(failure.errno in {errno.EAFNOSUPPORT, errno.EPERM, errno.EACCES}, "ip-socket-denial-unverified")
+        else:
+            created.close()
+            raise ValueError("sandbox-allowed-ip-socket")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
+        pass
+    print(json.dumps({"ipv4SocketDenied": True, "ipv6SocketDenied": True, "unixDomainSocketAvailable": True}), flush=True)
     plan = json.loads((root / "probe" / "plan.json").read_bytes())
     release, probe, state = root / "install" / "releases" / "2.0.3", root / "probe", root / "state"
     node = release / "node" / "bin" / "node"
     os.chdir(state / "workspace")
-    os.execve(node, [str(node), "--no-warnings", "--max-old-space-size=256", "--permission", "--allow-worker",
+    # Node's net capability covers local Unix broker sockets too. The service's
+    # address-family filter enforces the IP denial across this entire process tree.
+    os.execve(node, [str(node), "--no-warnings", "--max-old-space-size=256", "--permission", "--allow-worker", "--allow-net",
                     "--allow-child-process", f"--allow-fs-read={root}", "--allow-fs-read=/proc",
                     f"--allow-fs-write={state}", str(probe / "catalog.mjs"), str(release), str(root)], plan["nodeEnv"])
 
