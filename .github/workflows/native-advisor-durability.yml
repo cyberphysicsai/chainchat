@@ -39,9 +39,9 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
           cd openclaw
-          test "$(git rev-parse HEAD)" = 67386c09e4f642a2b2951ae8bd061146bfbd69ee
+          test "$(git rev-parse HEAD)" = c42897647f1cc789c0cc0c432d951c29c22bac5a
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify scoped runtime admission and uncached Threads navigation
         working-directory: openclaw
@@ -57,6 +57,8 @@ jobs:
             extensions/chainchat/src/activation.test.ts \
             src/gateway/dashboard-session-title.test.ts \
             src/gateway/server-methods/session-discussion.test.ts \
+            src/talk/agent-consult-runtime.test.ts \
+            src/gateway/talk/client-agent-runtime.scope.test.ts \
             -- --maxWorkers=1 --no-passWithNoTests
           env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
             node scripts/ui.js test run src/pages/sessions/sessions-page.test.ts \

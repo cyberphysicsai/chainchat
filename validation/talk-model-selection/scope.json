@@ -1,0 +1,16 @@
+{
+  "base": "67386c09e4f642a2b2951ae8bd061146bfbd69ee",
+  "candidate": "c42897647f1cc789c0cc0c432d951c29c22bac5a",
+  "tree": "aed64c84f954d8dd4bb2d454a8ce1ff9ca1f6a92",
+  "bundleSha256": "64fd6e2c823578cd1b33ee1582a861bedf33c4fc18ec971dde6fe6f0da3bd5c5",
+  "files": {
+    "src/talk/agent-consult-runtime.test.ts": {
+      "blob": "2b1a8090d4451f9d31dc177be5114e0ccac1aa09",
+      "sha256": "33d5b5390e69fc069393676cfb818298d0b4d186c3783d4228649a68492aa0b1"
+    },
+    "src/talk/agent-consult-runtime.ts": {
+      "blob": "8dd6d1af44730ac1e4b85f515fa2843707defbca",
+      "sha256": "bb994143319c8a38dfe7120583c22496ed782332a6356d7e2910c9c307c482d6"
+    }
+  }
+}

@@ -48,7 +48,8 @@ def admit(checkout, directory=HERE, base=BASE, base_tree=BASE_TREE):
 
 
 if __name__ == "__main__":
-    assert sys.argv[2:] in ([], ["--poi-thread"], ["--poi-thread", "--managed-titles"])
+    stages = ["--poi-thread", "--managed-titles", "--talk-model-selection"]
+    assert len(sys.argv) >= 2 and sys.argv[2:] == stages[: len(sys.argv) - 2]
     checkout = Path(sys.argv[1]).resolve(strict=True)
     advisor = admit(checkout)
     print(json.dumps(advisor))
@@ -56,4 +57,7 @@ if __name__ == "__main__":
         poi_thread = admit(checkout, HERE.parent / "poi-thread", advisor["source"], advisor["tree"])
         print(json.dumps(poi_thread))
     if "--managed-titles" in sys.argv[2:]:
-        print(json.dumps(admit(checkout, HERE.parent / "managed-titles", poi_thread["source"], poi_thread["tree"])))
+        managed_titles = admit(checkout, HERE.parent / "managed-titles", poi_thread["source"], poi_thread["tree"])
+        print(json.dumps(managed_titles))
+    if "--talk-model-selection" in sys.argv[2:]:
+        print(json.dumps(admit(checkout, HERE.parent / "talk-model-selection", managed_titles["source"], managed_titles["tree"])))
