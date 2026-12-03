@@ -95,6 +95,10 @@ function Get-ActiveRuleFacts($Rule, [string]$Direction) {
     $rawCodes = @($raw | Select-Object -First 24 | ForEach-Object {
         if ($_ -is [uint16] -and $_ -lt $enforcementClasses.Count) { [int]$_ } else { -1 }
     })
+    # ActiveStore can report both Full (1) and a profile without an active connection (5).
+    # The all-profile and unrestricted interface checks below must also pass.
+    $enforced = $raw.Count -le 24 -and ($rawCodes -contains 1) -and
+        (@($rawCodes | Where-Object { $_ -notin @(1, 5) }).Count -eq 0)
     [ordered]@{
         direction = $Direction
         policySource = @{ matched = $source -eq 'Local'; enumClass = Get-EnumClass $source @('None', 'Local', 'GroupPolicy', 'Dynamic', 'Generated', 'Hardcoded') }
@@ -102,7 +106,7 @@ function Get-ActiveRuleFacts($Rule, [string]$Direction) {
         profile = @{ matched = $profile -eq 'Any'; enumClass = Get-EnumClass $profile @('Any', 'Domain', 'Private', 'Public', 'Domain, Private', 'Domain, Public', 'Private, Public', 'Domain, Private, Public') }
         primaryStatus = @{ matched = $health -eq 'OK'; enumClass = Get-EnumClass $health @('Unknown', 'OK', 'Inactive', 'Degraded', 'Error') }
         edgeTraversal = @{ matched = $edge -eq 'Block'; enumClass = Get-EnumClass $edge @('Block', 'Allow', 'DeferToUser', 'DeferToApp') }
-        enforcement = @{ matched = ($formatted -join ',') -eq 'Full'; enumClass = $formattedClass }
+        enforcement = @{ matched = $enforced; enumClass = $formattedClass }
         cimEnforcementCodes = $rawCodes
         cimEnforcementCapped = $raw.Count -gt 24
     }
