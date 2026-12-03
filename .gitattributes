@@ -1,2 +1,5 @@
 *.bundle -text -diff
 *.patch -text -diff
+validation/loopback-only.mjs -text
+validation/monitor_windows_build.py -text
+validation/verify-fork.mjs text eol=lf
