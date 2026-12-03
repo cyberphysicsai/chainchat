@@ -89,8 +89,9 @@ export async function statusBubbleFixture() {
   assert.equal(wire.bootstrap.serverBuildId, build.buildId);
   assert.ok(wire.paths.length > 0 && wire.paths.every(route => route.startsWith('/chat/')));
   const appRoutes = new Set([...wire.paths, '/activity']);
-  const relativeManifests = new Set([...appRoutes].map(route =>
-    path.posix.join(path.posix.dirname(route), 'manifest.webmanifest')));
+  const relativeMetadata = new Map([...appRoutes].flatMap(route =>
+    ['manifest.webmanifest', 'favicon.svg', 'favicon.ico', 'apple-touch-icon.png']
+      .map(name => [path.posix.join(path.posix.dirname(route), name), name])));
   const { serverBuildId: _runtimeBuildId, ...bootstrap } = wire.bootstrap;
 
   const assets = new Set();
@@ -118,8 +119,8 @@ export async function statusBubbleFixture() {
         response.end(JSON.stringify({ ok: true }));
         return;
       }
-      const name = appRoutes.has(url.pathname) ? 'index.html' : relativeManifests.has(url.pathname)
-        ? 'manifest.webmanifest' : candidate.slice(1);
+      const name = appRoutes.has(url.pathname) ? 'index.html' :
+        (relativeMetadata.get(url.pathname) ?? candidate.slice(1));
       if (!Object.hasOwn(manifest.files, 'control-ui/' + name)) {
         missingAssets.add(url.pathname);
         response.writeHead(404).end();
