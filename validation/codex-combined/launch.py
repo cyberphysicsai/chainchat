@@ -73,7 +73,7 @@ def hosted_arguments():
     need(os.name == "nt" and platform.machine().upper() in {"AMD64", "X86_64"} and
          os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
          os.environ.get("RUNNER_OS") == "Windows" and os.environ.get("GITHUB_REPOSITORY") == "cyberphysicsai/chainchat" and
-         os.environ.get("GITHUB_REF") == REF and re.fullmatch(r"d+", os.environ.get("GITHUB_RUN_ID", "")),
+         os.environ.get("GITHUB_REF") == REF and re.fullmatch(r"[0-9]+", os.environ.get("GITHUB_RUN_ID", "")),
          "github-hosted-windows-required")
     need(len(sys.argv) == 4, "fixture-input-arguments")
     source, assets, npm = (Path(x).resolve(strict=True) for x in sys.argv[1:])
