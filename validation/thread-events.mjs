@@ -124,14 +124,23 @@ const send = async (rpc, target, message) => {
 export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, moveStage, peer, threads, calls }) {
   const { trace, timer, wake, visible } = threads;
   moveStage('admit-directive-only-native-trace');
-  for (const [message, level, reply] of [
-    ['/trace on', 'on', 'Plugin trace enabled.'],
-    ['/trace', 'on', 'Current trace level: on.'],
-    ['/trace off', 'off', 'Plugin trace disabled.'],
+  for (const [action, message, level, reply] of [
+    ['on', '/trace on', 'on', 'Trace enabled. Warning: trace output may contain sensitive information.'],
+    ['query', '/trace', 'on', 'Current trace level: on'],
+    ['off', '/trace off', 'off', 'Trace disabled.'],
   ]) {
     await send(rpc, trace, message);
-    await waitFor(async () => (await readRow(rpc, trace)).traceLevel === level &&
-      await assertHistory(rpc, trace, reply), 25_000);
+    let levelMatched = false;
+    let receiptMatched = false;
+    try {
+      await waitFor(async () => {
+        levelMatched = (await readRow(rpc, trace)).traceLevel === level;
+        receiptMatched = await assertHistory(rpc, trace, reply);
+        return levelMatched && receiptMatched;
+      }, 25_000);
+    } finally {
+      mark('native-trace-directive-step', { action, levelMatched, receiptMatched });
+    }
     assert.equal(peer.count(), 0);
     assert.equal((await readRow(rpc, visible)).traceLevel, undefined);
   }
@@ -202,7 +211,7 @@ export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, mov
 
 export async function verifyAfterRestart(rpc, threads, before) {
   assert.equal((await readRow(rpc, threads.trace)).traceLevel, 'off');
-  assert.ok(await assertHistory(rpc, threads.trace, 'Plugin trace disabled.'));
+  assert.ok(await assertHistory(rpc, threads.trace, 'Trace disabled.'));
   assert.equal((await readRow(rpc, threads.timer)).snoozedUntil, before.until);
   const wake = await readRow(rpc, threads.wake);
   assert.equal(wake.snoozedUntil, undefined);
