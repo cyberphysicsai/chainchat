@@ -25,6 +25,8 @@ async function readSave(page, expectedParams) {
   for (const method of ['config.patch', 'config.apply', 'config.openFile', 'chat.send', 'agent']) {
     assert.deepEqual(await requests(page, method), []);
   }
+  // The fixture's exact-response selector compares serialized property order.
+  return writes[0].params;
 }
 
 try {
@@ -54,7 +56,7 @@ try {
   await beginPendingSave(formPage);
   await inputs.first().fill(wire.renamedId);
   await inputs.first().blur();
-  await readSave(formPage, wire.formParams);
+  const actualFormParams = await readSave(formPage, wire.formParams);
   const formRows = JSON.parse(wire.formParams.raw).hooks.mappings;
   assert.deepEqual(formRows.map(row => [row.id, Object.hasOwn(row, 'sessionKey'), row.sessionKey]), [
     [wire.renamedId, false, undefined], [wire.retainedId, true, wire.marker],
@@ -64,7 +66,7 @@ try {
 
   stage = 'acknowledge the exact Form write through the mock Gateway CAS';
   await formPage.evaluate((params) => window.openclawControlUiE2eGateway.resolveDeferred('config.set', null,
-    { match: params, exactParams: true }), wire.formParams);
+    { match: params, exactParams: true }), actualFormParams);
   await formPage.waitForFunction(({ key, raw, baseHash }) => {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null');
     return saved?.revision === 1 && saved.raw === raw && saved.hash !== baseHash;
@@ -88,13 +90,13 @@ try {
   await editor.fill(wire.rawParams.raw);
   await beginPendingSave(rawPage);
   await rawPage.locator('.config-raw-actions').getByRole('button', { name: 'Save', exact: true }).click();
-  await readSave(rawPage, wire.rawParams);
+  const actualRawParams = await readSave(rawPage, wire.rawParams);
   assert.equal(JSON.parse(wire.rawParams.raw.split('\n').slice(1).join('\n')).hooks.mappings[0].sessionKey,
     wire.marker);
 
   stage = 'show the source restore refusal and keep the exact editable Raw draft';
   await rawPage.evaluate(({ error, params }) => window.openclawControlUiE2eGateway.rejectDeferred('config.set', error,
-    { match: params, exactParams: true }), { error: wire.refusal, params: wire.rawParams });
+    { match: params, exactParams: true }), { error: wire.refusal, params: actualRawParams });
   const rejection = failure(rawPage);
   // The stock redaction refusal is a bare INVALID_REQUEST without schema issues.
   await rejection.getByText('Couldn’t save settings. Try again.', { exact: true }).waitFor();
