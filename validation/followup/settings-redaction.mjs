@@ -85,6 +85,10 @@ try {
   await rawPage.waitForFunction(() => window.openclawControlUiE2eGateway.findRequests('config.schema').length > 0);
   stage = 'switch Advanced Settings to the Raw editor';
   await rawPage.getByRole('button', { name: 'Raw', exact: true }).click();
+  const rawField = rawPage.locator('.config-raw-field');
+  await rawField.waitFor();
+  stage = 'unlock editing only for the synthetic redacted Raw text';
+  await rawField.locator('button.config-raw-toggle').click();
   const editor = rawPage.locator('.config-raw-field textarea');
   await editor.waitFor();
   assert.equal(await editor.inputValue(), wire.original.raw);
