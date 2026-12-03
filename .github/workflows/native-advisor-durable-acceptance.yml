@@ -1,16 +1,16 @@
-name: ChainChat 16ad011 Advisor packaged Windows acceptance
+name: ChainChat 16ad011 Labs hot settings Windows acceptance
 
 on:
   push:
-    branches: [codex-validation-native-advisor-durable-acceptance]
+    branches: [codex-validation-native-l70-labs-hot-16ad011]
 
 permissions:
   actions: read
   contents: read
 
 jobs:
-  advisor:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable-acceptance'
+  labs:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l70-labs-hot-16ad011'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -88,7 +88,7 @@ jobs:
         run: |
           python -I -B distribution/validation/advisor-gateway/admit-install.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify live steering, durable result evidence and one-use late advice
+      - name: Verify applied Labs revisions without restarting the Gateway
         id: advisor
         shell: pwsh
         env:
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.advisor.outputs.l70_receipts != '' }}
         with:
-          name: chainchat-16ad011-windows-advisor-gateway-receipts
+          name: chainchat-16ad011-windows-labs-hot-gateway-receipts
           path: ${{ steps.advisor.outputs.l70_receipts }}
           if-no-files-found: error
           retention-days: 7

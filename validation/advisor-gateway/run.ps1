@@ -54,11 +54,12 @@ foreach ($check in @(
     @{File = $node; SHA = 'f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb'},
     @{File = $python; SHA = 'd4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd'},
     @{File = $monitor; SHA = '453c9a6176ac802e3dd5b48c7b86a38734efa97f5d77cec7ef626a466b343fd4'},
-    @{File = $pins; SHA = $PinsSha256}
+    @{File = $pins; SHA = $PinsSha256},
+    @{File = (Join-Path $PSScriptRoot 'labs-hot-config.mjs'); SHA = '14d123c3db9fa574f0341c773f63658e44258ad86914f3093a8cc23f58d21b17'}
 )) {
     Assert-Digest $check.File $check.SHA
 }
-foreach ($file in @('provider.mjs', 'scenario.mjs', 'loopback.mjs')) {
+foreach ($file in @('provider.mjs', 'loopback.mjs')) {
     $null = Get-PlainPath (Join-Path $PSScriptRoot $file)
 }
 
@@ -89,7 +90,7 @@ if ($env:GITHUB_OUTPUT) {
 $job = Join-Path $report 'job.jsonl'
 $log = Join-Path $report 'advisor-gateway.log'
 Copy-Item -LiteralPath $pins -Destination (Join-Path $report 'packaged-runtime-pins.json')
-& $python -I -B $monitor --stage 'hosted-windows-16ad011-advisor-gateway' `
+& $python -I -B $monitor --stage 'hosted-windows-16ad011-labs-hot-gateway' `
     --cwd $scratch --env-file $environment --log $log --start-mib 5120 --floor-mib 2304 --job-cap-mib 2560 `
     --baseline-seconds 6 --timeout-seconds 330 -- $node --max-old-space-size=364 $fixture $active $pins |
     Tee-Object -FilePath $job
@@ -115,7 +116,7 @@ Remove-Item -LiteralPath $disposableInstall -Recurse -Force
 [ordered]@{ scratchRemoved = !(Test-Path -LiteralPath $resolved); disposableInstallRemoved = !(Test-Path -LiteralPath $disposableInstall) } |
     ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding utf8NoBOM
 if ($terminal.state -eq 'completed' -and
-    @(Select-String -LiteralPath $log -SimpleMatch '"packagedAdvisorGatewayPass":true').Count -ne 1) {
-    throw 'No full Advisor Gateway acceptance receipt was recorded.'
+    @(Select-String -LiteralPath $log -SimpleMatch '"packagedLabsHotGatewayPass":true').Count -ne 1) {
+    throw 'No full Labs Gateway acceptance receipt was recorded.'
 }
 exit $exitCode

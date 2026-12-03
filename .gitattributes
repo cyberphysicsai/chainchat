@@ -1,4 +1,5 @@
 *.bundle -text -diff
 *.patch -text -diff
+validation/advisor-gateway/labs-hot-config.mjs text eol=lf
 validation/monitor_windows_build.py -text
 validation/advisor-gateway/*.mjs text eol=lf

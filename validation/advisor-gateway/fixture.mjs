@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { createAdvisorPeer } from './provider.mjs';
-import { checkAdvisor } from './scenario.mjs';
+import { createLabsChangeObserver, createLabsSeed, verifyLabsHotConfig } from './labs-hot-config.mjs';
 
 const version = '2.0.3';
 const source = '16ad011211f3f058afc3ee740d2606f60cebf378';
@@ -81,8 +81,8 @@ const modelRef = (id) => providerId + '/' + id;
 const workspace = path.join(scratch, 'workspace');
 const state = path.join(scratch, 'state');
 const configPath = path.join(state, 'openclaw.json');
-const events = [];
-const milestones = new Set();
+const configObserver = createLabsChangeObserver();
+let helloCount = 0;
 const diagnostics = new Set();
 const refusals = new Set();
 let gateway, client, peer, stockBroker = false, brokerWait = false, gatewayFault = false;
@@ -98,16 +98,7 @@ function logLine(line) {
   if (line === 'ADVISOR_OWNED_BROKER_WAIT') brokerWait = true;
   const blocked = /^ADVISOR_FIXTURE_REFUSAL (unowned-broker-listener|unowned-tcp-listener|unowned-broker-client|invalid-broker-registration|unregistered-broker|unowned-tcp-destination|unowned-dns-destination|unowned-datagram)$/u.exec(line);
   if (blocked) refusals.add(blocked[1]);
-  const key = 'agent:' + agentId + ':advisor-gateway-';
   const clean = line.replace(/\x1B\[[0-9;]*m/gu, '');
-  for (const [kind, prefix] of [
-    ['steered', 'advisor: steered active run for session '],
-    ['queued', 'advisor: queued next-turn correction for session '],
-  ]) {
-    for (const name of ['active', 'late']) {
-      if (clean.endsWith(prefix + key + name)) milestones.add(kind + ':' + key + name);
-    }
-  }
   for (const [kind, expression] of [
     ['configuration', /invalid config|configuration is invalid|unknown configuration/iu],
     ['broker-lifecycle', /spawn broker readiness deadline exceeded|native resource attachment/iu],
@@ -173,9 +164,7 @@ try {
       defaults: { skipBootstrap: true, utilityModel: '', systemAgent: { agentId },
         model: { primary: modelRef(defaultModel), fallbacks: [] } },
       entries: { [agentId]: { workspace } } },
-    plugins: { allow: ['advisor', 'openai'], slots: { memory: 'none' }, entries: {
-      advisor: { enabled: true, hooks: { allowConversationAccess: true, allowPromptModification: true },
-        config: { everyToolCalls: 2, everyMinutes: 0, reviewInstructions: 'Return a short harmless fixture reminder.' } },
+    plugins: { allow: ['openai'], slots: { memory: 'none' }, entries: {
       openai: { enabled: true },
     } },
     tools: { profile: 'minimal', alsoAllow: ['read'],
@@ -190,7 +179,9 @@ try {
         })) },
     } },
   };
-  await fs.writeFile(configPath, JSON.stringify(config), { mode: 0o600, flag: 'wx' });
+  const authored = JSON.stringify(createLabsSeed(config, openclaw), null, 2) + '\n';
+  const authoredSha256 = createHash('sha256').update(authored).digest('hex');
+  await fs.writeFile(configPath, authored, { mode: 0o600, flag: 'wx' });
   const scoped = {
     OPENCLAW_HOME: scratch, OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
     OPENCLAW_NO_RESPAWN: '1', OPENCLAW_NO_AUTO_UPDATE: '1', OPENCLAW_SKIP_CHANNELS: '1',
@@ -223,25 +214,17 @@ try {
     url: endpoint, deviceAuthScope: endpoint, token: gatewayKey, role: 'operator',
     clientName: 'cli', mode: 'backend', sharedStateMode: 'read-only',
     scopes: ['operator.read', 'operator.write', 'operator.admin', 'operator.pairing'], deviceIdentity: device(),
-    onHelloOk: (value) => { ready = value; },
+    onHelloOk: (value) => { ready = value; helloCount++; },
     onConnectError: () => { gatewayFault = true; },
-    onEvent: (event) => {
-      if (event.event !== 'chat') return;
-      if (events.length >= 750) {
-        diagnostics.add('event-cap');
-        gatewayFault = true;
-        return;
-      }
-      events.push(event);
-    },
+    onEvent: (event) => configObserver.onEvent(event),
   });
   client.start();
   await waitFor(() => ready?.auth?.scopes?.includes('operator.admin'), 'owned operator');
   const rpc = (method, params) => client.request(method, params, { timeoutMs: 30_000 });
-  const proof = await checkAdvisor({
-    rpc, peer, agentId, selectedRef: modelRef(selectedModel), mark,
-    waitEvent: (condition) => waitFor(() => events.find(condition), 'correlated terminal chat event'),
-    waitAdvisor: (condition, key) => waitFor(() => milestones.has(condition + ':' + key), 'native Advisor ' + condition),
+  const proof = await verifyLabsHotConfig({
+    rpc, waitFor, observer: configObserver, scratch, configPath, authoredSha256, mark,
+    continuity: () => ({ pid: gateway.pid, hellos: helloCount }),
+    assertNoModelWork: () => peer.assertSettled([]),
   });
   assert.deepEqual((await fs.readdir(workspace)).sort(), ['alpha.txt', 'beta.txt', 'gamma.txt']);
   for (const { file, value } of Object.values(notes)) {
@@ -249,7 +232,7 @@ try {
     assert.equal(await fs.readFile(file, 'utf8'), value + '\n');
   }
   assert.equal(refusals.size, 0);
-  console.log(JSON.stringify({ packagedAdvisorGatewayPass: true, source, openclaw,
+  console.log(JSON.stringify({ packagedLabsHotGatewayPass: true, source, openclaw,
     managedSkillEnforcement: false, nativeCompatibilityMode: true, stockBrokerConnected: stockBroker, brokerWait,
     sourceWorkspacePreserved: true, ...proof }));
 } catch (failure) {
