@@ -55,6 +55,11 @@ const gatewayToken = randomUUID();
 const voiceToken = randomUUID();
 const modelToken = randomUUID();
 const agentId = "talk-delegation-fixture";
+const controlAgentId = "talk-poi-text-control";
+const controlQuestion = "Reply briefly for the isolated Talk PoI text control. Do not use tools.";
+const controlReply = "The isolated PoI text control completed.";
+const poiFacts = { status: false, readiness: false, malformedReadinessDenied: false,
+  talkOnlyScopeDenied: false, controlWire: false, ordinaryTextFinal: false };
 const textProvider = "talkfixture";
 const defaultModel = "text-fixture-default";
 const selectedModel = "text-fixture-selected";
@@ -189,23 +194,38 @@ const peer = createServer(async (request, response) => {
     const raw = await readBody(request);
     assert.ok(![gatewayToken, voiceToken, modelToken, deniedWord].some((value) => raw.includes(value)), "An unauthorized value entered inference");
     const body = JSON.parse(raw);
-    assert.equal(body.model, selectedModel, "Delegation must use the session text-model override");
+    const content = allText(body);
+    const userText = body.messages.filter((row) => row.role === "user").map((row) => messageText(row.content)).join("\n");
+    const job = userText.includes(controlQuestion) ? "ordinary-control"
+      : userText.includes(cancelQuestion) ? "cancel"
+        : userText.includes(positiveQuestion) ? content.includes(readWord) ? "read-complete" : "read-start"
+          : "unclassified";
+    assert.equal(body.model, selectedModel, "The fixture conversation must use the session-selected model");
     assert.equal(body.stream, true);
     const system = body.messages.filter((row) => row.role === "system" || row.role === "developer")
       .map((row) => messageText(row.content)).join("\n");
-    assert.equal(system.split("[ChainChat Proof of Interaction]").length - 1, 1);
-    assert.match(system, /proof-of-interaction[\\/]+SKILL\.md/iu);
+    const markers = system.split("[ChainChat Proof of Interaction]").length - 1;
+    const selectedOwner = job === "ordinary-control" ? controlAgentId : agentId;
+    const ownChain = path.join(state, "chainchat", "agents", "agent-" + selectedOwner);
+    const normalize = (value) => value.replaceAll("\\", "/").replace(/\/{2,}/gu, "/");
+    const canonicalSkillPath = /proof-of-interaction[\\/]+SKILL\.md/iu.test(system);
+    const ownAgentChain = normalize(system).includes(normalize(ownChain));
+    console.log(JSON.stringify({ talkPoiProviderBoundary: job, selectedModel: true,
+      taggedContext: markers === 1, unexpectedMarkerMultiplicity: markers > 1,
+      canonicalSkillPath, ownAgentChain }));
+    assert.notEqual(job, "unclassified", "The observed provider call was not a known Talk or ordinary text request");
+    assert.equal(markers, 1, "The classified model call must carry one native PoI context");
+    assert.ok(canonicalSkillPath && ownAgentChain, "The loaded PoI context must refer to its own disposable agent");
+    if (job === "ordinary-control") {
+      assert.equal(poiFacts.controlWire, false);
+      poiFacts.controlWire = true;
+      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      return sse(response, { content: controlReply }, "stop");
+    }
     const names = (body.tools ?? []).map((row) => row.function?.name);
     const read = names.find((name) => name?.toLowerCase() === "read");
     assert.ok(read, "Configured safe read missing from the delegated tool grant");
     assert.ok(!names.some((name) => /^(exec|process|write|edit|apply_patch|browser)$/iu.test(name)), "Delegated model gained a forbidden tool");
-    const content = allText(body);
-    const job = content.includes(cancelQuestion)
-      ? "cancel"
-      : content.includes(positiveQuestion)
-        ? content.includes(readWord) ? "read-complete" : "read-start"
-        : "unexpected";
-    assert.notEqual(job, "unexpected", "Unexpected synthetic model workload");
     assert.ok(!modelRequests.has(job), "Duplicate delegated request");
     captured.received++;
     const exchange = { body, content, read, response, closedEarly: false, released: false };
@@ -365,7 +385,7 @@ try {
     agents: {
       ownership: "explicit",
       defaults: { model: { primary: providerRef(defaultModel), fallbacks: [] }, skipBootstrap: true, utilityModel: "", systemAgent: { agentId } },
-      entries: { [agentId]: { workspace } },
+      entries: { [agentId]: { workspace }, [controlAgentId]: { workspace } },
     },
     tools: {
       profile: "minimal", alsoAllow: ["read"], deny: ["exec", "process", "write", "edit", "apply_patch", "browser"],
@@ -435,6 +455,62 @@ try {
   const { GatewayClient } = await import(pathToFileURL(path.join(runtime, "dist", "plugin-sdk", "gateway-runtime.js")).href);
   const owner = await connect(GatewayClient, endpoint, ["operator.read", "operator.write", "operator.admin", "operator.talk"], events);
   const outsider = await connect(GatewayClient, endpoint, ["operator.talk"], unrelatedEvents);
+
+  progress("chainchat-native-readiness");
+  const readinessFailureClass = (error) => {
+    const allowed = ["INVALID_REQUEST", "UNAVAILABLE", "FORBIDDEN", "CLIENT_TIMEOUT"];
+    return allowed.includes(error?.code) ? error.code : "other";
+  };
+  try {
+    const status = await owner("chainchat.status", {});
+    assert.ok(status.skill === "proof-of-interaction" && status.activation === "native");
+    assert.ok(status.release === undefined || status.release === manifest.version);
+    poiFacts.status = true;
+  } catch (error) {
+    console.log(JSON.stringify({ talkPoiStatusRefused: readinessFailureClass(error), nativeCategories: [...gatewayCategories] }));
+    throw new Error("The installed fixture did not confirm ChainChat plugin registration");
+  }
+  try {
+    const ready = await owner("chainchat.readiness", {});
+    assert.ok(ready.ready === true && ready.skill === "proof-of-interaction");
+    assert.equal(ready.pid, gateway.pid);
+    assert.equal(ready.revision, "7fb41d7087aacc23e390441458e680d63c27d15a");
+    assert.ok(ready.release === undefined || ready.release === manifest.version);
+    poiFacts.readiness = true;
+  } catch (error) {
+    console.log(JSON.stringify({ talkPoiReadinessRefused: readinessFailureClass(error), nativeCategories: [...gatewayCategories] }));
+    throw new Error("The installed fixture did not verify the ChainChat Python and skill runtime");
+  }
+  await assert.rejects(owner("chainchat.readiness", { fixtureInvalid: true }), (error) =>
+    error?.code === "INVALID_REQUEST");
+  poiFacts.malformedReadinessDenied = true;
+  await assert.rejects(outsider("chainchat.readiness", {}), (error) =>
+    error?.details?.code === "MISSING_SCOPE" ||
+      (error?.code === "FORBIDDEN" && /scope|permission/iu.test(error.message)));
+  poiFacts.talkOnlyScopeDenied = true;
+  assert.equal(captured.received, 0);
+  assert.equal(socketCount, 0);
+  console.log(JSON.stringify({ talkPoiPreflight: { ...poiFacts } }));
+
+  progress("ordinary-poi-text-control");
+  const control = await owner("sessions.create", {
+    agentId: controlAgentId, incognito: true, model: providerRef(selectedModel),
+  });
+  assert.ok(control.key.startsWith("agent:" + controlAgentId + ":") && control.sessionId);
+  const controlRun = await owner("chat.send", {
+    sessionKey: control.key, sessionId: control.sessionId, message: controlQuestion,
+    idempotencyKey: randomUUID(), deliver: false,
+  });
+  assert.ok(controlRun.runId);
+  await waitFor(() => events.some(({ event, payload }) => event === "chat" &&
+    payload?.runId === controlRun.runId && payload?.state === "final" &&
+    messageText(payload.message?.content).includes(controlReply)), "ordinary PoI text-control final");
+  assert.equal(poiFacts.controlWire, true);
+  poiFacts.ordinaryTextFinal = true;
+  assert.equal(captured.received, 0, "The text canary is counted separately from delegated calls");
+  assert.equal(socketCount, 0, "No voice socket before the ordinary text control");
+  console.log(JSON.stringify({ talkPoiOrdinaryControl: { ...poiFacts } }));
+
   const session = await owner("sessions.create", { agentId, incognito: true, model: providerRef(selectedModel) });
   assert.ok(session.key.startsWith("agent:" + agentId + ":") && session.runStarted !== true);
 
@@ -522,7 +598,7 @@ try {
   console.log(JSON.stringify({
     exactInstalledTalkRelayDelegation: true,
     installed: manifest.version, openclaw: build.version, releaseSource: manifest.source,
-    sessionSelectedModel: true, automaticPoI: true, permissionProjection: true, fixedWorkspaceReads: 1,
+    sessionSelectedModel: true, automaticPoI: true, ordinaryTextControlInference: 1, poiFacts, permissionProjection: true, fixedWorkspaceReads: 1,
     ownerSteeringDeliveredOnce: true, crossConnectionControlDenied: true,
     matchingRunAborted: true, providerStreamClosed: true, retiredRunSteeringRefused: true,
     nativeProviderToolResult: true, completedConsults: captured.completed, syntheticTextRequests: captured.received,
