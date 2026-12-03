@@ -1,2 +1,3 @@
 *.bundle -text -diff
 validation/late-renderer/renderer.patch -text -diff
+validation/late-renderer/sidebar-plugin.mjs text eol=lf

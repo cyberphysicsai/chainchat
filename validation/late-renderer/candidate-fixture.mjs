@@ -25,7 +25,7 @@ const mime = {
 
 export async function candidateFixture(scenario) {
   assert.equal(process.argv.length, 5);
-  assert.ok(['markdown', 'reconnect'].includes(scenario));
+  assert.ok(['markdown', 'reconnect', 'sidebar'].includes(scenario));
   const [source, manifestPath, scratch] = await Promise.all([
     process.argv[2], process.argv[3], process.cwd(),
   ].map(filename => fs.realpath(filename)));
@@ -58,9 +58,11 @@ export async function candidateFixture(scenario) {
   const entry = [...markup.matchAll(/\bsrc="(?:\.\/|\/)?(assets\/index-[\w-]+\.js)"/gu)].map(match => match[1]);
   assert.equal(entry.length, 1, 'The stock entry chunk is required');
   const names = Object.keys(manifest.files).map(name => name.slice('control-ui/'.length));
-  const owners = scenario === 'markdown'
-    ? [/^assets\/markdown-runtime-[\w-]+\.js$/u, /^assets\/control-ui-boot-shared-styles-[\w-]+\.css$/u]
-    : [/^assets\/link-reader-hovercard-[\w-]+\.js$/u];
+  const owners = {
+    markdown: [/^assets\/markdown-runtime-[\w-]+\.js$/u, /^assets\/control-ui-boot-shared-styles-[\w-]+\.css$/u],
+    reconnect: [/^assets\/link-reader-hovercard-[\w-]+\.js$/u],
+    sidebar: [/^assets\/app-sidebar-pages-[\w-]+\.js$/u],
+  }[scenario];
   const required = ['index.html', ...entry, ...owners.map(pattern => {
     const matches = names.filter(name => pattern.test(name));
     assert.equal(matches.length, 1, pattern.source);
@@ -70,18 +72,29 @@ export async function candidateFixture(scenario) {
 
   const generated = fileURLToPath(new URL(`./${scenario}-wire.mjs`, import.meta.url));
   const tsx = pathToFileURL(path.join(source, 'scripts', 'tsx.mjs')).href;
+  const plugin = scenario === 'sidebar' ? await fs.readFile(new URL('./sidebar-plugin.mjs', import.meta.url)) : null;
+  const pluginDigest = plugin && sha(plugin);
+  if (plugin) assert.equal(pluginDigest, '818b2b4a13eca00e84d25988ce1e398b76637169a6c22bbde57495bce054de62');
   const { stdout } = await promisify(execFile)(process.execPath,
-    ['--max-old-space-size=192', '--import', tsx, generated, source, build.buildId],
+    ['--max-old-space-size=192', '--import', tsx, generated, source, build.buildId, ...(plugin ? [pluginDigest] : [])],
     { cwd: scratch, windowsHide: true, timeout: 25_000, maxBuffer: 1024 * 1024 });
   const wire = JSON.parse(stdout);
   assert.equal(wire.bootstrap.serverBuildId, build.buildId);
   const { serverBuildId: _runtimeBuildId, ...reconnectBootstrap } = wire.bootstrap;
-  const bootstrap = scenario === 'markdown' ? wire.bootstrap : reconnectBootstrap;
+  const bootstrap = scenario === 'reconnect' ? reconnectBootstrap : wire.bootstrap;
+  const pluginRoute = plugin ? `/__openclaw__/plugins/control-ui/sidebar-fixture/${pluginDigest}/sidebar.mjs` : null;
+  if (plugin) {
+    assert.equal(wire.entryUrl, pluginRoute);
+    assert.equal(bootstrap.pluginAssetsRequireAuth, true);
+    assert.deepEqual(bootstrap.pluginFrameGrants,
+      [{ pluginId: 'sidebar-fixture', path: '/__openclaw__/plugins/control-ui/sidebar-fixture/', match: 'prefix' }]);
+  }
 
   const assets = new Set();
   const blocked = [];
   const missingAssets = new Set();
   const errors = [];
+  let pluginReads = 0;
   let origin;
   const server = http.createServer(async (request, response) => {
     try {
@@ -89,6 +102,18 @@ export async function candidateFixture(scenario) {
       if (request.headers.host !== new URL(origin).host || url.origin !== origin || request.method !== 'GET') {
         blocked.push('unexpected HTTP origin or method');
         response.writeHead(403).end();
+        return;
+      }
+      if (plugin && url.pathname === pluginRoute && !url.search) {
+        pluginReads++;
+        response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        response.end(plugin);
+        return;
+      }
+      if (plugin && url.pathname.startsWith('/__openclaw__/plugins/control-ui/')) {
+        blocked.push('unexpected synthetic plugin route');
+        response.writeHead(404).end();
         return;
       }
       const routeDirectory = path.posix.dirname(wire.pathname);
@@ -155,7 +180,8 @@ export async function candidateFixture(scenario) {
       args: ['--disable-background-networking', '--disable-component-update', '--no-first-run', '--disable-sync',
         '--no-default-browser-check', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
     assert.equal(browser.version(), browserPin.browserVersion);
-    const context = await browser.newContext({ viewport: { width: 1260, height: 880 }, locale: 'en-US',
+    const viewport = scenario === 'sidebar' ? { width: 1440, height: 940 } : { width: 1260, height: 880 };
+    const context = await browser.newContext({ viewport, locale: 'en-US',
       timezoneId: 'UTC', reducedMotion: scenario === 'reconnect' ? 'reduce' : 'no-preference', serviceWorkers: 'block' });
     await context.route('**/*', route => {
       if (new URL(route.request().url()).origin === origin && route.request().method() === 'GET') return route.continue();
@@ -172,7 +198,8 @@ export async function candidateFixture(scenario) {
     page.setDefaultTimeout(scenario === 'reconnect' ? 10_000 : 8_000);
     console.log(JSON.stringify({ scenario, source: manifest.source, manifestSha256, chromiumVersion: browser.version(),
       chromiumRevision: browserPin.revision, chromiumRegistrySha256: sha(browserRegistry) }));
-    return { origin, page, assets, blocked, missingAssets, errors, wire, manifest, manifestSha256, required, close };
+    return { origin, page, assets, blocked, missingAssets, errors, wire, manifest, manifestSha256, required, close,
+      pluginDigest, pluginReads: () => pluginReads };
   } catch (error) {
     await close();
     throw error;

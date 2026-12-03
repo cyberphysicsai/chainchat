@@ -101,7 +101,7 @@ try {
     assets: Object.keys(files).length, buildId: build.buildId }));
 
   const results = {};
-  for (const scenario of ['markdown', 'reconnect']) {
+  for (const scenario of ['markdown', 'reconnect', 'sidebar']) {
     const scratch = path.join(home, 'cc-ui-' + randomUUID());
     await fs.mkdir(scratch);
     const isolated = { ...env };
@@ -115,7 +115,7 @@ try {
   assert.equal(sha(await fs.readFile(manifestFile)), manifestSha256);
   assert.deepEqual(await hashUi(ui), files);
   console.log(JSON.stringify({ candidateBrowserFixtures: results, source: commit, manifestSha256 }));
-  assert.deepEqual(results, { markdown: 0, reconnect: 0 });
+  assert.deepEqual(results, { markdown: 0, reconnect: 0, sidebar: 0 });
 } finally {
   assert.equal(path.dirname(await fs.realpath(home)), evidence);
   assert.match(path.basename(home), /^cc-renderer-home-[a-zA-Z0-9]+$/u);
