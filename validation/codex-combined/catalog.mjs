@@ -10,7 +10,6 @@ import { pathToFileURL } from 'node:url';
 
 const SOURCE = '823e60fcb418a5edbb139d0f3b54ae087a865ac4';
 const CODEX_SHA = '3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6';
-const CODEX_FORWARDER = '@echo off\r\n"%~dp0\\codex.exe" %*\r\n';
 const readJSON = async (filename) => JSON.parse(await fs.readFile(filename, 'utf8'));
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const emit = (payload) => process.stdout.write(JSON.stringify(payload) + '\n');
@@ -59,12 +58,8 @@ try {
     await readJSON(path.join(scratch, 'plan.json'));
   const [plugin, modules] = [path.join(scratch, 'node_modules', '@openclaw', 'codex'), path.join(release, 'node_modules')];
   const binary = path.join(scratch, 'runtime', 'codex.exe');
-  const forwarder = path.join(scratch, 'runtime', 'codex.cmd');
   const workspace = path.join(scratch, 'writable', 'workspace');
   assert.equal(await hashFile(binary), CODEX_SHA);
-  await samePath(forwarder, forwarder);
-  assert.ok((await fs.lstat(forwarder)).isFile());
-  assert.equal(await fs.readFile(forwarder, 'utf8'), CODEX_FORWARDER);
   assert.deepEqual(canonicalEnv(process.env), canonicalEnv(nodeEnv));
   assert.equal(os.homedir(), nativeEnv.USERPROFILE);
   for (const [key, value] of Object.entries(nativeEnv)) {
@@ -127,11 +122,11 @@ try {
   const { start } = supervisionOptions({
     env: nativeEnv,
     agentDir: nativeEnv.OPENCLAW_HOME,
-    pluginConfig: { appServer: { transport: 'stdio', command: forwarder, args: argv, clearEnv } },
+    pluginConfig: { appServer: { transport: 'stdio', command: binary, args: argv, clearEnv } },
   });
   assert.equal(start.transport, 'stdio');
   assert.equal(start.commandSource, 'config');
-  assert.equal(start.command, forwarder);
+  assert.equal(start.command, binary);
   assert.deepEqual(start.args, argv);
   assert.equal(start.url, undefined);
   assert.equal(start.authToken, undefined);
@@ -140,12 +135,10 @@ try {
   const effective = spawnEnvironment(options);
   assert.deepEqual(canonicalEnv(effective), canonicalEnv(nativeEnv));
   const invocation = spawnInvocation(options, effective);
-  // Stock OpenClaw parses this forwarder and starts the same exe in headless stdio mode.
-  assert.equal(invocation.resolution, 'exe-entrypoint');
+  assert.equal(invocation.resolution, 'direct');
   assert.equal(invocation.command, binary);
   assert.deepEqual(invocation.argv, argv);
-  assert.ok(invocation.shell === undefined || invocation.shell === false);
-  assert.equal(invocation.windowsHide, true);
+  assert.ok(!invocation.shell);
 
   client = await CodexAppServerClient.start(options);
   stage = 'verify-native-membership';
@@ -193,7 +186,7 @@ try {
     { exited: true, cleanup: 'closed' });
   client = undefined;
   emit({ type: 'catalog-complete', pages: 2, version: '0.172.0', identityHomeReported,
-    promptInput: false, stockGracefulClose: true, stockHeadlessForwarder: true });
+    promptInput: false, stockGracefulClose: true });
   pass = true;
 } catch (error) {
   emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError' });

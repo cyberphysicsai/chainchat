@@ -1,9 +1,12 @@
-"""Windows Job custody for the installed Node driver and its one native Codex child."""
+"""Windows Job custody for the catalog driver, Codex and OS console hosts."""
 
 import ctypes as c
 from ctypes import wintypes as w
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from hashlib import file_digest
 import os
+from pathlib import Path
+import stat
 import subprocess
 from time import monotonic, sleep
 
@@ -56,8 +59,7 @@ class JobAccounting(c.Structure):
 
 
 class JobProcessIds(c.Structure):
-    # Give the variable-length readback room to report extra processes. The Job
-    # limit and the exact membership checks still require only the two expected PIDs.
+    # Room for diagnostic reporting beyond the allowed four members.
     _fields_ = [("assigned", w.DWORD), ("count", w.DWORD), ("pids", SIZE * 16)]
 
 
@@ -81,11 +83,23 @@ wait = bind(kernel, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
 end_process = bind(kernel, "TerminateProcess", w.BOOL, w.HANDLE, w.UINT)
 end_job = bind(kernel, "TerminateJobObject", w.BOOL, w.HANDLE, w.UINT)
 exit_code = bind(kernel, "GetExitCodeProcess", w.BOOL, w.HANDLE, c.POINTER(w.DWORD))
+system_directory = bind(kernel, "GetSystemDirectoryW", w.UINT, w.LPWSTR, w.UINT)
+open_file = bind(kernel, "CreateFileW", w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, P,
+                 w.DWORD, w.DWORD, w.HANDLE)
 
 
 def require(condition, stage):
     if not condition:
         raise OSError(c.get_last_error(), stage)
+
+
+def expect(condition, stage, snapshot=None):
+    if not condition:
+        failure = RuntimeError(stage)
+        failure.job_contract_stage = stage
+        if snapshot is not None:
+            failure.membership = snapshot
+        raise failure
 
 
 def preserve_cleanup_failure(primary, failure):
@@ -106,16 +120,64 @@ def read_token(token, information):
 JOB_FLAGS = 0x2000 | 0x0200 | 0x0008  # Kill on close, memory cap, active-process limit.
 JOB_BREAKAWAY_FLAGS = 0x0800 | 0x1000
 JOB_MEMORY = 768 * 1024 * 1024
-MAX_PROCESSES = 2
+MAX_CONSOLE_HOSTS = 2
+MAX_PROCESSES = 2 + MAX_CONSOLE_HOSTS
+QUERY_AND_SYNCHRONIZE = 0x100000 | 0x1000
+INVALID_HANDLE = c.c_void_p(-1).value
+REPARSE_POINT = 0x0400
 
 
-def verify_process(process, binary, job):
+@contextmanager
+def pin_system_console_host(system):
+    """Pin the hosted runner's OS-owned image across the disposable scope."""
+    buffer = c.create_unicode_buffer(32768)
+    length = system_directory(buffer, len(buffer))
+    require(0 < length < len(buffer), "console-host-system-directory")
+    system32 = Path(buffer.value)
+    expect(system32 == system / "System32" and system32.resolve(strict=True) == system32,
+           "console-host-system-directory-identity")
+    path = system32 / "conhost.exe"
+    metadata = path.lstat()
+    expect(stat.S_ISREG(metadata.st_mode) and not metadata.st_file_attributes & REPARSE_POINT and
+           path.resolve(strict=True) == path, "console-host-file-custody")
+    # Keep the canonical image open for read, without sharing writes or deletion.
+    handle = open_file(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+    require(handle and handle != INVALID_HANDLE, "console-host-file-open")
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        close_handle(handle)
+        raise
+    with os.fdopen(descriptor, "rb") as image:
+        def identity(st):
+            return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+        pinned_identity = identity(metadata)
+        expect(metadata.st_ino > 0 and metadata.st_size > 0 and identity(os.fstat(image.fileno())) == pinned_identity,
+               "console-host-file-identity")
+        pinned_hash = file_digest(image, "sha256").hexdigest()
+
+        def verify():
+            expect(identity(path.lstat()) == pinned_identity and identity(os.fstat(image.fileno())) == pinned_identity,
+                   "console-host-file-changed")
+            image.seek(0)
+            expect(file_digest(image, "sha256").hexdigest() == pinned_hash, "console-host-bytes-changed")
+
+        yield path, pinned_hash, verify
+
+
+def verify_exact_image(process, binary, job):
     member = w.BOOL()
-    require(in_job(process, job, c.byref(member)) and member.value, "job-membership")
+    require(in_job(process, job, c.byref(member)), "job-membership-query")
+    expect(member.value, "job-membership")
     image_size = w.DWORD(32768)
     image = c.create_unicode_buffer(image_size.value)
     require(process_image(process, 0, image, c.byref(image_size)), "image-query")
-    require(os.path.normcase(image.value) == os.path.normcase(str(binary)), "image-pin")
+    expect(os.path.normcase(image.value) == os.path.normcase(str(binary)), "image-pin")
+
+
+def verify_process(process, binary, job):
+    verify_exact_image(process, binary, job)
     token = w.HANDLE()
     require(open_token(process, 0x0008, c.byref(token)), "open-token")
     try:
@@ -207,12 +269,12 @@ def job_process_ids(job, observations, stage, *, exact=True):
         observations.checkpoints.append({"stage": stage, "observationsAvailable": False})
         return None
     snapshot = observations.record(stage, job, members, returned.value, accounting)
-    if exact and not (members.assigned == members.count == accounting.active and
-                      0 < accounting.active <= MAX_PROCESSES):
-        failure = RuntimeError("job-member-count")
-        failure.membership = snapshot
-        raise failure
-    return set(members.pids[:accounting.active]) if exact else None
+    if exact:
+        expect(members.assigned == members.count == accounting.active and 0 < accounting.active <= MAX_PROCESSES and
+               JobProcessIds.pids.offset + members.count * c.sizeof(SIZE) <= returned.value,
+               "job-member-count", snapshot)
+        return set(members.pids[:accounting.active])
+    return None
 
 
 def job_accounting(job):
@@ -221,20 +283,72 @@ def job_accounting(job):
     return accounting
 
 
+def require_expected_roster(ids, snapshot, driver_pid, child_pid):
+    helpers = ids - {driver_pid, child_pid}
+    expected = {"catalog-node": 1, "catalog-codex": 1}
+    if helpers:
+        expected["system32-conhost"] = len(helpers)
+    limits = snapshot["limits"]
+    expect(limits == {"readback": True, "activeProcessLimitEnabled": True, "killOnClose": True,
+                      "memoryLimitEnabled": True, "maxActive": MAX_PROCESSES, "memoryBytes": JOB_MEMORY,
+                      "breakawayAllowed": False}, "catalog-job-limits", snapshot)
+    expect({driver_pid, child_pid} <= ids and len(helpers) <= MAX_CONSOLE_HOSTS and snapshot["imageKinds"] == expected and
+           snapshot["assigned"] == snapshot["listed"] == snapshot["active"] == snapshot["total"] == len(ids) and
+           snapshot["terminatedByLimit"] == 0, "catalog-job-member-roles", snapshot)
+    return helpers
+
+
 @contextmanager
-def verify_native_child(job, driver_pid, child_pid, binary, observations):
-    require(type(child_pid) is int and 0 < child_pid < 2**32 and child_pid != driver_pid, "native-pid")
-    require(job_process_ids(job, observations, "native-started") == {driver_pid, child_pid}, "native-job-ids")
-    handle = open_process(0x100000 | 0x1000, False, child_pid)  # Synchronize and query-limited only.
+def verify_native_child(job, driver_handle, driver_pid, child_pid, driver_binary, binary, console_host, observations):
+    expect(type(child_pid) is int and 0 < child_pid < 2**32 and child_pid != driver_pid, "native-pid")
+    initial = job_process_ids(job, observations, "native-started")
+    require_expected_roster(initial, observations.checkpoints[-1], driver_pid, child_pid)
+    handle = open_process(QUERY_AND_SYNCHRONIZE, False, child_pid)
     require(handle, "native-open-handle")
-    try:
+    with ExitStack() as stack:
+        stack.callback(close_handle, handle)
+        verify_process(driver_handle, driver_binary, job)
         verify_process(handle, binary, job)
-        require(wait(handle, 0) == 258 and
-                job_process_ids(job, observations, "native-verified") == {driver_pid, child_pid},
-                "native-alive-and-owned")
-        yield handle
-    finally:
-        close_handle(handle)
+        # Require a coherent second sample. Allow only known console peers while the OS
+        # finishes startup, then retain each approved member handle across the exchange.
+        deadline = monotonic() + 1
+        previous = initial
+        while True:
+            sleep(0.05)
+            verified = job_process_ids(job, observations, "native-observe")
+            helpers = require_expected_roster(verified, observations.checkpoints[-1], driver_pid, child_pid)
+            if verified == previous:
+                break
+            expect(monotonic() < deadline, "catalog-job-membership-not-stable", observations.checkpoints[-1])
+            previous = verified
+        console_handles = []
+        for pid in helpers:
+            helper = open_process(QUERY_AND_SYNCHRONIZE, False, pid)
+            require(helper, "console-host-open-handle")
+            stack.callback(close_handle, helper)
+            verify_exact_image(helper, console_host, job)
+            console_handles.append(helper)
+        expect(all(wait(member, 0) == 258 for member in (driver_handle, handle, *console_handles)),
+               "catalog-job-member-not-live")
+        final = job_process_ids(job, observations, "native-verified")
+        require_expected_roster(final, observations.checkpoints[-1], driver_pid, child_pid)
+        expect(final == verified, "catalog-job-members-changed-before-initialize", observations.checkpoints[-1])
+        yield handle, tuple(console_handles)
+
+
+def verify_retired_job(job, console_handles, observations):
+    total = 2 + len(console_handles)
+    deadline = monotonic() + 3
+    while True:
+        accounting = job_accounting(job)
+        expect(accounting.total == total and accounting.terminated == 0,
+               "catalog-job-unexpected-lifetime-membership")
+        if accounting.active == 0:
+            expect(all(wait(handle, 0) == 0 for handle in console_handles), "catalog-console-hosts-not-retired")
+            job_process_ids(job, observations, "retired", exact=False)
+            return
+        expect(monotonic() < deadline, "catalog-job-members-not-retired")
+        sleep(0.05)
 
 
 def stop_suspended_driver(process):
@@ -326,8 +440,8 @@ def node_driver(binary, arguments, cwd, environment, check_firewall, observation
         verify_process(process.process, binary, job)
         limits = JobLimits()
         require(query_job(job, 9, c.byref(limits), c.sizeof(limits), None), "job-readback")
-        require(limits.basic.flags & JOB_FLAGS == JOB_FLAGS and limits.basic.process_count == MAX_PROCESSES and
-                limits.job_memory == JOB_MEMORY, "job-readback-limits")
+        expect(limits.basic.flags & (JOB_FLAGS | JOB_BREAKAWAY_FLAGS) == JOB_FLAGS and
+               limits.basic.process_count == MAX_PROCESSES and limits.job_memory == JOB_MEMORY, "job-readback-limits")
         require(job_process_ids(job, observations, "driver-suspended") == {process.pid},
                 "suspended-node-only-job-member")
         for fd in child_fds:
