@@ -86,11 +86,14 @@ let admin;
 let blockedAttempt = false;
 let childError = false;
 let spawnStatus = 'not-started';
+let brokerWaited = false;
+let brokerConnected = false;
 let readinessAttempts = 0;
 let lastReadiness = 'not-attempted';
 const networkDenials = new Set();
 const knownNetworkDenials = new Set([
   'unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'unexpected-tcp-connection',
+  'unexpected-pipe-client', 'invalid-broker-registration', 'different-broker-endpoint',
   'github-transport-target', 'github-transport-credential', 'github-transport-verification-subject',
   'github-transport-private-item',
 ]);
@@ -142,6 +145,7 @@ try {
   Object.assign(process.env, {
     CHAINCHAT_FIXTURE_SCRATCH: scratch,
     CHAINCHAT_FIXTURE_BROKER_ENTRY: path.join(packageRoot, 'dist/process/spawn-broker/worker.js'),
+    CHAINCHAT_FIXTURE_BROKER_NONCE: randomBytes(16).toString('hex'),
     CHAINCHAT_FIXTURE_GATEWAY_PORT: String(port),
   });
   await import('./loopback-only.mjs');
@@ -221,6 +225,8 @@ try {
       const lines = (receiptTail + bytes.toString('utf8')).split(/\r?\n/u);
       receiptTail = lines.pop().slice(-3000);
       for (const line of lines) {
+        if (line === 'CHAINCHAT_WSS_BROKER_WAIT') brokerWaited = true;
+        if (line === 'CHAINCHAT_WSS_BROKER_CONNECTED') brokerConnected = true;
         if (line.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED')) {
           const denial = deniedNetworkMarker.exec(line.trim())?.[1];
           blockedAttempt = true;
@@ -312,6 +318,7 @@ try {
   assert.ok(!blockedAttempt, 'Outside-fixture provider or network traffic was rejected');
   mark('exactInstalledRemoteBrowserGithubPreview', { source: manifest.source, version: manifest.version,
     configuredRemoteWssOverLoopback: true, verifiedPackageFiles: Object.keys(packageFiles).length,
+    brokerWaited, brokerConnected,
     transportRequests: calls.length, actualExternalNetwork: false, tokenInRpcOutput: false, ...proof });
 } catch (error) {
   if (gatewayDrained && !running()) await Promise.race([gatewayDrained, delay(650)]);
@@ -319,7 +326,7 @@ try {
     : gateway.exitCode === null ? 'running' : gateway.exitCode === 0 ? 'zero' : 'nonzero';
   mark('github preview fixture failed', { stage, blockedAttempt,
     gatewayRefused: typeof error?.gatewayCode === 'string', assertion: error?.name === 'AssertionError',
-    spawnStatus, gatewayExit, startupTags: [...startupTags].sort(),
+    spawnStatus, gatewayExit, brokerWaited, brokerConnected, startupTags: [...startupTags].sort(),
     networkDenials: [...networkDenials].sort(), readinessAttempts, lastReadiness });
   process.exitCode = 1;
 } finally {
