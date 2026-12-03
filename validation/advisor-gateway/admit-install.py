@@ -134,8 +134,11 @@ def read_embedded(setup, publisher, receipt):
         require(len(entries) == len({item.filename for item in entries}) and
                 min(item.header_offset for item in entries) == start and start <= bundle.start_dir < start + length,
                 "Setup archive differs from the verified PE resource")
-        entry = zip_entry(bundle, "release-manifest.json", 64 * 1024)
+        entry = zip_entry(bundle, "release-manifest.json", MIB)
         manifest_bytes = bundle.read(entry)
+        require(len(manifest_bytes) == 495776 and
+                digest(manifest_bytes) == "4c82106541bcbbd07927f5846b418f91b6701a720a050feccab6e269db7cd474",
+                "Embedded release manifest differs from the independently verified Windows installer")
         manifest = json.loads(manifest_bytes)
         require({key: value for key, value in manifest.items() if key != "files"} ==
                 {key: value for key, value in publisher.items() if key not in ("payloadSha256", "unsigned", "installers")},
