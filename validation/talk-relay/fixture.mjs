@@ -938,7 +938,15 @@ try {
     assert.ok(liveProvider);
     progress("gpt-live-relay-catalog");
     const session = await createExplicitlyNamedSession(agentId, "Isolated GPT-Live relay");
-    const inventory = await owner("talk.catalog", { sessionKey: session.key, provider: "openai", model: voiceModel });
+    const inventory = await waitFor(async () => {
+      try {
+        return await owner("talk.catalog", { sessionKey: session.key, provider: "openai", model: voiceModel });
+      } catch (error) {
+        if (error?.code !== "UNAVAILABLE" || error.message !== "Talk catalog is warming; retry shortly") throw error;
+        await delay(500);
+        return false;
+      }
+    }, "the installed GPT-Live voice catalog", 25_000);
     const configuredVoice = inventory.providers.find((provider) => provider.id === "openai");
     assert.ok(configuredVoice?.configured && configuredVoice.models?.includes(voiceModel) &&
       configuredVoice.transports?.includes("gateway-relay"));
