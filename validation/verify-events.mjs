@@ -7,7 +7,8 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { seedThreads, startModelPeer, verifyAfterRestart, verifyThreadEvents } from './thread-events.mjs';
+import { classifyWakeFailure, createWakeObserver, seedThreads, startModelPeer,
+  verifyAfterRestart, verifyThreadEvents } from './thread-events.mjs';
 
 const source = '2673e05884b414e26b7fa37e7466c235c3e90192';
 const [release, playwright, chrome] = await Promise.all(process.argv.slice(2).map(file => fs.realpath(file)));
@@ -188,8 +189,9 @@ async function waitFor(predicate, milliseconds = 30_000) {
     if (value) return value;
     await delay(125);
   }
-  throw new Error('Timed out waiting for fixture-owned state.');
+  throw new DOMException('Timed out waiting for fixture-owned state.', 'TimeoutError');
 }
+const wakeObserver = createWakeObserver();
 try {
   await Promise.all([workspace, state].map(folder => fs.mkdir(folder)));
   peer = await startModelPeer(token);
@@ -265,6 +267,7 @@ try {
         publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }),
         privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }) },
       onHelloOk: value => { hello = value; }, onConnectError: () => { gatewayError = true; },
+      onEvent: wakeObserver.onEvent,
     });
     client.start();
     await waitFor(() => hello?.auth?.scopes?.includes('operator.admin'));
@@ -351,7 +354,7 @@ try {
   assert.equal(paired.clientMode, 'webchat');
   mark('stock-browser-signed-loopback-paired', { sharedFixtureTokenAccepted: true,
     newDevicePaired: true, browserFragmentCleared: true });
-  const restartState = await verifyThreadEvents({ page, origin, rpc, waitFor, mark, peer, threads, calls,
+  const restartState = await verifyThreadEvents({ page, origin, rpc, waitFor, mark, peer, threads, calls, wakeObserver,
     moveStage: next => { stage = next; } });
   stage = 'retire-first-browser-and-gateway';
   await browser.close();
@@ -375,7 +378,9 @@ try {
   mark('installed-threads-events-stopped', { stage, gatewayError, guardRejected, gatewayFailureKind,
     guardDenials, brokerWaited, brokerConnected, unexpectedDnsBlocked, offlineFeedPinMismatch,
     kind: error?.code === 'ERR_ASSERTION' ? 'assertion' : error?.name === 'TimeoutError' ? 'timeout' : 'runtime',
-    hello: UI.hello, pageErrors: UI.pageErrors, blocked: UI.blocked });
+    gatewayCode: ['INVALID_REQUEST', 'FORBIDDEN', 'UNAVAILABLE', 'NOT_FOUND', 'UNAUTHENTICATED'].includes(error?.gatewayCode)
+      ? error.gatewayCode : undefined, failureClass: classifyWakeFailure(error?.message),
+    peer: peer?.diagnostics(), hello: UI.hello, pageErrors: UI.pageErrors, blocked: UI.blocked });
   process.exitCode = 1;
 } finally {
   const retire = async (action) => {

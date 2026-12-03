@@ -24,34 +24,75 @@ const seeds = {
 const text = (content) => typeof content === 'string' ? content :
   (content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n');
 
+export function classifyWakeFailure(message) {
+  if (typeof message !== 'string') return 'unclassified';
+  for (const [kind, pattern] of [
+    ['model-auth', /api key|credential|unauthenticated|unauthorized/iu],
+    ['model-routing', /selected model is unavailable|unknown model|no (?:suitable )?model|unknown provider|unsupported (?:model|api)/iu],
+    ['provider-request', /provider request|400 bad request|configured endpoint/iu],
+    ['resource-exhaustion', /out of memory|allocation failed|insufficient resources|not enough memory/iu],
+    ['deadline', /timed out|timeout|deadline/iu],
+    ['policy', /forbidden|denied by|blocked by|scope required|read.only/iu],
+  ]) if (pattern.test(message)) return kind;
+  return 'unclassified';
+}
+
+export function createWakeObserver() {
+  const outcomes = new Map();
+  return {
+    onEvent(frame) {
+      if (frame.event !== 'chat') return;
+      const event = frame.payload;
+      if (event?.sessionKey !== keys.wake || typeof event.runId !== 'string' ||
+          !['final', 'aborted', 'error'].includes(event.state) || outcomes.size >= 8) return;
+      outcomes.set(event.runId, { state: event.state,
+        failure: event.state === 'error' ? classifyWakeFailure(event.errorMessage) : undefined });
+    },
+    read(runId) { return outcomes.get(runId) ?? { state: 'not-observed' }; },
+  };
+}
+
 export async function startModelPeer(gatewayToken) {
   const modelToken = randomUUID();
   let requests = 0;
   let armed = false;
-  let rejected = false;
+  let rejected;
+  let observed = 0;
   const server = createServer(async (request, response) => {
+    observed++;
+    let boundary = 'request-origin';
     try {
       assert.equal(request.socket.remoteAddress, '127.0.0.1');
+      boundary = 'request-method-and-route';
       assert.equal(request.method, 'POST');
       assert.equal(request.url, '/v1/chat/completions');
+      boundary = 'request-auth';
       assert.equal(request.headers.authorization, `Bearer ${modelToken}`);
+      boundary = 'request-lifetime';
       assert.ok(armed && requests === 0);
       const chunks = [];
       let bytes = 0;
+      boundary = 'request-size';
       for await (const chunk of request) {
         bytes += chunk.length;
         assert.ok(bytes <= 524_288);
         chunks.push(chunk);
       }
       const raw = Buffer.concat(chunks).toString('utf8');
+      boundary = 'credential-isolation';
       assert.ok(!raw.includes(gatewayToken) && !raw.includes(modelToken));
+      boundary = 'request-json';
       const body = JSON.parse(raw);
+      boundary = 'request-model';
       assert.equal(body.model, model);
+      boundary = 'request-transcript';
       const users = body.messages.filter((entry) => entry.role === 'user');
       assert.ok(users.some((entry) => text(entry.content).includes(prompt)));
       assert.ok(!users.some((entry) => /\/trace/u.test(text(entry.content))));
+      boundary = 'tools-not-offered';
       assert.deepEqual(body.tools ?? [], []);
       requests++;
+      boundary = 'response-emission';
       const frame = { id: 'chatcmpl-' + randomUUID(), model, created: Math.floor(Date.now() / 1000) };
       const usage = { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 };
       if (body.stream !== true) {
@@ -69,7 +110,7 @@ export async function startModelPeer(gatewayToken) {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
         .end(frames.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
     } catch {
-      rejected = true;
+      rejected ??= boundary;
       response.writeHead(400, { 'content-type': 'application/json' })
         .end('{"error":{"message":"The owned fixture rejected an unexpected provider request."}}');
     }
@@ -82,8 +123,9 @@ export async function startModelPeer(gatewayToken) {
     config: { api: 'openai-completions', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: modelToken,
       request: { allowPrivateNetwork: true },
       models: [{ id: model, name: model, input: ['text'], contextWindow: 65536, maxTokens: 256 }] },
-    arm() { assert.equal(requests, 0); assert.equal(rejected, false); armed = true; },
-    count() { assert.equal(rejected, false); return requests; },
+    arm() { assert.equal(requests, 0); assert.equal(rejected, undefined); armed = true; },
+    count() { assert.equal(rejected, undefined); return requests; },
+    diagnostics() { return { requestsObserved: Math.min(observed, 8), requestsAccepted: requests, refusedAt: rejected }; },
     async close() {
       server.closeAllConnections();
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -128,9 +170,10 @@ const send = async (rpc, target, message) => {
     sessionKey: target.key, message, idempotencyKey, deliver: false,
   });
   assert.ok(typeof receipt.runId === 'string' && receipt.runId.length > 0);
+  return receipt.runId;
 };
 
-export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, moveStage, peer, threads, calls }) {
+export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, moveStage, peer, threads, calls, wakeObserver }) {
   const { trace, timer, wake, visible } = threads;
   moveStage('admit-directive-only-native-trace');
   for (const [action, message, level, reply] of [
@@ -183,23 +226,52 @@ export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, mov
   mark('native-timed-snooze-expired-in-browser', { elapsedWithoutNavigation: true,
     durableSnoozeTimestampRetained: true });
 
-  moveStage('wake-background-snooze-through-real-chat');
+  moveStage('apply-background-snooze-and-read-baseline');
   await patch(rpc, wake, { unread: false, snoozedUntil: Date.now() + 180_000 });
   const baseline = await readRow(rpc, wake);
   assert.equal(baseline.unread, false);
   assert.ok(Number.isFinite(baseline.lastReadAt));
+  moveStage('hide-snoozed-background-thread');
   await row(wake).waitFor({ state: 'detached', timeout: 10_000 });
   assert.ok(Date.now() < baseline.snoozedUntil);
+  moveStage('admit-background-chat-send');
   peer.arm();
-  await send(rpc, wake, prompt);
-  await waitFor(async () => await assertHistory(rpc, wake, answer), 45_000);
-  const woke = await waitFor(async () => {
-    const current = await readRow(rpc, wake);
-    return current.snoozedUntil === undefined && current.unread === true ? current : null;
-  }, 25_000);
+  const wakeRun = await send(rpc, wake, prompt);
+  moveStage('wait-for-durable-background-model-reply');
+  let replyMatched = false;
+  try {
+    await waitFor(async () => {
+      const outcome = wakeObserver.read(wakeRun);
+      if (outcome.state === 'error' || outcome.state === 'aborted') throw new Error('Owned background run failed');
+      peer.count();
+      replyMatched = await assertHistory(rpc, wake, answer);
+      return replyMatched;
+    }, 45_000);
+  } finally {
+    mark('native-background-model-settlement', { replyMatched, ...peer.diagnostics(), terminal: wakeObserver.read(wakeRun) });
+  }
+  moveStage('wait-for-durable-background-unread');
+  let lastObservation;
+  let woke;
+  try {
+    woke = await waitFor(async () => {
+      const current = await readRow(rpc, wake);
+      lastObservation = {
+        stillSnoozed: current.snoozedUntil !== undefined,
+        unread: current.unread === true,
+        readWatermarkUnchanged: current.lastReadAt === baseline.lastReadAt,
+        explicitUnreadMarker: current.markedUnreadAt !== undefined,
+        activityPastWatermark: Number.isFinite(current.lastActivityAt) && current.lastActivityAt > baseline.lastReadAt,
+      };
+      return !lastObservation.stillSnoozed && lastObservation.unread ? current : null;
+    }, 25_000);
+  } finally {
+    mark('native-background-read-projection', { entered: Boolean(lastObservation), ...lastObservation });
+  }
   assert.equal(woke.lastReadAt, baseline.lastReadAt);
   assert.equal(woke.markedUnreadAt, undefined);
   assert.equal(peer.count(), 1);
+  moveStage('render-woken-unread-sidebar-thread');
   await row(wake).waitFor({ state: 'visible' });
   const unread = row(wake).locator('.session-unread-dot, .session-glyph__badge--unread');
   await unread.first().waitFor({ state: 'visible' });
