@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
@@ -9,7 +9,8 @@ import { createRequire } from "node:module";
 import { createServer as claimTcpPort } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const [releaseArg, scratchArg] = process.argv.slice(2);
 assert.ok(releaseArg && scratchArg && process.argv.length === 4);
@@ -104,6 +105,43 @@ async function verifyChainChatSdkResolution() {
     }
   }
   return { exactPackage, checks };
+}
+
+const probeNames = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError",
+  "AssertionError", "AbortError", "FsSafeError", "PluginLoadFailureError"];
+const probeCodes = [...knownLoadCodes, "ENOSPC", "ERR_INVALID_STATE", "ERR_ASSERTION"];
+const probeCauses = ["boundary-denied", "native-capture-owner", "native-source-digest", "native-file-boundary",
+  "module-not-found", "sdk-export", "esm-url-scheme", "module-syntax", "initialization-order",
+  "plugin-module-loading", "artifact-capture", "native-addon", "path-length", "permissions"];
+const probeSites = ["chainchat-entry", "loader-implementation", "loader-wrapper", "sdk", "native-fs", "jiti",
+  "node-esm", "node-cjs"];
+const probeOperations = ["open", "stat", "lstat", "realpath", "mkdir", "rename", "readlink", "copyfile", "spawn"];
+
+function safeProbeReceipt(facts) {
+  const enumValue = (value, allowed) => allowed.includes(value) ? value : "other";
+  const list = (value, allowed) => allowed.filter((item) => Array.isArray(value) && value.includes(item));
+  const error = (value) => value && typeof value === "object" ? {
+    valueType: enumValue(value.valueType, ["object", "string", "boolean", "undefined", "number", "bigint", "symbol", "function"]),
+    inspected: Array.isArray(value.inspected) ? value.inspected.slice(0, 4).map((entry) => ({
+      name: enumValue(entry?.name, probeNames),
+      code: enumValue(entry?.code, [...probeCodes, "absent"]),
+      operation: enumValue(entry?.operation, [...probeOperations, "absent"]),
+      causes: list(entry?.causes, probeCauses),
+      sites: list(entry?.sites, probeSites),
+    })) : [],
+  } : undefined;
+  assert.ok(facts && Array.isArray(facts.trace), "The private loader proof returned no structured facts");
+  return {
+    record: enumValue(facts.record, ["absent", "loaded", "disabled", "error"]),
+    methodOwned: facts.methodOwned === true,
+    diagnosticCodes: list(facts.diagnosticCodes, probeCodes),
+    trace: facts.trace.slice(0, 4).map((entry) => ({
+      phase: enumValue(entry?.phase, ["prepare", "evaluate", "register"]),
+      outcome: enumValue(entry?.outcome, ["returned", "error", "uninspectable-error"]),
+      error: error(entry?.error),
+    })),
+    topError: error(facts.topError),
+  };
 }
 
 const sdkResolution = await verifyChainChatSdkResolution().catch((error) => ({
@@ -579,6 +617,33 @@ try {
     OPENCLAW_GATEWAY_STARTUP_TRACE: "1",
   };
   const guardUrl = new URL("./loopback.mjs", import.meta.url).href;
+  progress("stock-chainchat-loader-preflight");
+  const probeRoot = await fs.realpath(await fs.mkdtemp(path.join(scratch, "loader-probe-")));
+  assert.equal(path.dirname(probeRoot), scratch);
+  const probeState = path.join(probeRoot, "state");
+  const probeHomeEnv = Object.fromEntries(
+    ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR"].map((name) => [name, probeRoot]),
+  );
+  const probePath = fileURLToPath(new URL("./plugin-load-probe.mjs", import.meta.url));
+  let probeOutput;
+  try {
+    probeOutput = await promisify(execFile)(process.execPath, ["--max-old-space-size=768", probePath, release, probeRoot], {
+      cwd: probeRoot, windowsHide: true, timeout: 35_000, maxBuffer: 65_536, encoding: "utf8",
+      env: {
+        ...isolatedEnv, ...stateEnv, ...guarded, ...probeHomeEnv,
+        OPENCLAW_HOME: probeRoot, OPENCLAW_STATE_DIR: probeState,
+        OPENCLAW_CONFIG_PATH: path.join(probeState, "openclaw.json"),
+        NODE_OPTIONS: "--import=" + guardUrl,
+      },
+    });
+  } catch (error) {
+    console.log(JSON.stringify({ talkStockLoaderProbeStopped: error?.killed === true ? "bounded-stop" : "no-clean-exit" }));
+    throw new Error("The private loader diagnostic did not retire cleanly");
+  }
+  const probeLines = probeOutput.stdout.split(/\r?\n/u)
+    .filter((line) => line.startsWith('{"talkStockLoaderProbe":') && line.length <= 8192);
+  assert.equal(probeLines.length, 1, "Expected one private native loader receipt");
+  console.log(JSON.stringify({ talkStockLoaderProbe: safeProbeReceipt(JSON.parse(probeLines[0]).talkStockLoaderProbe) }));
   progress("gateway-start");
   gateway = spawn(process.execPath, [path.join(runtime, "openclaw.mjs"), "gateway", "run"], {
     cwd: scratch,

@@ -49,6 +49,8 @@ $python = Join-Path $current 'python/python.exe'
 $parentFixture = Split-Path -Parent $PSScriptRoot
 $scenario = Join-Path $parentFixture 'fixture.mjs'
 $loopback = Join-Path $parentFixture 'loopback.mjs'
+$probe = Join-Path $parentFixture 'plugin-load-probe.mjs'
+Assert-FileDigest $probe $pins.probeSha256
 Assert-FileDigest $scenario $pins.fixtureSha256
 Assert-FileDigest $loopback $pins.guardSha256
 Assert-FileDigest $monitor $pins.monitorSha256
@@ -73,6 +75,8 @@ $scratch = (New-Item -ItemType Directory -Path (Join-Path $folder $scratchName))
 $fixture = Join-Path $code 'fixture.mjs'
 [IO.File]::WriteAllText($fixture, $source, [Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath $loopback -Destination (Join-Path $code 'loopback.mjs')
+Copy-Item -LiteralPath $probe -Destination (Join-Path $code 'plugin-load-probe.mjs')
+Assert-FileDigest (Join-Path $code 'plugin-load-probe.mjs') $pins.probeSha256
 Assert-FileDigest (Join-Path $code 'loopback.mjs') $pins.guardSha256
 
 $system = Get-PlainPath $env:SystemRoot
