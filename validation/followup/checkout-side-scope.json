@@ -1,0 +1,26 @@
+{
+  "base": "707c374812113d973a6a60bc1c535aed5e97f196",
+  "baseTree": "83846b0ba5b3ed99b3169419f8feb646359f8467",
+  "candidate": "ef7b6eda21fa6aa47f78bbdbf36938f9817fe1d9",
+  "tree": "a80787175837090711418a2bd7889822df00074d",
+  "bundleSha256": "ca6c605dfbc8faee71255157e85945241a59188e5d9b3011f8f79c51fccc3f17",
+  "patchSha256": "1a049f7b826455e037a0d55fe138baff517c5c7ca2458f6d756739d47347ffd6",
+  "files": {
+    "ui/src/pages/chat/chat-pane-embedded-types.ts": {
+      "blob": "b720f7b27f93a779f86381309796dd46ac7886c3",
+      "sha256": "cb1bb56038c58fffedcd32f88809e03a2685cb9aa065db3b1272303a1b362f0e"
+    },
+    "ui/src/pages/chat/chat-pane-layout-render.ts": {
+      "blob": "e29ff2dbe203cd3280dfd39b2a525484c5700f69",
+      "sha256": "b9346ef68b4051bfb616bd5acef7b58177db249403abad3baa281f3bbce4352e"
+    },
+    "ui/src/pages/chat/chat-session-rail.test.ts": {
+      "blob": "908b6386db7920b68cf7e1ede6a1193487a2e04c",
+      "sha256": "64ed5c68a42ee60077ffca3ef4cd35f47c1ba92c753977ac761ed5338711f084"
+    },
+    "ui/src/pages/chat/components/chat-session-rail.tsx": {
+      "blob": "0b59e88e69f67f4fc450c91ebd97130cde009939",
+      "sha256": "c4283886b4a30c856ac8537685afd43e20424e14dfc32fc578bdb9ec7af26d86"
+    }
+  }
+}

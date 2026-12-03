@@ -39,9 +39,9 @@ export async function candidateFixture() {
   const manifestSha256 = sha(manifestBytes);
   assert.equal(manifestSha256, process.argv[4]);
   const manifest = JSON.parse(manifestBytes);
-  assert.equal(process.env.GIT_COMMIT, '707c374812113d973a6a60bc1c535aed5e97f196');
+  assert.equal(process.env.GIT_COMMIT, 'ef7b6eda21fa6aa47f78bbdbf36938f9817fe1d9');
   assert.equal(manifest.source, process.env.GIT_COMMIT);
-  assert.equal(manifest.tree, '83846b0ba5b3ed99b3169419f8feb646359f8467');
+  assert.equal(manifest.tree, 'a80787175837090711418a2bd7889822df00074d');
   async function verifiedAsset(name) {
     assert.match(name, /^[a-zA-Z0-9._/-]+$/u);
     assert.ok(!name.split('/').some(part => !part || part === '.' || part === '..'));

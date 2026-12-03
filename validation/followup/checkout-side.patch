@@ -1,0 +1,106 @@
+diff --git a/ui/src/pages/chat/chat-pane-embedded-types.ts b/ui/src/pages/chat/chat-pane-embedded-types.ts
+index da70213f05af94374f23b2111b14f5d3893c14a4..b720f7b27f93a779f86381309796dd46ac7886c3 100644
+--- a/ui/src/pages/chat/chat-pane-embedded-types.ts
++++ b/ui/src/pages/chat/chat-pane-embedded-types.ts
+@@ -104,6 +104,7 @@ export type SidebarPanelDefinitionParams = {
+   digest: SessionObserverDigest | null;
+   activeRunId: string | null;
+   pullRequests: ControlUiSessionPullRequest[];
++  githubReferences?: ChatProps["githubReferences"];
+   companion: ChatSessionCompanionThread;
+   onCompanionModelSelect?: (patch: ChatSessionCompanionModelSelection) => void;
+   companionPresented: PresentationValue;
+diff --git a/ui/src/pages/chat/chat-pane-layout-render.ts b/ui/src/pages/chat/chat-pane-layout-render.ts
+index 8fe104378839037f43bfc37b81562b71a5229e81..e29ff2dbe203cd3280dfd39b2a525484c5700f69 100644
+--- a/ui/src/pages/chat/chat-pane-layout-render.ts
++++ b/ui/src/pages/chat/chat-pane-layout-render.ts
+@@ -496,6 +496,7 @@ export abstract class ChatPaneLayoutRender extends ChatPaneHeaderLayout {
+       digest: observerDigest,
+       activeRunId: observerRunId,
+       pullRequests: this.sessionPullRequests,
++      githubReferences: paneChatProps.githubReferences,
+       companion: companionThread,
+       onCompanionModelSelect: (patch) =>
+         this.sessionCompanionThreads.setModelSelection(currentAgentId, patch),
+diff --git a/ui/src/pages/chat/chat-session-rail.test.ts b/ui/src/pages/chat/chat-session-rail.test.ts
+index b7ba64817f8b2e8873b272aba2e344e9b110a95e..908b6386db7920b68cf7e1ede6a1193487a2e04c 100644
+--- a/ui/src/pages/chat/chat-session-rail.test.ts
++++ b/ui/src/pages/chat/chat-session-rail.test.ts
+@@ -376,6 +376,33 @@ describe("ChatSessionRailElement", () => {
+     }
+   });
+ 
++  it("uses the selected checkout for settled Side Chat answers only", async () => {
++    const reference = "Original PR **#1471**";
++    const element = await mount({
++      presented: true,
++      companion: {
++        turns: [{ question: reference, status: "answered", answer: reference, ts: 1 }],
++        loading: false,
++        draft: "",
++      },
++    });
++    const links = () =>
++      [...element.querySelectorAll<HTMLAnchorElement>("a[data-github-kind]")].map(
++        (link) => link.href,
++      );
++    await waitForSolid(() => expect(element.querySelector(".chat-group.assistant")).not.toBeNull());
++    expect(links()).toEqual([]);
++
++    element.githubReferences = { checkout: { owner: "fixture", repo: "side-chat" }, aliases: [] };
++    await waitForSolid(() =>
++      expect(links()).toEqual(["https://github.com/fixture/side-chat/pull/1471"]),
++    );
++    expect(element.querySelector(".chat-group.user a[data-github-kind]")).toBeNull();
++
++    element.githubReferences = undefined;
++    await waitForSolid(() => expect(links()).toEqual([]));
++  });
++
+   it("submits the rail composer and renders sanitized markdown answers", async () => {
+     const onSubmit = vi.fn();
+     const element = await mount({
+diff --git a/ui/src/pages/chat/components/chat-session-rail.tsx b/ui/src/pages/chat/components/chat-session-rail.tsx
+index f9780299c462dc6d7ea24d2d9ef138265b0ded6c..0b59e88e69f67f4fc450c91ebd97130cde009939 100644
+--- a/ui/src/pages/chat/components/chat-session-rail.tsx
++++ b/ui/src/pages/chat/components/chat-session-rail.tsx
+@@ -7,6 +7,7 @@ import type { GatewayBrowserClient } from "../../../api/gateway.ts";
+ import type { ChatSendShortcut } from "../../../app/settings.ts";
+ import { handleMarkdownCodeBlockClick } from "../../../components/markdown-code-blocks.ts";
+ import { markdownBlocksRef } from "../../../components/markdown-element-refs-solid.ts";
++import type { MarkdownGitHubContext } from "../../../components/markdown-github-refs.ts";
+ import { Icon } from "../../../components/solid/icon.tsx";
+ import { PanelEmptyState } from "../../../components/solid/panel-empty-state.tsx";
+ import { PanelLoadingSkeleton } from "../../../components/solid/panel-loading-skeleton.tsx";
+@@ -71,6 +72,7 @@ export function ChatSessionRailPanel(
+       running={Boolean(props.activeRunId)}
+       activeRunId={props.activeRunId}
+       pullRequests={props.pullRequests}
++      githubReferences={props.githubReferences}
+       companion={props.companion}
+       modelControls={modelControls()}
+       client={props.state.connected ? props.state.client : null}
+@@ -146,6 +148,7 @@ type ChatSessionRailProps = {
+   running: boolean;
+   activeRunId: string | null;
+   pullRequests: ControlUiSessionPullRequest[];
++  githubReferences?: MarkdownGitHubContext;
+   companion: ChatSessionCompanionThread;
+   modelControls?: ChatModelControlsProps;
+   client: GatewayBrowserClient | null;
+@@ -266,6 +269,7 @@ function ChatSessionRailContent(props: ChatSessionRailProps, host: ChatSessionRa
+     showOwnSenderName: false,
+     assistantName: props.assistantName,
+     agentId: props.agentId ?? undefined,
++    githubReferences: props.githubReferences,
+   }));
+   const showPullRequests = () =>
+     props.digest &&
+@@ -459,6 +463,7 @@ export const ChatSessionRail = defineSolidBridge<ChatSessionRailProps>(
+       running: { default: false, attribute: false },
+       activeRunId: { default: null, attribute: false },
+       pullRequests: { default: [], attribute: false },
++      githubReferences: { default: undefined, attribute: false },
+       companion: { default: { turns: [], loading: false, draft: "" }, attribute: false },
+       modelControls: { default: undefined, attribute: false },
+       client: { default: null, attribute: false },

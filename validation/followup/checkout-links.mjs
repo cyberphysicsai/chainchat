@@ -89,6 +89,33 @@ try {
   await verifyPlain(references.blocked);
   assert.equal(await transcript.locator(`a[href^="https://github.com/${wire.sourceRepos.bound}/"]`).count(), 0);
 
+  stage = 'Side Chat shares authorized checkout and project links with settled assistant answers';
+  await page.keyboard.press('Control+Shift+s');
+  const side = page.getByRole('region', { name: 'Side chat', exact: true });
+  await side.waitFor();
+  const sideAnswer = side.locator('.chat-group.assistant .chat-text');
+  await sideAnswer.getByText(first.marker, { exact: true }).waitFor();
+  const firstSideLink = sideAnswer.locator(`a[href=${JSON.stringify(githubHref(wire.sourceRepos.first, references.checkout[0]))}]`);
+  await firstSideLink.waitFor();
+  const namedSideLink = sideAnswer.locator(`a[href=${JSON.stringify(wire.namedPreviewUrl)}]`);
+  await namedSideLink.waitFor();
+  const sideQuestion = side.locator('.chat-group.user .chat-text');
+  await sideQuestion.getByText('Original PR', { exact: false }).waitFor();
+  assert.equal(await sideQuestion.locator('a[data-github-kind]').count(), 0);
+  for (const entry of references.blocked) {
+    assert.equal(await sideAnswer.locator('p').filter({ hasText: entry.marker }).locator('a').count(), 0);
+  }
+  const { checkoutRepository: _sideRetired, ...sideRetiredSnapshot } = firstSnapshot.snapshot;
+  await publishCheckout({ key: first.key, snapshot: {
+    ...sideRetiredSnapshot, pullRequests: [], branchRead: false, status: 'unavailable',
+  } });
+  await firstSideLink.waitFor({ state: 'detached' });
+  await namedSideLink.waitFor();
+  await publishCheckout(firstSnapshot);
+  await firstSideLink.waitFor();
+  await page.keyboard.press('Control+Shift+s');
+  await side.waitFor({ state: 'hidden' });
+
   stage = 'generated named link opens its own synthetic hover card';
   await row(references.named[0]).locator(`a[href=${JSON.stringify(wire.namedPreviewUrl)}]`).focus();
   await page.clock.runFor(700);
@@ -155,6 +182,8 @@ try {
   assert.ok(watched.some(frame => frame.params.sessionKeys.includes(first.key)));
   assert.ok(watched.some(frame => frame.params.sessionKeys.includes(second.key)));
   assert.ok(catalogs.length >= 3);
+  assert.ok(frames.some(frame => frame.method === 'sessions.companion.state' && frame.params.sessionKey === first.key));
+  assert.equal(methods.includes('sessions.companion.ask'), false);
   assert.ok(previews.some(frame => frame.params.url === wire.namedPreviewUrl));
   assert.ok(previews.every(frame => wire.previewUrls.includes(frame.params.url)), 'Unexpected synthetic preview target');
   assert.deepEqual(methods.filter(method => /^(?:chat\.(?:send|inject|abort)|agent|tools?\.invoke|config\.(?:set|patch|apply)|sessions\.(?:create|delete|reset|dispatch|send|patch)|sessions\.github\.(?:publish|confirm)|forge\.detail)$/u.test(method)), []);
@@ -166,6 +195,7 @@ try {
     catalogRequestCount: catalogs.length, checkoutSubscriptions: watched.length, verifiedAssets: assets.size,
     rejectedCatalogKeptPlain: true, explicitAndNamedLinks: true, forkIndependentOfBoundPull: true,
     retiredCheckoutRemoved: true, secondSessionCheckout: true, readOnlyOriginHidden: true, namedHoverCard: true,
+    settledSideChatUsesSameScope: true,
     unexpectedNetwork: 0, writes: 0 }));
 } catch (error) {
   console.error(JSON.stringify({ checkoutLinksStage: stage, browserErrors: errors.length,

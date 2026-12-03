@@ -86,11 +86,15 @@ const scenario = {
   controlUiBuildSource: 'configured', emitPresenceOnConnect: false,
   operatorScopes: ['operator.read', 'operator.write'], controlUiLinkReaders: [TEST_LINK_READER],
   featureMethods: [...new Set([...defaultControlUiFeatureMethods, checkoutMethod, 'projects.list',
-    'chat.startup', 'chat.history', 'forge.preview', 'forge.detail'])],
+    'chat.startup', 'chat.history', 'sessions.companion.state', 'forge.preview', 'forge.detail'])],
   deferredRequests: [{ method: 'projects.list' }],
   methodResponses: {
     [checkoutMethod]: { subscribed: true },
     'projects.list': writerResult,
+    'sessions.companion.state': { cases: sessions.map(({ key, marker }) => ({ match: { sessionKey: key }, response: {
+      exchanges: [{ question: references.checkout[0].markdown,
+        answer: `${marker}\n\n${commonMarkdown}`, ts: epoch }],
+    } })) },
     'forge.preview': { cases: [...previewUrls].map(href => ({ match: { url: href }, response: testLinkPreview({
       url: href, title: href === namedPreviewUrl ? namedPreviewTitle : 'Fixture pull request or issue',
       subtitle: new URL(href).pathname.slice(1),

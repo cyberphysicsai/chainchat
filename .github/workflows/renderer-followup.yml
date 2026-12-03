@@ -1,17 +1,17 @@
-name: ChainChat settled checkout link qualification
+name: ChainChat main and Side Chat checkout link qualification
 
 on:
   push:
-    branches: [codex-validation-native-checkout-refresh-707c374]
+    branches: [codex-validation-native-side-checkout-ef7b6ed]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-checkout-refresh-707c374'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-side-checkout-ef7b6ed'
     runs-on: ubuntu-24.04
-    timeout-minutes: 37
+    timeout-minutes: 28
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
@@ -47,11 +47,11 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 707c374812113d973a6a60bc1c535aed5e97f196
+          test "$(git rev-parse HEAD)" = ef7b6eda21fa6aa47f78bbdbf36938f9817fe1d9
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify settled and retired checkout links in bundled Chat and Gateway
+      - name: Verify settled and retired checkout links in both bundled chat surfaces
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \
