@@ -1,15 +1,15 @@
-name: ChainChat Models discovery and retry qualification
+name: ChainChat native GitHub preview scope qualification
 
 on:
   push:
-    branches: [codex-validation-native-model-discovery-c8fb7d5]
+    branches: [codex-validation-native-l30-preview-scope-c8fb7d5]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-model-discovery-c8fb7d5'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l30-preview-scope-c8fb7d5'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     env:
@@ -51,7 +51,7 @@ jobs:
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify discovery status, ordered refresh and Retry in bundled Models
+      - name: Verify preview cache scope and errors in bundled Chat and Activity
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chainchat-renderer-followup-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          name: chainchat-preview-scope-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/renderer-followup-evidence/ui-manifest.json
             ${{ runner.temp }}/renderer-followup-browser.log
