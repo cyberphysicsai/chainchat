@@ -60,6 +60,7 @@ const UI = { hello: 0, pageErrors: 0, blocked: 0, generation: 0, deprecatedFork:
 let gateway;
 let browser;
 let client;
+let page;
 let browserAdmission;
 let stage = 'reserve-owned-loopback-and-configure';
 let guardRejected = false;
@@ -72,7 +73,9 @@ let offlineFeedPinMismatch = false;
 let gatewayError = false;
 let gatewayFailureKind;
 const calls = [];
-const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'chat.history', 'chat.startup']);
+const childHydrationMethods = new Set(['chat.history', 'chat.startup']);
+const watchedMethods = new Set(['sessions.create', 'sessions.patch', 'sessions.list', ...childHydrationMethods]);
+let forkedKey;
 const mark = (event, fields = {}) => console.log(JSON.stringify({ event, ...fields }));
 const denialKinds = {
   reason: ['unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'invalid-broker-registration',
@@ -299,7 +302,7 @@ try {
     UI.blocked++;
     return socket.close();
   });
-  const page = await context.newPage();
+  page = await context.newPage();
   page.setDefaultTimeout(24_000);
   page.on('pageerror', () => { UI.pageErrors++; });
   page.on('websocket', socket => {
@@ -340,7 +343,9 @@ try {
         }
       }
       if (!pending.has(frame.id)) return;
-      calls.push({ ...pending.get(frame.id), ok: frame.ok, result: frame.payload });
+      calls.push({ ...pending.get(frame.id), ok: frame.ok, result: frame.payload,
+        refusal: ['UNAVAILABLE', 'FORBIDDEN', 'INVALID_REQUEST', 'MISSING_SCOPE'].includes(frame.error?.code)
+          ? frame.error.code : undefined });
       pending.delete(frame.id);
     });
   });
@@ -408,17 +413,20 @@ try {
   assert.equal(child.entry.parentSessionKey, parentKey);
   assert.deepEqual(child.entry.forkSource, { sessionKey: parentKey, sessionId: parent.sessionId });
   assert.equal(child.entry.forkedFromParent, true);
+  forkedKey = child.key;
+  stage = 'verify-the-durable-fork-transcript-through-the-owned-gateway';
+  const forkedHistory = await readHistory(child.key);
+  assert.equal(forkedHistory.sessionId, child.sessionId);
+  assert.deepEqual(transcript(forkedHistory), [first, second]);
+  mark('native-fork-history-readback', { distinctDurableHistory: true, copiedMessages: 2 });
   stage = 'verify-the-native-fork-chat-and-inherited-messages';
   // Newer Control UI builds hydrate through chat.startup instead of a separate chat.history RPC.
   const hydration = await waitFor(() => calls.slice(beforeFork).find(call => call.ok &&
-    ['chat.history', 'chat.startup'].includes(call.method) && call.params?.sessionKey === child.key));
+    childHydrationMethods.has(call.method) && call.params?.sessionKey === child.key));
   mark('native-fork-chat-hydrated', { method: hydration.method });
   assert.ok(new URL(page.url()).pathname.startsWith('/chat'));
   await page.locator('.chat-bubble:visible').getByText(first, { exact: true }).waitFor();
   await page.locator('.chat-bubble:visible').getByText(second, { exact: true }).waitFor();
-  const forkedHistory = await readHistory(child.key);
-  assert.equal(forkedHistory.sessionId, child.sessionId);
-  assert.deepEqual(transcript(forkedHistory), [first, second]);
 
   stage = 'verify-independent-durable-fork-and-original';
   await inject(child.key, childOnly);
@@ -480,6 +488,21 @@ try {
     renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0,
     ownedBrokerConnected: brokerConnected, officialCatalogOffline });
 } catch (error) {
+  if (page && forkedKey) {
+    const current = new URL(page.url());
+    const read = calls.filter(call => childHydrationMethods.has(call.method));
+    const children = read.filter(call => call.params?.sessionKey === forkedKey);
+    mark('native-fork-browser-route', {
+      chatRoute: /^\/chat(?:[/.]|$)/u.test(current.pathname),
+      threadsRoute: /^\/sessions(?:\/|$)/u.test(current.pathname),
+      childInRoute: [current.pathname, current.search, current.hash].some(part =>
+        part.includes(forkedKey) || part.includes(encodeURIComponent(forkedKey))),
+      childHistorySucceeded: children.some(call => call.ok),
+      childHistoryRefusals: [...new Set(children.map(call => call.refusal).filter(Boolean))],
+      observedHistoryKinds: [...new Set(read.map(call => call.method))],
+      rosterRead: calls.some(call => call.method === 'sessions.list' && call.ok),
+    });
+  }
   mark('threads-fork-stopped', { stage, gatewayError, guardRejected, guardDenials, brokerWaited, brokerConnected, gatewayFailureKind,
     officialCatalogOffline, unexpectedDnsBlocked, offlineFeedPinMismatch,
     kind: error?.code === 'ERR_ASSERTION' ? 'assertion' : error?.name === 'TimeoutError' ? 'timeout' : 'runtime',
