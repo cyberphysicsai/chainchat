@@ -110,7 +110,7 @@ try {
   await checkBlockedForm({ draftBlocked: false });
   await checkNoWrites();
 
-  assert.ok(required.every((asset) => assets.has(asset)));
+  assert.deepEqual(required.filter((asset) => !assets.has(asset)), [], 'Expected routed Settings modules');
   assert.deepEqual([...missingAssets], []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);

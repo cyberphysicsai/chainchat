@@ -104,7 +104,7 @@ try {
   assert.equal((await apply.requests('config.set')).length, 1);
   assert.deepEqual(await apply.requests('config.patch'), []);
 
-  assert.ok(required.every((asset) => assets.has(asset)));
+  assert.deepEqual(required.filter((asset) => !assets.has(asset)), [], 'Expected routed Settings modules');
   assert.deepEqual([...missingAssets], []);
   assert.deepEqual(blocked, []);
   assert.deepEqual(errors, []);

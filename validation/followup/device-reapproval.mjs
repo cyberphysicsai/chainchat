@@ -306,7 +306,10 @@ try {
 
   stage = "read-only scope keeps node review visible and sends no pairing decisions";
   const reader = await openScenario(wire.reader);
-  await page.getByText(/You can view devices.*only admins can change them\./u).waitFor();
+  await page.getByRole("note").getByText(
+    "You can view devices, command approvals, and device bindings, but only admins can change them.",
+    { exact: true },
+  ).waitFor();
   for (const decision of wire.decisions.filter(entry => entry.scope !== "initial-device")) {
     const row = pending(decision.name);
     await row.waitFor();

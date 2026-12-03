@@ -57,12 +57,15 @@ export async function settingsFixture(scenario) {
   const entry = [...markup.matchAll(/\bsrc="(?:\.\/|\/)?(assets\/index-[\w-]+\.js)"/gu)].map(match => match[1]);
   assert.equal(entry.length, 1, 'The stock entry chunk is required');
   const names = Object.keys(manifest.files).map(name => name.slice('control-ui/'.length));
-  const owners = [/^assets\/settings-advanced-[\w-]+\.js$/u, /^assets\/config-draft-model-[\w-]+\.js$/u];
-  const required = ['index.html', ...entry, ...owners.map(pattern => {
-    const matches = names.filter(name => pattern.test(name));
-    assert.equal(matches.length, 1, pattern.source);
-    return matches[0];
-  })];
+  const configRoute = [];
+  for (const name of names.filter(value => /^assets\/config-page-[\w-]+\.js$/u.test(value))) {
+    const implementation = (await verifiedAsset(name)).toString('utf8');
+    if (/\bexport\s*\{[^}]*\bConfigRoute\b/u.test(implementation)) configRoute.push(name);
+  }
+  assert.equal(configRoute.length, 1, 'The stock ConfigRoute module is required');
+  const draftModel = names.filter(name => /^assets\/config-draft-model-[\w-]+\.js$/u.test(name));
+  assert.equal(draftModel.length, 1, 'The stock config draft-model module is required');
+  const required = ['index.html', ...entry, ...configRoute, ...draftModel];
   for (const name of required) await verifiedAsset(name);
 
   const generated = fileURLToPath(new URL(`./${scenario}-wire.mjs`, import.meta.url));
