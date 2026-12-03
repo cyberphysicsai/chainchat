@@ -1,4 +1,4 @@
-"""Import the reviewed Advisor delta on top of the pinned desktop candidate."""
+"""Import the reviewed desktop qualification deltas over their exact bases."""
 
 import hashlib
 import json
@@ -13,9 +13,9 @@ BASE_TREE = "288a28ae4aac5d093adfe2c16b6ad4350f6774e2"
 SKILL_PATH = "extensions/chainchat/skill/proof-of-interaction"
 
 
-def admit(checkout):
-    scope = json.loads((HERE / "scope.json").read_bytes())
-    bundle = HERE / "candidate.bundle"
+def admit(checkout, directory=HERE, base=BASE, base_tree=BASE_TREE):
+    scope = json.loads((directory / "scope.json").read_bytes())
+    bundle = directory / "candidate.bundle"
     assert bundle.resolve(strict=True) == bundle
     assert hashlib.sha256(bundle.read_bytes()).hexdigest() == scope["bundleSha256"]
 
@@ -26,17 +26,17 @@ def admit(checkout):
         return git("rev-parse", "--verify", revision).decode("ascii").strip()
 
     assert not git("status", "--porcelain", "--untracked-files=all")
-    assert scope["base"] == object_id("HEAD") == BASE
-    assert object_id("HEAD^{tree}") == BASE_TREE
+    assert scope["base"] == object_id("HEAD") == base
+    assert object_id("HEAD^{tree}") == base_tree
     candidate = scope["candidate"]
     assert git("bundle", "list-heads", str(bundle)).decode("ascii").strip() == candidate + " HEAD"
     git("bundle", "verify", str(bundle))
     git("-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", str(bundle), "HEAD")
-    assert object_id(candidate + "^") == BASE
+    assert object_id(candidate + "^") == base
     assert object_id(candidate + "^{tree}") == scope["tree"]
     for pinned_path in ("pnpm-lock.yaml", SKILL_PATH):
-        assert object_id(f"{candidate}:{pinned_path}") == object_id(f"{BASE}:{pinned_path}")
-    names = git("diff", "--name-only", "--no-renames", "-z", BASE, candidate).decode("utf-8")
+        assert object_id(f"{candidate}:{pinned_path}") == object_id(f"{base}:{pinned_path}")
+    names = git("diff", "--name-only", "--no-renames", "-z", base, candidate).decode("utf-8")
     assert names.split("\0")[:-1] == list(scope["files"])
     for name, expected in scope["files"].items():
         blob = f"{candidate}:{name}"
@@ -48,5 +48,10 @@ def admit(checkout):
 
 
 if __name__ == "__main__":
-    assert len(sys.argv) == 2
-    print(json.dumps(admit(Path(sys.argv[1]).resolve(strict=True))))
+    assert len(sys.argv) in (2, 3)
+    checkout = Path(sys.argv[1]).resolve(strict=True)
+    advisor = admit(checkout)
+    print(json.dumps(advisor))
+    if len(sys.argv) == 3:
+        assert sys.argv[2] == "--poi-thread"
+        print(json.dumps(admit(checkout, HERE.parent / "poi-thread", advisor["source"], advisor["tree"])))

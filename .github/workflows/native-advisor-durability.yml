@@ -1,15 +1,15 @@
-name: ChainChat Advisor durable transcript qualification
+name: ChainChat embedded PoI and Thread Fork source qualification
 
 on:
   push:
-    branches: [codex-validation-native-advisor-durable]
+    branches: [codex-validation-native-poi-thread-guards]
 
 permissions:
   contents: read
 
 jobs:
-  advisor-source:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable'
+  desktop-source:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-poi-thread-guards'
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
@@ -33,32 +33,36 @@ jobs:
         with:
           version: 12.15.0
           run_install: false
-      - name: Reconstruct and verify the exact Advisor candidate
+      - name: Reconstruct and verify the exact desktop candidate
         run: |
           set -euo pipefail
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread
           cd openclaw
+          test "$(git rev-parse HEAD)" = b8828b96fb374d7443521f8adfc0cb4df474d115
           pnpm install --frozen-lockfile --ignore-scripts
-      - name: Verify committed-result gating, native Advisor timing and the existing tool event flow
+      - name: Verify scoped runtime admission and uncached Threads navigation
         working-directory: openclaw
         run: |
           set -euo pipefail
-          scratch="$(mktemp -d "$RUNNER_TEMP/cc-advisor-durable.XXXXXX")"
-          paths=(
-            extensions/advisor/index.ts
-            extensions/advisor/index.test.ts
-            src/agents/embedded-agent-subscribe.handlers.tools.completion.ts
-            src/agents/session-tool-result-guard.ts
-            src/agents/session-tool-result-guard.transcript-events.test.ts
-          )
-          pnpm exec oxfmt --check "${paths[@]}"
+          scratch="$(mktemp -d "$RUNNER_TEMP/cc-poi-thread.XXXXXX")"
           env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
             node --max-old-space-size=3300 scripts/test-projects.mts \
-            extensions/advisor/index.test.ts \
-            src/agents/embedded-agent-subscribe.handlers.tools.test.ts \
-            src/agents/session-tool-result-guard.transcript-events.test.ts \
-            src/agents/session-tool-result-guard.tool-result-persist-hook.test.ts \
+            src/agents/harness/chainchat-desktop-policy.test.ts \
+            src/agents/harness/runtime-plugin-load-plan.executor.test.ts \
+            src/agents/prepared-model-runtime.plugin-context.test.ts \
+            src/agents/prepared-model-runtime.inbound-registry.test.ts \
+            extensions/chainchat/src/activation.test.ts \
             -- --maxWorkers=1 --no-passWithNoTests
+          env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
+            node scripts/ui.js test run src/pages/sessions/sessions-page.test.ts \
+            src/lib/sessions/route-navigation.test.ts --maxWorkers=1
+      - name: Check formatting of changed source files
+        if: always()
+        working-directory: openclaw
+        run: |
+          set -euo pipefail
+          mapfile -t paths < <(git diff --name-only HEAD^ HEAD)
+          pnpm exec oxfmt --check "${paths[@]}"
