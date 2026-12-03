@@ -78,6 +78,7 @@ let spawnStatus = 'not-started';
 const startupTags = new Set();
 const startupPatterns = [
   ['agent-roster-default', /multi-agent rosters require agents\.ownership/u],
+  ['legacy-agent-default-marker', /Legacy agents\.entries default markers/u],
   ['invalid-config', /invalid config|configuration validation failed|Gateway start blocked/iu],
   ['missing-node-module', /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/u],
   ['invalid-node-url', /ERR_INVALID_URL|ERR_UNSUPPORTED_ESM_URL_SCHEME|ERR_INVALID_FILE_URL_PATH/u],
@@ -132,8 +133,9 @@ try {
       controlUi: { enabled: false, github: { token: fixtureIdentities.service.token } },
       reload: { mode: 'off' }, nodes: { pairing: { autoApproveLocal: true, sshVerify: false } } },
     agents: { defaults: { workspace, skipBootstrap: true, utilityModel: '' },
+      ...(mode === 'managed' ? { ownership: 'explicit' } : {}),
       entries: mode === 'managed'
-        ? { main: { default: true }, research: agentOverride('research'), denied: agentOverride('denied') }
+        ? { main: {}, research: agentOverride('research'), denied: agentOverride('denied') }
         : { main: {} } },
     plugins: { enabled: false }, browser: { enabled: false }, cron: { enabled: false },
     discovery: { mdns: { mode: 'off' } }, models: { catalogRefresh: { enabled: false } },
