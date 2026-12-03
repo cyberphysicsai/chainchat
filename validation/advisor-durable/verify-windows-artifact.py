@@ -7,7 +7,7 @@ import re
 import sys
 
 
-SCOPE = Path(__file__).resolve().parent.parent / "talk-model-selection" / "scope.json"
+SCOPE = Path(__file__).resolve().parent.parent / "talk-steering-observation" / "scope.json"
 SKILL = "b74f5d5318e96e0b31efc678ef14753a0787d71b"
 VERSION = "2.0.3"
 RUNTIME = "2026.11.13"

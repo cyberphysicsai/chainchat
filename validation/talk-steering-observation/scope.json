@@ -1,0 +1,36 @@
+{
+  "base": "d2b560e2b26135dfb32f7e7182d6953b988dd2c4",
+  "candidate": "e73e8da283ad47853f36f24d0a83f43156b56fef",
+  "tree": "20a1d5a7211ae928fc46b63fc19ac5c8233b985e",
+  "bundleSha256": "e2d4cd3d60fd69830ab3b9887fdbf8e96c604f0b867d4076c8b3028bd4b1a1da",
+  "files": {
+    "src/agents/sessions/agent-session-base.ts": {
+      "blob": "369b5cbee3e13d42e2344a1dd74f71a1ab45f562",
+      "sha256": "53e3b8897414320b7ff7f6e564f56e7ea6763b1ff8ce223df540e44a52a700c1"
+    },
+    "src/agents/sessions/agent-session-prompting.ts": {
+      "blob": "2614c9fba14a0ecdc1f9564c8f2fff70e2538016",
+      "sha256": "0e4a29701930e0bd5a496bbbe4dae6a4c4200d1495652c3078ada43e8415b009"
+    },
+    "src/gateway/talk/client-agent-consult.ts": {
+      "blob": "1f7a1d6aa6e3f8d7a7b0e0e414fa988701e8fb77",
+      "sha256": "35afe04cb57ba954d599258b3a11ca52d32b0e6580ad08f4714c9c0d1324e0a3"
+    },
+    "src/infra/native-talk-steering-diagnostics.test.ts": {
+      "blob": "c58778d226768cc8d0a39bf1b8060a771b2b908a",
+      "sha256": "5c30dd04375267c79116b8e1392d712de7273e723922248002642da9d676c213"
+    },
+    "src/infra/native-talk-steering-diagnostics.ts": {
+      "blob": "23b47c8b820b6e402dd039c629369cc84d29baed",
+      "sha256": "a9459eea0b967351970d22edcb9478568b0ce8d00d76ac94861ff2182440be98"
+    },
+    "src/sessions/session-controller.message-injection.ts": {
+      "blob": "ce24a0cfbb816d392989f948dbc95062c1d92dc6",
+      "sha256": "5d4f2611a01dfb57997ddd81380eaa3e8f2661f60d56c0ee4596dd0eb7ea3a28"
+    },
+    "src/sessions/session-controller.steer.ts": {
+      "blob": "5af8c659f27e6dfefde6a2467dfc1452ec4d660a",
+      "sha256": "cdfbd6a9225bffe5ea030661ca4a79a213c3a1105c6e8a76078c181f5080fcef"
+    }
+  }
+}

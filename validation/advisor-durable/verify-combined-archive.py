@@ -20,7 +20,7 @@ def main():
     from build import OFFICIAL
     from fork_runtime import stage_fork_archive
 
-    source = json.loads((Path(__file__).resolve().parent.parent / "talk-model-selection" / "scope.json").read_bytes())
+    source = json.loads((Path(__file__).resolve().parent.parent / "talk-steering-observation" / "scope.json").read_bytes())
     distribution = Path(__file__).resolve().parents[2]
     version = json.loads((distribution / "native-distribution/source.json").read_bytes())
     candidate = output / "openclaw-2026.11.13.tgz"
