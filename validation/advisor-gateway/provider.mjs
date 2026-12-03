@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { lstatSync, realpathSync } from 'node:fs';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const reviewPrefix = 'You are an advisor reading this conversation. Tools are disabled;';
+export const advicePrefix = 'Advisor: an automatic advisor read this conversation';
+export const prompts = Object.freeze({
+  active: 'Run the synthetic advisor-active case.',
+  late: 'Run the synthetic advisor-late case.',
+  unrelated: 'Run the synthetic advisor-neighbor control.',
+  consume: 'Run the synthetic advisor-next-turn case.',
+  consumed: 'Run the synthetic advisor-consumed control.',
+});
+const caseNames = Object.keys(prompts);
+const text = (value) => typeof value === 'string' ? value
+  : Array.isArray(value) ? value.map((part) => part?.text ?? '').join('\n') : '';
+const prohibited = new Set(['exec', 'process', 'write', 'edit', 'apply_patch', 'browser']);
+
+function writeCompletion(exchange, fields, terminal) {
+  const { response, body } = exchange;
+  assert.ok(!exchange.released && !response.destroyed);
+  exchange.released = true;
+  const frame = { id: 'chatcmpl-' + randomUUID(), created: Math.floor(Date.now() / 1000), model: body.model };
+  const message = { role: 'assistant', ...fields };
+  const usage = { prompt_tokens: 104, completion_tokens: 14, total_tokens: 118 };
+  if (!body.stream) {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({
+      ...frame, object: 'chat.completion', choices: [{ index: 0, message, finish_reason: terminal }], usage,
+    }));
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  const chunks = [
+    { choices: [{ index: 0, delta: message, finish_reason: null }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: terminal }], usage },
+  ];
+  response.end(chunks.map((row) => 'data: ' + JSON.stringify({
+    ...frame, object: 'chat.completion.chunk', ...row,
+  }) + '\n\n').join('') + 'data: [DONE]\n\n');
+}
+
+async function readBoundedRequest(request) {
+  const parts = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    assert.ok(size <= 1024 * 1024, 'Loopback inference payload exceeds fixture cap');
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+
+function owningPrompt(messages) {
+  for (const message of messages.slice().reverse()) {
+    if (message.role !== 'user') continue;
+    const body = text(message.content);
+    const matched = caseNames.find((name) => body.includes(prompts[name]));
+    if (matched) return matched;
+  }
+}
+
+/**
+ * Inert transport until start() is called. The owning runner is responsible
+ * for its fresh workspace and a network-denying stock Gateway Job boundary.
+ */
+export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey, notes }) {
+  assert.ok(selectedModel && defaultModel && selectedModel !== defaultModel);
+  assert.ok(key && gatewayKey && key !== gatewayKey);
+  assert.deepEqual(Object.keys(notes).sort(), ['alpha', 'beta', 'gamma']);
+  const scratch = realpathSync(process.cwd());
+  assert.match(path.basename(scratch), /^cc-advisor-gateway-[0-9a-f]{32}$/u);
+  const workspace = path.join(scratch, 'workspace');
+  assert.equal(realpathSync(workspace), workspace);
+  for (const [name, entry] of Object.entries(notes)) {
+    assert.ok(typeof entry.value === 'string' && entry.value.length > 0 && entry.value.length <= 80);
+    assert.equal(entry.file, path.join(workspace, name + '.txt'));
+    const stat = lstatSync(entry.file);
+    assert.ok(stat.isFile() && stat.nlink === 1 && stat.size <= 100);
+    assert.equal(realpathSync(entry.file), entry.file);
+  }
+  const calls = new Map();
+  const activeResponses = new Set();
+  let fault;
+  const peer = createServer(async (request, response) => {
+    activeResponses.add(response);
+    response.once('close', () => activeResponses.delete(response));
+    try {
+      if (request.method === 'GET' && request.url === '/v1/models') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ data: [{ id: selectedModel }, { id: defaultModel }] }));
+        return;
+      }
+      assert.ok(request.method === 'POST' && request.url === '/v1/chat/completions', 'Unexpected fixture route');
+      assert.ok(request.headers.authorization === 'Bearer ' + key, 'Wrong synthetic provider credential');
+      const raw = await readBoundedRequest(request);
+      assert.ok(![key, gatewayKey].some((credential) => raw.includes(credential)), 'Credential in provider payload');
+      const body = JSON.parse(raw);
+      assert.ok(body.model === selectedModel, 'The model request used a different route from the selected model');
+      assert.ok(Array.isArray(body.messages), 'Missing synthetic model transcript');
+      const kind = owningPrompt(body.messages);
+      assert.ok(kind, 'Unexpected synthetic workload');
+      const byTool = new Map(body.messages.filter((row) => row.role === 'tool' && typeof row.tool_call_id === 'string')
+        .map((row) => [row.tool_call_id, text(row.content)]));
+      const reviewed = body.messages.some((row) => row.role === 'user' && text(row.content).includes(reviewPrefix));
+      const tools = (body.tools ?? []).map((tool) => tool.function?.name).filter(Boolean);
+      assert.ok(!tools.some((name) => prohibited.has(name.toLowerCase())), 'Unexpected action schema in the real model prompt');
+      const observed = body.messages.map((row) => text(row.content)).join('\n');
+      const latestInput = text(body.messages.findLast((row) => row.role === 'user' && text(row.content).includes(prompts[kind]))?.content);
+      const exchangeKey = kind + '/' + (reviewed ? 'review' : calls.has(kind + '/initial')
+        ? calls.has(kind + '/held') ? 'after-steer' : 'held'
+        : 'initial');
+      assert.ok(!calls.has(exchangeKey) && calls.size < 10, 'Duplicate or extra Advisor inference');
+      if (reviewed) {
+        assert.ok((kind === 'active' || kind === 'late') && tools.length === 0, 'Advisor fork is not tool-free');
+      }
+      calls.set(exchangeKey, { response, body, kind, reviewed, tools, observed, latestInput, byTool, released: false });
+    } catch (error) {
+      fault ??= error;
+      if (!response.headersSent) {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end('{"error":{"message":"Synthetic Advisor wire contract rejected the request."}}');
+      } else {
+        response.destroy();
+      }
+    }
+  });
+  return {
+    async start() {
+      assert.equal(peer.listening, false);
+      const ready = once(peer, 'listening');
+      peer.listen(0, '127.0.0.1');
+      await ready;
+      return { port: peer.address().port, baseUrl: 'http://127.0.0.1:' + peer.address().port + '/v1' };
+    },
+    async waitFor(name, timeoutMs = 45_000) {
+      const deadline = performance.now() + timeoutMs;
+      while (performance.now() < deadline) {
+        if (fault) throw fault;
+        if (calls.has(name)) return calls.get(name);
+        await delay(80);
+      }
+      throw new Error('No owned synthetic request for ' + name);
+    },
+    answer(exchange, value) {
+      assert.ok(typeof value === 'string' && value.length <= 180 && !exchange.reviewed);
+      writeCompletion(exchange, { content: value }, 'stop');
+    },
+    correct(exchange, value) {
+      assert.ok(exchange.reviewed && typeof value === 'string' && value.length <= 120);
+      writeCompletion(exchange, { content: 'CORRECTION\n' + value }, 'stop');
+    },
+    emitReads(exchange, allowed) {
+      const phase = allowed.join(',');
+      assert.ok((exchange.kind === 'active' || exchange.kind === 'late') && !exchange.reviewed);
+      assert.ok(phase === 'alpha,beta' || (phase === 'gamma' && exchange.kind === 'active'));
+      const read = exchange.tools.find((name) => name.toLowerCase() === 'read');
+      assert.ok(read, 'The only planned native action is the workspace read');
+      const tool_calls = allowed.map((entry, index) => ({
+        ...(exchange.body.stream ? { index } : {}),
+        type: 'function',
+        id: 'call_' + exchange.kind + '_' + entry,
+        function: { name: read, arguments: JSON.stringify({ path: notes[entry].file }) },
+      }));
+      writeCompletion(exchange, { content: null, tool_calls }, 'tool_calls');
+    },
+    assertReadsObserved(exchange, phase, expected) {
+      for (const note of expected) {
+        assert.ok(exchange.byTool.get('call_' + phase + '_' + note)?.includes(notes[note].value),
+          'A canonical local read result is missing');
+      }
+    },
+    assertSettled(expected) {
+      if (fault) throw fault;
+      assert.deepEqual([...calls.keys()].sort(), [...expected].sort(), 'Unexpected synthetic model call sequence');
+      assert.ok([...calls.values()].every((call) => call.released), 'Unreleased synthetic stream');
+    },
+    async close() {
+      for (const response of activeResponses) response.destroy();
+      if (peer.listening) await new Promise((resolve) => {
+        peer.close(resolve);
+        peer.closeAllConnections();
+      });
+    },
+  };
+}

@@ -1,0 +1,23 @@
+{
+  "installerSha256": "38dc68b29b743054e179c3c631cd4ef82a16664403e117365807b5927f534a60",
+  "releaseManifestSha256": "568d9bf579ff426e0caf536625b2075443b9ef5bc33ea1fd8c4ffbfcbd10dfbc",
+  "desktopForkSha256": "02c974e600b11a4fc5be5bac95253fabd2b453148f35a76ca993c961d3d20cff",
+  "payloadSha256": "a93dc177211a01302dc73468d173730476db0f02937b7d987365d769bf25ed80",
+  "members": {
+    "package/dist/plugin-sdk/gateway-runtime.js": "c302431cbbb9661345189f773bbd11f8e16fab1c92cf253c9a5267c6f5d47521",
+    "package/dist/extensions/advisor/index.js": "a323d8ad0ec0581e0b9e42f3a5c3f6be2b37c79ae035b6439af76ca3d2f1288a",
+    "package/dist/process/spawn-broker/worker.js": "03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c",
+    "package/dist/build-info.json": "04e1e861e81d8573b7c0de7c1f6b0e4db283e9b1245da5224f29b5c9c428dd53",
+    "package/dist/extensions/advisor/openclaw.plugin.json": "fdec57e3e9ba010758ca5435776d971eba164600fd7cd274b79d5170a55d0119",
+    "package/dist/extensions/advisor/package.json": "f1a2f8f6adff9a36f9084fd2f0e85e470f3c4b0fcd19e3ba0b472c3b8b6c8a0c",
+    "package/dist/extensions/advisor/README.md": "79b2b91d69474ea3a8e075a98c594a175a0ac5e58fda0478d1813755fd425f93",
+    "package/openclaw.mjs": "eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a",
+    "package/dist/resource-client-DY7p-12y.mjs": "9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36",
+    "package/dist/worker-native-lifecycle-aLyGPqso.mjs": "6d06a79c7486f2c9161c59fdd5ea6821636d2dd184acfea22cc65a07ab253c38",
+    "package/dist/worker-native-lifecycle-Bedx091K.mjs": "b253244b25fda65496f6152a96c0677a4309ff037ceebc2767fa22978dd7477e",
+    "package/dist/worker-native-lifecycle-BGULPPz3.mjs": "a474aab7e0e120a41ee3ce650fcf19960437ef4520e39d7d3fbc583f0a11c03b",
+    "package/dist/worker-native-lifecycle-DPLOHXn1.mjs": "6d06a79c7486f2c9161c59fdd5ea6821636d2dd184acfea22cc65a07ab253c38",
+    "package/dist/worker-native-lifecycle-f9m3SNRo.mjs": "ba1ec5917510c1b359dd87bf4fba1597916a0f985ba8e40ede894c240a50b802",
+    "package/dist/worker-native-lifecycle-kel3eorD.mjs": "6d06a79c7486f2c9161c59fdd5ea6821636d2dd184acfea22cc65a07ab253c38"
+  }
+}

@@ -1,0 +1,84 @@
+name: ChainChat Native 823e60fc Windows Advisor Gateway qualification
+
+on:
+  push:
+    branches: [codex-validation-native-advisor-gateway-823e60fc]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  advisor-gateway:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-gateway-823e60fc'
+    name: Verify packaged Advisor steering and deferred advice
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Authenticate and retrieve the pinned qualification archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $endpoint = 'repos/cyberphysicsai/chainchat/actions/artifacts/15746470745'
+          $metadata = gh api $endpoint | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (
+            $metadata.id -ne 15746470745 -or
+            $metadata.name -cne 'chainchat-823e60fc-windows-qualification-installer' -or
+            $metadata.expired -ne $false -or
+            $metadata.size_in_bytes -ne 147573976 -or
+            $metadata.digest -cne 'sha256:b2e6e75791815818fef6583d89b8d3b27d672b5f839f72889b09e26b06016330' -or
+            $metadata.workflow_run.id -ne 47142820397 -or
+            $metadata.workflow_run.head_sha -cne '8584c71ea7c5bd0e7f924d11e9c344007d13d538'
+          ) { throw 'Windows qualification artifact metadata differs from the pinned build' }
+          $zip = Join-Path $env:RUNNER_TEMP 'cc-claude-823e60fc.zip'
+          if (Test-Path -LiteralPath $zip) { throw 'The qualification ZIP path must be new' }
+          ("header = " + [char]34 + "Authorization: Bearer $env:GH_TOKEN" + [char]34) |
+            curl.exe --disable --config - --silent --show-error --fail --location --max-time 240 --max-filesize 147573976 --proto '=https' --proto-redir '=https' --output $zip "https://api.github.com/$endpoint/zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate the raw archive and the exact setup executable
+        shell: pwsh
+        run: |
+          python -I -B distribution/validation/admit-claude-profile-artifact.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reconstruct and verify the immutable candidate
+        shell: pwsh
+        run: |
+          python -I -B distribution/native-distribution/reconstruct.py openclaw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B distribution/validation/verify-source.py openclaw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install the exact package without launching the app
+        shell: pwsh
+        run: |
+          python -I -B distribution/validation/advisor-gateway/install.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify both advice paths with the installed Gateway and an owned model peer
+        id: advisor
+        shell: pwsh
+        run: |
+          $release = Join-Path $env:RUNNER_TEMP 'cc-advisor-package/native/releases/2.0.3'
+          ./distribution/validation/advisor-gateway/run.ps1 -Release $release -JobMonitor ./distribution/validation/monitor_windows_build.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && steps.advisor.outputs.l70_receipts != '' }}
+        with:
+          name: chainchat-823e60fc-windows-advisor-gateway-receipts
+          path: ${{ steps.advisor.outputs.l70_receipts }}
+          if-no-files-found: error
+          retention-days: 7
