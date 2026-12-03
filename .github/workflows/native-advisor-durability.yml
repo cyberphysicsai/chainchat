@@ -39,9 +39,9 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles
           cd openclaw
-          test "$(git rev-parse HEAD)" = 33c4a1428c55337d7f0c06b9eeae8c3cb51113d0
+          test "$(git rev-parse HEAD)" = db216ce0630b625736be60f526735a668d7fa2bd
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify scoped runtime admission and uncached Threads navigation
         working-directory: openclaw
@@ -55,6 +55,8 @@ jobs:
             src/agents/prepared-model-runtime.plugin-context.test.ts \
             src/agents/prepared-model-runtime.inbound-registry.test.ts \
             extensions/chainchat/src/activation.test.ts \
+            src/gateway/dashboard-session-title.test.ts \
+            src/gateway/server-methods/session-discussion.test.ts \
             -- --maxWorkers=1 --no-passWithNoTests
           env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
             node scripts/ui.js test run src/pages/sessions/sessions-page.test.ts \
@@ -64,5 +66,5 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          mapfile -t paths < <(git diff --name-only HEAD^ HEAD)
+          mapfile -t paths < <(git diff --name-only 16ad011211f3f058afc3ee740d2606f60cebf378 HEAD)
           pnpm exec oxfmt --check "${paths[@]}"

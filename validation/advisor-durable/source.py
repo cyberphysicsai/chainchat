@@ -48,10 +48,12 @@ def admit(checkout, directory=HERE, base=BASE, base_tree=BASE_TREE):
 
 
 if __name__ == "__main__":
-    assert len(sys.argv) in (2, 3)
+    assert sys.argv[2:] in ([], ["--poi-thread"], ["--poi-thread", "--managed-titles"])
     checkout = Path(sys.argv[1]).resolve(strict=True)
     advisor = admit(checkout)
     print(json.dumps(advisor))
-    if len(sys.argv) == 3:
-        assert sys.argv[2] == "--poi-thread"
-        print(json.dumps(admit(checkout, HERE.parent / "poi-thread", advisor["source"], advisor["tree"])))
+    if "--poi-thread" in sys.argv[2:]:
+        poi_thread = admit(checkout, HERE.parent / "poi-thread", advisor["source"], advisor["tree"])
+        print(json.dumps(poi_thread))
+    if "--managed-titles" in sys.argv[2:]:
+        print(json.dumps(admit(checkout, HERE.parent / "managed-titles", poi_thread["source"], poi_thread["tree"])))
