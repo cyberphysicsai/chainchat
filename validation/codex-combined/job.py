@@ -241,6 +241,8 @@ class JobProcessEvents:
     def __init__(self, job, observations):
         self.job, self.observations = job, observations
         self.birth_kinds, self.exit_kinds, self.active = {}, {}, {}
+        self.seen = set()
+        self.unclassified = set()
         self.errors = 0
         self.shutdown = Event()
         self.port = create_completion_port(INVALID_HANDLE, None, 0, 1)
@@ -267,9 +269,12 @@ class JobProcessEvents:
             if message.value == 6:  # JOB_OBJECT_MSG_NEW_PROCESS
                 observed = self.observations
                 kind = classify_owned_image(self.job, pid, observed.node, observed.codex, observed.system, birth=True)
-                if len(self.active) >= 16 or pid in self.active:
+                if len(self.seen) >= 16 or pid in self.seen:
                     self.errors += 1
                     continue
+                self.seen.add(pid)
+                if kind in ("unclassified", "exited"):
+                    self.unclassified.add(pid)
                 self.active[pid] = kind
                 self.birth_kinds[kind] = self.birth_kinds.get(kind, 0) + 1
             elif message.value in (7, 8):  # EXIT_PROCESS or ABNORMAL_EXIT_PROCESS
@@ -288,6 +293,8 @@ class JobProcessEvents:
             "monitorStarted": self.thread is not None, "monitorExited": self.thread is not None and not self.thread.is_alive(),
             "birthKinds": dict(self.birth_kinds), "exitKinds": dict(self.exit_kinds), "noticeErrors": self.errors,
         }
+        self.observations.process_event_pids = tuple(sorted(self.seen))
+        self.observations.unclassified_start_pids = tuple(sorted(self.unclassified))
 
 
 class JobObservations:
@@ -296,6 +303,9 @@ class JobObservations:
                                               for value in (node, codex, system))
         self.checkpoints = []
         self.process_events = None
+        self.process_event_pids = ()
+        self.unclassified_start_pids = ()
+        self.start_trace = None
 
     def __enter__(self):
         return self
@@ -304,6 +314,7 @@ class JobObservations:
         if failure is not None:
             failure.job_checkpoints = self.checkpoints
             failure.job_process_events = self.process_events
+            failure.job_start_trace = self.start_trace
 
     def record(self, stage, job, members, returned, accounting):
         limits = JobLimits()

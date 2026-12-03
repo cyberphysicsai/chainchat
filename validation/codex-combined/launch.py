@@ -1,5 +1,6 @@
 """Qualify the admitted ChainChat installer and stock local Codex stdio catalog."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 from importlib import util
@@ -38,6 +39,11 @@ PACKAGE_PINS = {
 DRIVER_STAGES = {
     "package-and-environment", "stock-configured-launch", "verify-native-membership", "stock-initialize",
     "first-native-page", "second-native-page", "stock-preview-and-projection", "stock-graceful-close",
+}
+TRACE_BASENAMES = {
+    "node", "codex", "conhost", "openconsole", "cmd", "where", "whoami", "reg", "windows-powershell",
+    "powershell-core", "git", "werfault", "werfault-secure", "wermgr", "dllhost", "rundll32", "taskkill",
+    "vsjitdebugger", "winpty-agent", "other",
 }
 
 
@@ -192,6 +198,79 @@ def driver_frame(messages, expected, timeout):
     return value
 
 
+@contextmanager
+def observe_start_names(system, scratch, node_env, observations):
+    """Correlation aid on the hosted fixture. It grants no runtime authority."""
+    powershell = plain_file(system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+    watch = plain_file(HERE / "process-starts.ps1")
+    need(hashlib.sha256(watch.read_bytes().replace(b"\r\n", b"\n")).hexdigest() ==
+         "18de6286937bc4a54392947660954cc71bd9bf2a50aaaa85f9d623bad1d6d9a5", "start-trace-source-pin")
+    environment = {key: node_env[key] for key in ("SystemRoot", "WINDIR", "SystemDrive", "PATH", "COMSPEC",
+                                                  "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")}
+    ready = Queue(maxsize=1)
+    process = None
+    reader = None
+    armed = False
+
+    def read_ready():
+        try:
+            ready.put(process.stdout.readline(32).strip() == b"armed")
+        except OSError:
+            ready.put(False)
+
+    try:
+        try:
+            process = subprocess.Popen([str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(watch)],
+                                       cwd=scratch, env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            reader = Thread(target=read_ready, daemon=True)
+            reader.start()
+            armed = ready.get(timeout=9)
+        except (OSError, Empty):
+            observations.start_trace = {"status": "arm-unavailable"}
+        yield
+    finally:
+        if process is not None:
+            try:
+                if armed:
+                    pids = observations.process_event_pids
+                    unclassified = observations.unclassified_start_pids
+                    wire = json.dumps({"pids": pids, "unclassified": unclassified}) + "\n"
+                    output, _ = process.communicate(wire.encode("ascii"), timeout=6)
+                    result = json.loads(output) if len(output) <= 2048 else None
+                    number_fields = {"matched", "missing", "ambiguous", "parentInJob", "bufferDrops"}
+                    classifications = result.get("initiallyUnclassifiedKindsAndParents") if type(result) is dict else None
+                    allowed_pairs = {f"{child}/{parent}" for child in TRACE_BASENAMES
+                                     for parent in TRACE_BASENAMES | {"outside-job", "unresolved-job-parent"}}
+                    if (process.returncode == 0 and type(result) is dict and
+                        set(result) == {*number_fields, "status", "basenameKinds", "initiallyUnclassifiedKindsAndParents"} and
+                        result["status"] == "complete" and
+                        all(type(result[key]) is int and result[key] >= 0 for key in number_fields) and
+                        result["matched"] + result["missing"] + result["ambiguous"] == len(pids) and
+                        result["parentInJob"] <= result["matched"] and type(result["basenameKinds"]) is dict and
+                        result["basenameKinds"].keys() <= TRACE_BASENAMES and
+                        all(type(value) is int and value > 0 for value in result["basenameKinds"].values()) and
+                        sum(result["basenameKinds"].values()) == result["matched"] and type(classifications) is dict and
+                        classifications.keys() <= allowed_pairs and
+                        all(type(value) is int and value > 0 for value in classifications.values()) and
+                        sum(classifications.values()) <= min(len(unclassified), result["matched"])):
+                        observations.start_trace = result
+                    else:
+                        observations.start_trace = {"status": "typed-reply-unavailable"}
+                else:
+                    observations.start_trace = {"status": "arm-unavailable"}
+            except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired):
+                observations.start_trace = {"status": "collection-unavailable"}
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=5)
+                if reader is not None:
+                    reader.join(timeout=1)
+                process.stdin.close()
+                process.stdout.close()
+
+
 def verify_catalog(native, scope, system, scratch, binary, release, node_env):
     node = release / "node" / "node.exe"
     driver = plain_file(HERE / "catalog.mjs")
@@ -209,6 +288,7 @@ def verify_catalog(native, scope, system, scratch, binary, release, node_env):
         scope.pin_system_console_host(system) as (console_host, console_sha, verify_console_image),
         scope.JobObservations(node, binary, system) as observations,
         native.program_firewall(system, firewall, binary, scope.preserve_cleanup_failure) as verify_firewall,
+        observe_start_names(system, scratch, node_env, observations),
     ):
         with scope.node_driver(node, args, scratch, node_env, verify_firewall, observations) as (
             job, driver_handle, driver_pid, stdin, stdout, stderr,
@@ -336,6 +416,7 @@ if __name__ == "__main__":
                           "jobMembership": membership,
                           "jobCheckpoints": getattr(error, "job_checkpoints", None),
                           "jobProcessEvents": getattr(error, "job_process_events", None),
+                          "jobProcessStartTrace": getattr(error, "job_start_trace", None),
                           "driver": getattr(error, "driver_facts", None),
                           "stdio": getattr(error, "stdio_facts", None),
                           "firewall": getattr(error, "firewall_diagnostics", None),
