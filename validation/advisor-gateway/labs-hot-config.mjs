@@ -34,7 +34,7 @@ export function createLabsSeed(base, version) {
   assert.match(version, /^2026\.11\.13$/u);
   return {
     ...base,
-    gateway: { ...base.gateway, reload: { mode: 'hot' } },
+    gateway: { ...base.gateway, reload: { mode: 'hybrid' } },
     tools: { ...base.tools, ...disabled.tools },
     desktop: { host: { enabled: false, managed: false } },
     cloudWorkers: { desktop: false },
@@ -102,7 +102,7 @@ export async function verifyLabsHotConfig({
   assert.equal(sha(authored), authoredSha256);
   const original = JSON.parse(authored);
   assert.deepEqual(labsValues(original), disabled);
-  assert.equal(original.gateway.reload.mode, 'hot');
+  assert.equal(original.gateway.reload.mode, 'hybrid');
   assert.equal(original.desktop.host.managed, false);
   assert.deepEqual(Object.keys(original.cloudWorkers), ['desktop']);
   const protectedSettings = withoutFixtureFields(original);

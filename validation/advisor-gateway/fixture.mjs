@@ -84,6 +84,7 @@ const configPath = path.join(state, 'openclaw.json');
 const configObserver = createLabsChangeObserver();
 let helloCount = 0;
 const diagnostics = new Set();
+const diagnosedConfigFields = new Set();
 const refusals = new Set();
 let gateway, client, peer, stockBroker = false, brokerWait = false, gatewayFault = false;
 let stage = 'initialize';
@@ -99,6 +100,12 @@ function logLine(line) {
   const blocked = /^ADVISOR_FIXTURE_REFUSAL (unowned-broker-listener|unowned-tcp-listener|unowned-broker-client|invalid-broker-registration|unregistered-broker|unowned-tcp-destination|unowned-dns-destination|unowned-datagram)$/u.exec(line);
   if (blocked) refusals.add(blocked[1]);
   const clean = line.replace(/\x1B\[[0-9;]*m/gu, '');
+  for (const field of [
+    'gateway.reload.mode', 'tools.codeMode.enabled', 'tools.toolSearch.mode',
+    'desktop.host.enabled', 'desktop.host.managed', 'cloudWorkers.desktop', 'plugins.allow',
+  ]) {
+    if (clean.includes(field + ':')) diagnosedConfigFields.add(field);
+  }
   for (const [kind, expression] of [
     ['configuration', /invalid config|configuration is invalid|unknown configuration/iu],
     ['broker-lifecycle', /spawn broker readiness deadline exceeded|native resource attachment/iu],
@@ -248,7 +255,8 @@ try {
     reason: failure?.code === 'ERR_ASSERTION' ? 'assertion'
       : typeof failure?.message === 'string' && failure.message.startsWith('Timed out waiting for ') ? 'timeout'
       : 'runtime',
-    diagnostics: [...diagnostics], refusedBoundaries: [...refusals] }));
+    diagnostics: [...diagnostics], diagnosedConfigFields: [...diagnosedConfigFields],
+    refusedBoundaries: [...refusals] }));
   process.exitCode = 1;
 } finally {
   if (client) await client.stopAndWait({ timeoutMs: 1500 }).catch(() => {});

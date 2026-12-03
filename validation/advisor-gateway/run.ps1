@@ -55,7 +55,7 @@ foreach ($check in @(
     @{File = $python; SHA = 'd4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd'},
     @{File = $monitor; SHA = '453c9a6176ac802e3dd5b48c7b86a38734efa97f5d77cec7ef626a466b343fd4'},
     @{File = $pins; SHA = $PinsSha256},
-    @{File = (Join-Path $PSScriptRoot 'labs-hot-config.mjs'); SHA = 'ac1212a6e0d4c6b02dd76f97c96805ef22b0040127a968a1c67fae1ad466fd94'}
+    @{File = (Join-Path $PSScriptRoot 'labs-hot-config.mjs'); SHA = 'a001d484b6630558110ed9992e91224868c9e05debc8876d9f99856aa60101db'}
 )) {
     Assert-Digest $check.File $check.SHA
 }
