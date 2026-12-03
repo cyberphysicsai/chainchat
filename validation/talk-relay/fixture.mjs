@@ -240,6 +240,7 @@ const startupPluginTrace = {
 const readinessObserved = { socketError: false, nonReadyHttp: false };
 const allowedBoundary = {
   category: ["preload-ready", "literal-loopback-lookup", "owned-broker-wait", "owned-broker-connected",
+    "owned-broker-carrier-connected", "denied-broker-worker-association",
     "denied-broker-listener", "denied-unowned-listener", "denied-broker-client", "denied-broker-registration",
     "denied-broker-unregistered", "denied-other-pipe", "denied-tcp",
     "denied-unknown-socket", "denied-dns", "denied-datagram"],
@@ -265,6 +266,11 @@ function collectStartupLine(line) {
       output[field] = parsed[field];
     }
     if (parsed.dnsApi === "lookup" || parsed.dnsApi === "resolver") output.dnsApi = parsed.dnsApi;
+    if (parsed.workerProof && typeof parsed.workerProof === "object") {
+      output.workerProof = Object.fromEntries([
+        "exactCarrier", "exactCarrierData", "exactResourceStart", "exactResourceAttach", "exactCarrierAttach",
+      ].map((key) => [key, parsed.workerProof[key] === true]));
+    }
     output.kinds = knownCallers.filter((kind) => Array.isArray(parsed.kinds) && parsed.kinds.includes(kind));
     if (boundaryRecords.some((entry) => JSON.stringify(entry) === JSON.stringify(output))) return;
     boundaryRecords.push(output);

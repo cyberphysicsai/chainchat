@@ -7,7 +7,7 @@ import dgram from "node:dgram";
 import dns from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
-import { isMainThread } from "node:worker_threads";
+import { isMainThread, MessagePort, workerData } from "node:worker_threads";
 
 const raw = process.env.CC_TALK_FIXTURE_PORTS;
 assert.match(raw ?? "", /^\d{1,5},\d{1,5}$/u);
@@ -29,11 +29,15 @@ const isBroker = entry === broker.toLowerCase();
 const gatewayMain = isMainThread && isGateway;
 const clientName = "resource-client-DY7p-12y.mjs";
 const lifecycleName = "worker-native-lifecycle-BGULPPz3.mjs";
+const carrier = path.join(runtime, "dist", "infra", "worker-native-lifecycle.worker.js");
+const gatewayBrokerOwner = "CC_TALK_FIXTURE_VERIFIED_GATEWAY_BROKER";
+if (gatewayMain) delete process.env[gatewayBrokerOwner];
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 for (const [file, expected] of [
   [broker, "03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c"],
   [path.join(runtime, "dist", clientName), "9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36"],
   [path.join(runtime, "dist", lifecycleName), "a474aab7e0e120a41ee3ce650fcf19960437ef4520e39d7d3fbc583f0a11c03b"],
+  [carrier, "bfa91c4bf158de5265cc21b3c19f1aab2fd1701de3453f30b3d41a7d0c3b0f3e"],
 ]) {
   assert.equal(realpathSync(file), file);
   assert.equal(digest(readFileSync(file)), expected, "Stock broker member changed");
@@ -57,7 +61,7 @@ function callerKinds() {
   return [...kinds];
 }
 
-function reportBoundary(category, { shape = "none", host, port, dnsApi } = {}) {
+function reportBoundary(category, { shape = "none", host, port, dnsApi, workerProof } = {}) {
   if (seenCategories.has(category) || seenCategories.size >= 14) return;
   seenCategories.add(category);
   const hostClass = host === "127.0.0.1" ? "fixture-ipv4"
@@ -66,7 +70,7 @@ function reportBoundary(category, { shape = "none", host, port, dnsApi } = {}) {
   const number = typeof port === "number" || typeof port === "string" ? Number(port) : undefined;
   const portClass = ports.includes(number) ? "fixture-port" : Number.isInteger(number) ? "other-port" : "none";
   process.stderr.write(boundaryPrefix + JSON.stringify({
-    category, role, shape, hostClass, portClass, dnsApi, kinds: callerKinds(),
+    category, role, shape, hostClass, portClass, dnsApi, kinds: callerKinds(), workerProof,
   }) + "\n");
 }
 
@@ -91,20 +95,40 @@ function brokerFrames() {
   return frames;
 }
 
+function isFrame(frame, file, line, column) {
+  return frame?.[0] === file && frame[1] === line && frame[2] === column;
+}
+
+function stockCarrierProof() {
+  const [start, attach, owner] = brokerFrames();
+  const client = path.join(runtime, "dist", clientName);
+  return {
+    exactCarrier: !isMainThread && entry === carrier.toLowerCase(),
+    exactCarrierData: !isMainThread && workerData !== null && typeof workerData === "object" &&
+      Object.keys(workerData).length === 1 && Object.hasOwn(workerData, "port") && workerData.port instanceof MessagePort,
+    exactResourceStart: isFrame(start, client, 5, 1472),
+    exactResourceAttach: isFrame(attach, client, 5, 2250),
+    exactCarrierAttach: isFrame(owner, carrier, 3, 3033),
+  };
+}
+
+function brokerOwnerValue(hash, brokerPid) {
+  return JSON.stringify({ nonce, process: process.pid, hash, broker: brokerPid });
+}
+
 function isStockStartupRetry(hash) {
   const [start, attach, owner] = brokerFrames();
-  const isFrame = (frame, name, line, column) =>
-    frame?.[0] === path.join(runtime, "dist", name) && frame[1] === line && frame[2] === column;
-  if (!isGateway || !isFrame(start, clientName, 5, 1472)) return false;
+  const client = path.join(runtime, "dist", clientName);
+  if (!gatewayMain || !isFrame(start, client, 5, 1472)) return false;
   if (startingEndpoint !== undefined) return hash === startingEndpoint;
-  if (!isFrame(attach, clientName, 5, 2250) || !isFrame(owner, lifecycleName, 11, 5539)) return false;
+  if (!isFrame(attach, client, 5, 2250) || !isFrame(owner, path.join(runtime, "dist", lifecycleName), 11, 5539)) return false;
   startingEndpoint = hash;
   reportBoundary("owned-broker-wait");
   return true;
 }
 
-function refuse(category) {
-  reportBoundary(category);
+function refuse(category, details) {
+  reportBoundary(category, details);
   throw new Error("The Talk fixture rejected an unowned boundary operation");
 }
 
@@ -144,7 +168,10 @@ net.Socket.prototype.connect = function restrictedConnect(...incoming) {
   const options = typeof first === "number" ? { port: first, host: second } : first;
   const endpoint = typeof first === "string" ? first : options?.path;
   if (typeof endpoint === "string" && stockPipe.test(endpoint)) {
-    if (!isGateway) return refuse("denied-broker-client");
+    const workerProof = gatewayMain ? undefined : stockCarrierProof();
+    if (workerProof && !Object.values(workerProof).every((attested) => attested === true)) {
+      return refuse("denied-broker-client", { workerProof });
+    }
     const hash = digest(endpoint);
     const registration = ownerFile(hash);
     let record;
@@ -165,10 +192,20 @@ net.Socket.prototype.connect = function restrictedConnect(...incoming) {
         (startingEndpoint !== undefined && startingEndpoint !== hash)) {
       return refuse("denied-broker-registration");
     }
+    if (workerProof && process.env[gatewayBrokerOwner] !== brokerOwnerValue(hash, record.pid)) {
+      return refuse("denied-broker-worker-association", { workerProof });
+    }
     if (!connected) this.once("connect", () => {
       if (connected) return;
       connected = true;
-      reportBoundary("owned-broker-connected");
+      if (gatewayMain) {
+        // Stock Native Worker carrier creation uses SHARE_ENV. Only this
+        // successful registered fixture-side connect tags the exact owner.
+        process.env[gatewayBrokerOwner] = brokerOwnerValue(hash, record.pid);
+        reportBoundary("owned-broker-connected");
+      } else {
+        reportBoundary("owned-broker-carrier-connected", { workerProof });
+      }
     });
     return Reflect.apply(connect, this, incoming);
   }
