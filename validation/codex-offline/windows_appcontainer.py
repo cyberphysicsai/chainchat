@@ -81,12 +81,19 @@ process_image = bind(kernel, "QueryFullProcessImageNameW", w.BOOL, w.HANDLE, w.D
 resume = bind(kernel, "ResumeThread", w.DWORD, w.HANDLE)
 wait = bind(kernel, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
 end_process = bind(kernel, "TerminateProcess", w.BOOL, w.HANDLE, w.UINT)
+end_job = bind(kernel, "TerminateJobObject", w.BOOL, w.HANDLE, w.UINT)
 exit_code = bind(kernel, "GetExitCodeProcess", w.BOOL, w.HANDLE, c.POINTER(w.DWORD))
 
 
 def require(condition, stage):
     if not condition:
         raise OSError(c.get_last_error(), stage)
+
+
+def preserve_cleanup_failure(primary, failure):
+    if primary is None:
+        raise failure
+    primary.cleanup_failures = (*getattr(primary, "cleanup_failures", ()), failure)
 
 
 def assert_no_loopback(sid):
@@ -102,6 +109,7 @@ def assert_no_loopback(sid):
 def empty_profile(name):
     sid = P()
     require(create_profile(name, name, "Disposable offline Codex catalog", None, 0, c.byref(sid)) == 0, "create-profile")
+    primary = None
     try:
         assert_no_loopback(sid)
         text = w.LPWSTR()
@@ -110,9 +118,14 @@ def empty_profile(name):
             yield sid, text.value
         finally:
             local_free(c.cast(text, P))
+    except BaseException as failure:
+        primary = failure
+        raise
     finally:
         free_sid(sid)
-        require(delete_profile(name) == 0, "delete-profile")
+        status = delete_profile(name)
+        if status != 0:
+            preserve_cleanup_failure(primary, OSError(status & 0xFFFFFFFF, "delete-profile"))
 
 
 def read_token(token, information):
@@ -145,6 +158,20 @@ def verify_suspended_child(process, sid, binary, job):
         close_handle(token)
 
 
+def stop_owned_child(process, job):
+    if wait(process, 0) == 0:
+        return
+    stage = "stop-owned-codex-job" if job else "stop-owned-suspended-codex"
+    stopped = end_job(job, 1) if job else end_process(process, 1)
+    failure_code = c.get_last_error() if not stopped else None
+    # A terminating process can race the initial poll. Only a signaled process handle proves exit.
+    if wait(process, 5000) == 0:
+        return
+    if failure_code is not None:
+        raise OSError(failure_code, stage)
+    raise OSError(258, "reap-owned-codex")
+
+
 @contextmanager
 def codex_process(binary, cwd, environment, sid):
     """Start at most the exact Codex image, with an independently checked token and Job."""
@@ -153,6 +180,8 @@ def codex_process(binary, cwd, environment, sid):
     require(job, "create-job")
     attributes = None
     attributes_ready = False
+    assigned = False
+    primary = None
     fds = set()
     streams = []
 
@@ -207,6 +236,7 @@ def codex_process(binary, cwd, environment, sid):
         require(create_process(str(binary), command, None, None, True, flags, env, str(cwd),
                                c.byref(startup), c.byref(process)), "suspended-codex-create")
         require(join_job(job, process.process), "assign-child-job")
+        assigned = True
         verify_suspended_child(process.process, sid, binary, job)
         for fd in child_fds:
             close_fd(fd)
@@ -215,18 +245,29 @@ def codex_process(binary, cwd, environment, sid):
         stderr = own_stream(client_err, "rb", 0)
         require(resume(process.thread) == 1, "resume-codex")
         yield process.process, stdin, stdout, stderr
+    except BaseException as failure:
+        primary = failure
+        raise
     finally:
         try:
             if process.process:
                 try:
-                    if wait(process.process, 0) != 0:
-                        require(end_process(process.process, 1), "stop-owned-codex")
-                        require(wait(process.process, 5000) == 0, "reap-owned-codex")
+                    stop_owned_child(process.process, job if assigned else None)
+                except OSError as failure:
+                    # Closing the last Job handle is the fallback. Keep the exact process handle
+                    # until after this and a second authoritative wait, even during failed startup.
+                    if assigned and close_handle(job):
+                        job = None
+                        if wait(process.process, 5000) == 0:
+                            failure = None
+                    if failure is not None:
+                        preserve_cleanup_failure(primary, failure)
                 finally:
                     close_handle(process.thread)
                     close_handle(process.process)
         finally:
-            close_handle(job)
+            if job:
+                close_handle(job)
             if attributes_ready:
                 delete_attributes(attributes)
             for stream in streams:

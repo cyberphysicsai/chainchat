@@ -262,13 +262,18 @@ def main():
                       "appContainerProfileRemoved": True, "scratchRemoved": True}))
 
 
+def failure_receipt(error):
+    reason = str(error) if isinstance(error, CheckFailed) else getattr(error, "strerror", None)
+    if not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,80}", reason):
+        reason = "unexpected-failure"
+    return {"failure": reason, "win32": getattr(error, "winerror", None) or getattr(error, "errno", None)}
+
+
 if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        reason = str(error) if isinstance(error, CheckFailed) else getattr(error, "strerror", None)
-        if not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,80}", reason):
-            reason = "unexpected-failure"
-        print(json.dumps({"packagedCodexOfflineStdioThreadCatalog": False, "failure": reason,
-                          "win32": getattr(error, "winerror", None) or getattr(error, "errno", None)}), file=sys.stderr)
+        print(json.dumps({"packagedCodexOfflineStdioThreadCatalog": False, **failure_receipt(error),
+                          "cleanupFailures": [failure_receipt(item) for item in
+                                              getattr(error, "cleanup_failures", ())[:4]]}), file=sys.stderr)
         raise SystemExit(1)
