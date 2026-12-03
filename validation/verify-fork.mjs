@@ -469,9 +469,15 @@ try {
   mark('native-fork-inherited-messages-rendered', { messages: 2, ...destination });
 
   stage = 'verify-browser-history-hydration-of-the-confirmed-child';
-  // Newer Control UI builds hydrate through chat.startup instead of a separate chat.history RPC.
+  // The installed client can request its initial history in the subscription RPC.
   const hydration = await waitFor(() => calls.slice(beforeFork).find(call => call.ok &&
-    childHydrationMethods.has(call.method) && call.params?.sessionKey === child.key));
+    call.method === 'sessions.messages.subscribe' && call.params?.key === child.key));
+  assert.ok(hydration.params.initialHistory && hydration.result?.subscribed);
+  assert.equal(hydration.result.key, child.key);
+  const initial = hydration.result.initialHistory;
+  assert.equal(initial?.ok, true);
+  assert.equal(initial.payload.sessionId, child.sessionId);
+  assert.deepEqual(transcript(initial.payload), [first, second]);
   mark('native-fork-chat-hydrated', { method: hydration.method });
   await page.waitForFunction(() => !new URL(location.href).searchParams.has('__openclawSessionKey'));
   assert.equal(sessionsRendererServed, true);
@@ -480,6 +486,7 @@ try {
   await inject(child.key, childOnly);
   assert.deepEqual(transcript(await readHistory(parentKey)), [first, second]);
   assert.deepEqual(transcript(await readHistory(child.key)), [first, second, childOnly]);
+  await page.locator('.chat-bubble:visible').getByText(childOnly, { exact: true }).waitFor();
   mark('threads-fork-verified', { forkRequests: 1, savedPrefixMessages: 2, branchOnlyMessages: 1, parentUnchanged: true });
 
   stage = 'rename-the-parent-from-threads';
