@@ -64,6 +64,40 @@ def regular_root_file(path, stage, *, role=None):
     return metadata
 
 
+def admit_scratch_addon(release):
+    addon = release / "node_modules/@openclaw/fs-safe-linux-x64-gnu" / FS_SAFE_ADDON
+    require(addon.resolve(strict=True) == addon, "native-addon-canonical-path")
+    path_info = addon.lstat()
+    require(stat.S_ISREG(path_info.st_mode) and path_info.st_uid == 0 and path_info.st_nlink == 1
+            and path_info.st_mode & 0o6000 == 0, "native-addon-path-identity")
+    descriptor = os.open(addon, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        opened = os.fstat(descriptor)
+        require(os.path.samestat(path_info, opened) and opened.st_mode == path_info.st_mode
+                and opened.st_uid == path_info.st_uid and opened.st_nlink == 1, "native-addon-descriptor-identity")
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == FS_SAFE_SHA256, "native-addon-member-digest")
+        current = addon.lstat()
+        require(os.path.samestat(opened, current) and current.st_mode == opened.st_mode
+                and current.st_uid == 0 and current.st_nlink == 1, "native-addon-path-before-mode")
+        old_mode = stat.S_IMODE(opened.st_mode)
+        new_mode = old_mode & ~0o022
+        if new_mode != old_mode:
+            os.fchmod(descriptor, new_mode)
+        stream.seek(0)
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == FS_SAFE_SHA256, "native-addon-mode-digest")
+        updated = os.fstat(descriptor)
+        require(os.path.samestat(opened, updated) and stat.S_ISREG(updated.st_mode)
+                and updated.st_uid == 0 and updated.st_nlink == 1 and stat.S_IMODE(updated.st_mode) == new_mode,
+                "native-addon-mode-identity")
+        require(addon.resolve(strict=True) == addon, "native-addon-canonical-path-after-mode")
+        strict = regular_root_file(addon, "elf-source-owner", role="native-addon")
+        require(os.path.samestat(updated, strict) and os.path.samestat(updated, addon.lstat())
+                and strict.st_mode == updated.st_mode and strict.st_nlink == 1,
+                "native-addon-path-after-mode")
+    print(json.dumps({"nativeAddonScratchModeNormalized": new_mode != old_mode, "nativeAddonStrictAdmission": True}))
+    return addon
+
+
 def scan_elf(image, role):
     regular_root_file(image, "elf-source-owner", role=role)
     check = subprocess.run(
@@ -200,9 +234,7 @@ def prepare(root, uid, gid):
     addon_package = json.loads((native / "package.json").read_bytes())
     require(addon_package["name"] == "@openclaw/fs-safe-linux-x64-gnu" and addon_package["version"] == "0.27.1",
             "native-addon-identity")
-    addon = native / FS_SAFE_ADDON
-    require(addon.resolve(strict=True).is_relative_to(release) and digest(addon) == FS_SAFE_SHA256,
-            "native-addon-member")
+    addon = admit_scratch_addon(release)
     guard = root / "probe/normal-probe-guard"
     require(guard.resolve(strict=True) == guard and not scan_elf(guard, "probe-guard"), "guard-not-static")
     guard_sha = install_file(guard, jail / "fixture/normal-probe-guard", "guard-owner", executable=True)

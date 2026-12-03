@@ -73,6 +73,37 @@ jobs:
             --output-dir "$RUNNER_TEMP/cc-l43-linux-installer" \
             --fork-openclaw-archive "$fork/openclaw-2026.11.13.tgz" \
             --official-openclaw-archive "$fork/openclaw-official.tgz"
+      - name: Verify the three Linux Setup retention inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cc-l43-linux-installer"
+          setup=CypherTempre-ChainChat-Setup-2.0.3-linux.tar.gz
+          for file in "$setup" SHA256SUMS installers-manifest.json; do
+            [[ -f $file && ! -L $file ]]
+          done
+          [[ $(wc -l < SHA256SUMS) == 1 ]]
+          grep -Exq '[a-f0-9]{64}  CypherTempre-ChainChat-Setup-2[.]0[.]3-linux[.]tar[.]gz' SHA256SUMS
+          sha256sum --strict --check SHA256SUMS >/dev/null
+          [[ $(tar -tzf "$setup") == $'Install ChainChat.sh\nchainchat-setup.zip\nREADME.txt' ]]
+          payload=$(tar -xOzf "$setup" chainchat-setup.zip | sha256sum)
+          jq -e --arg setup "$setup" --arg payload "${payload%% *}" '
+            .source == "823e60fcb418a5edbb139d0f3b54ae087a865ac4" and
+            .forkRuntime.source == .source and .version == "2.0.3" and .openclaw == "2026.11.13" and
+            .canonicalSkillTree == "b74f5d5318e96e0b31efc678ef14753a0787d71b" and
+            .unsigned == true and .installers == [$setup] and .payloadSha256 == $payload
+          ' installers-manifest.json >/dev/null
+      - name: Retain the exact Linux qualification Setup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chainchat-823e60fc-linux-normal-qualification-installer
+          path: |
+            ${{ runner.temp }}/cc-l43-linux-installer/CypherTempre-ChainChat-Setup-2.0.3-linux.tar.gz
+            ${{ runner.temp }}/cc-l43-linux-installer/SHA256SUMS
+            ${{ runner.temp }}/cc-l43-linux-installer/installers-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
       - name: Download integrity-pinned local Codex and plugin archives
         shell: bash
         run: |
