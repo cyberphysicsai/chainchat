@@ -280,3 +280,10 @@ def wait_for_success(process):
     require(wait(process, 15000) == 0, "graceful-stdio-exit")
     code = w.DWORD()
     require(exit_code(process, c.byref(code)) and code.value == 0, "codex-exit-code")
+
+
+def observe_native_exit(process):
+    if wait(process, 1200) != 0:
+        return None
+    code = w.DWORD()
+    return code.value if exit_code(process, c.byref(code)) else None

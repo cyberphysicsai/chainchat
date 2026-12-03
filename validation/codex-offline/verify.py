@@ -26,6 +26,22 @@ MEMBER = "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
 VERSION = "0.172.0"
 PREVIEW = "Synthetic offline catalog checkpoint."
 FRAME_LIMIT = 131072
+STDERR_LIMIT = 65536
+STDERR_CATEGORIES = {
+    "filesystem-access": (b"access is denied", b"permission denied", b"access denied", b"os error 5"),
+    "file-not-found": (b"file not found", b"cannot find the path", b"os error 2", b"os error 3"),
+    "configuration": (b"config.toml", b"configuration error", b"invalid config", b"managed config"),
+    "sqlite": (b"sqlite", b"database is locked", b"unable to open database"),
+    "stdio": (b"stdio", b"stdin", b"stdout", b"broken pipe", b"invalid handle"),
+    "spawn-or-sandbox": (b"spawn", b"createprocess", b"exec server", b"appcontainer", b"sandbox"),
+    "network": (b"socket", b"network", b"connect failure", b"dns"),
+    "native-panic": (b"panicked at", b"fatal runtime error"),
+}
+NTSTATUS_CATEGORIES = {
+    0xC0000005: "access-violation", 0xC0000017: "out-of-memory", 0xC0000022: "access-denied",
+    0xC000007B: "invalid-image-form", 0xC000012D: "memory-commit-limit", 0xC0000135: "dll-not-found",
+    0xC000013A: "control-interrupt", 0xC0000142: "dll-initialization-failed",
+}
 
 
 class CheckFailed(Exception):
@@ -102,32 +118,54 @@ def inspect_network_policy(system):
     need(result.returncode == 0, "windows-network-policy")
 
 
-def drain_stdout(pipe, messages):
+def drain_stdout(pipe, messages, facts):
     frames = 0
+    terminal = "eof"
     try:
         while frame := pipe.readline(FRAME_LIMIT + 1):
             frames += 1
-            if len(frame) > FRAME_LIMIT or frames > 64:
-                messages.put_nowait(("limit", None))
-                while pipe.read(8192):
-                    pass
+            if len(frame) > FRAME_LIMIT:
+                terminal = "frame-size-limit"
+                return
+            if frames > 64:
+                terminal = "frame-count-limit"
                 return
             messages.put_nowait(("frame", frame))
-    except (Full, OSError):
-        return
+    except Full:
+        terminal = "queue-limit"
+    except OSError:
+        terminal = "read-error"
     finally:
+        facts["stdoutTerminal"] = terminal
+        facts["stdoutFrameCount"] = frames
         try:
-            messages.put_nowait(("closed", None))
+            messages.put_nowait((terminal, None))
         except Full:
             pass
 
 
-def drain_stderr(pipe):
+def drain_stderr(pipe, facts):
+    categories = set()
+    tail = b""
+    scanned = 0
     try:
-        while pipe.read(8192):
-            pass
+        while chunk := pipe.read(8192):
+            if scanned >= STDERR_LIMIT:
+                facts["stderrScanCapped"] = True
+                continue
+            part = chunk[:STDERR_LIMIT - scanned]
+            scanned += len(part)
+            facts["stderrScanCapped"] = facts["stderrScanCapped"] or len(part) != len(chunk)
+            window = tail + part.lower()
+            for category, patterns in STDERR_CATEGORIES.items():
+                if any(pattern in window for pattern in patterns):
+                    categories.add(category)
+            tail = window[-128:]
     except OSError:
-        pass
+        facts["stderrReadError"] = True
+    finally:
+        facts["stderrBytesScanned"] = scanned
+        facts["stderrCategories"] = sorted(categories)
 
 
 def write_message(pipe, method, request_id=None, params=None):
@@ -141,34 +179,39 @@ def write_message(pipe, method, request_id=None, params=None):
     need(len(data) < 4096 and pipe.write(data) == len(data), "stdio-write")
 
 
-def read_result(messages, expected_id):
+def read_result(messages, expected_id, stage, facts):
     deadline = monotonic() + 25
     while deadline > monotonic():
         try:
             kind, raw = messages.get(timeout=max(0.01, deadline - monotonic()))
         except Empty as error:
-            raise CheckFailed("rpc-deadline") from error
-        need(kind == "frame", "stdio-frame")
-        value = json.loads(raw)
-        need(isinstance(value, dict), "rpc-envelope")
+            raise CheckFailed(f"{stage}-rpc-deadline") from error
+        need(kind == "frame", f"{stage}-stdout-{kind}")
+        try:
+            value = json.loads(raw)
+        except (ValueError, UnicodeError) as error:
+            raise CheckFailed(f"{stage}-invalid-json") from error
+        need(isinstance(value, dict), f"{stage}-rpc-envelope")
         if "id" not in value:
             continue  # Notifications do not expand the fixture's method inventory.
-        need(value["id"] == expected_id and "method" not in value and isinstance(value.get("result"), dict),
-             "rpc-reply")
+        need("method" not in value, f"{stage}-unexpected-server-request")
+        need(type(value["id"]) is int and value["id"] == expected_id, f"{stage}-unexpected-reply-id")
+        if isinstance(value.get("error"), dict):
+            code = value["error"].get("code")
+            if type(code) is int and -65536 < code < 65536:
+                facts["nativeRpcErrorCode"] = code
+            raise CheckFailed(f"{stage}-rpc-error")
+        need(isinstance(value.get("result"), dict), f"{stage}-rpc-result")
         return value["result"]
-    raise CheckFailed("rpc-deadline")
+    raise CheckFailed(f"{stage}-rpc-deadline")
 
 
-def protocol(stdin, stdout, stderr, codex_home, workspace, expected):
-    messages = Queue(maxsize=65)
-    readers = [Thread(target=drain_stdout, args=(stdout, messages), daemon=True),
-               Thread(target=drain_stderr, args=(stderr,), daemon=True)]
-    for thread in readers:
-        thread.start()
+def protocol(stdin, messages, codex_home, workspace, expected, facts):
+    facts["rpcStage"] = "initialize"
     write_message(stdin, "initialize", 1, {"clientInfo": {
         "name": "chainchat-offline-catalog-fixture", "title": "ChainChat offline catalog fixture", "version": "1.0.0",
     }, "capabilities": {"experimentalApi": True}})
-    initialized = read_result(messages, 1)
+    initialized = read_result(messages, 1, "initialize", facts)
     need(VERSION in initialized.get("userAgent", ""), "app-server-version")
     if "codexHome" in initialized:
         need(Path(initialized["codexHome"]).resolve(strict=True) == codex_home, "app-server-home")
@@ -176,12 +219,14 @@ def protocol(stdin, stdout, stderr, codex_home, workspace, expected):
 
     query = {"archived": False, "limit": 1, "modelProviders": ["openai"], "sourceKinds": ["cli"],
              "sortKey": "created_at", "sortDirection": "desc", "useStateDbOnly": False}
+    facts["rpcStage"] = "first-page"
     write_message(stdin, "thread/list", 2, query)
-    first = read_result(messages, 2)
+    first = read_result(messages, 2, "first-page", facts)
     cursor = first.get("nextCursor")
     need(isinstance(cursor, str) and 0 < len(cursor) <= 2048, "thread-cursor")
+    facts["rpcStage"] = "second-page"
     write_message(stdin, "thread/list", 3, {**query, "cursor": cursor})
-    second = read_result(messages, 3)
+    second = read_result(messages, 3, "second-page", facts)
     need(not second.get("nextCursor"), "thread-cursor-end")
     for page, (identifier, rollout, _) in zip((first, second), expected, strict=True):
         rows = page.get("data")
@@ -192,7 +237,7 @@ def protocol(stdin, stdout, stderr, codex_home, workspace, expected):
         need(Path(row.get("cwd", "")).resolve(strict=True) == workspace and
              Path(row.get("path", "")).resolve(strict=True) == rollout, "thread-row-custody")
     stdin.close()
-    return readers
+    facts["rpcStage"] = "shutdown"
 
 
 def main():
@@ -245,11 +290,27 @@ def main():
         with custody.empty_profile("ChainChat.CodexOffline." + uuid4().hex) as (sid, text):
             access(system, scratch, runtime, writable, text)
             with custody.codex_process(binary, workspace, env, sid) as (process, stdin, stdout, stderr):
-                readers = protocol(stdin, stdout, stderr, codex_home, workspace, expected)
-                custody.wait_for_success(process)
+                facts = {"stdoutTerminal": None, "stdoutFrameCount": 0, "stderrCategories": [],
+                         "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False}
+                messages = Queue(maxsize=65)
+                readers = [Thread(target=drain_stdout, args=(stdout, messages, facts), daemon=True),
+                           Thread(target=drain_stderr, args=(stderr, facts), daemon=True)]
                 for thread in readers:
-                    thread.join(timeout=3)
-                    need(not thread.is_alive(), "stdio-drain")
+                    thread.start()
+                try:
+                    protocol(stdin, messages, codex_home, workspace, expected, facts)
+                    custody.wait_for_success(process)
+                    for thread in readers:
+                        thread.join(timeout=3)
+                        need(not thread.is_alive(), "stdio-drain")
+                except Exception as failure:
+                    code = custody.observe_native_exit(process)
+                    if code is not None:
+                        for thread in readers:
+                            thread.join(timeout=0.25)
+                    failure.stdio_facts = {**facts, "nativeExitCode": code,
+                                           "nativeExitKind": NTSTATUS_CATEGORIES.get(code)}
+                    raise
         for _, path, original in expected:
             need(path.read_bytes() == original, "synthetic-rollout-mutation")
         need(not (codex_home / "auth.json").exists(), "unexpected-credential-file")
@@ -274,6 +335,7 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         print(json.dumps({"packagedCodexOfflineStdioThreadCatalog": False, **failure_receipt(error),
+                          "stdio": getattr(error, "stdio_facts", None),
                           "cleanupFailures": [failure_receipt(item) for item in
                                               getattr(error, "cleanup_failures", ())[:4]]}), file=sys.stderr)
         raise SystemExit(1)
