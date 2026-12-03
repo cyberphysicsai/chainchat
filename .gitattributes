@@ -1,2 +1,4 @@
-*.bundle -text -diff
-*.patch -text -diff
+native-distribution/openclaw-chainchat.bundle -text
+validation/monitor_windows_build.py -text
+validation/native-claude-windows-profile-packaged-fixture/prepare.py -text
+validation/native-claude-windows-profile-packaged-fixture/read.mjs -text
