@@ -28,6 +28,21 @@ HOST_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 SAFE_HOST_LIB = re.compile(r"/usr/lib/x86_64-linux-gnu/[A-Za-z0-9._+-]+")
 SYNTHETIC_MACHINE = "65d21c1bcba0490484957575db942996"
 SYNTHETIC_BOOT = "291b128f-20bd-43af-b32e-84f02a5c0989"
+ELF_ROLES = {"node", "codex", "setpriv", "native-addon", "lib", "probe-guard"}
+
+
+class ElfSourceOwnershipError(RuntimeError):
+    def __init__(self, role, metadata, symlink):
+        super().__init__("elf-source-owner")
+        self.facts = {
+            "role": role if role in ELF_ROLES else "unclassified",
+            "regular": stat.S_ISREG(metadata.st_mode),
+            "rootOwned": metadata.st_uid == 0,
+            "setId": bool(metadata.st_mode & 0o6000),
+            "groupWritable": bool(metadata.st_mode & 0o020),
+            "otherWritable": bool(metadata.st_mode & 0o002),
+            "symlink": symlink,
+        }
 
 
 def require(condition, stage):
@@ -40,14 +55,17 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def regular_root_file(path, stage):
+def regular_root_file(path, stage, *, role=None):
     metadata = path.stat()
-    require(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and metadata.st_mode & 0o6022 == 0, stage)
+    acceptable = stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and metadata.st_mode & 0o6022 == 0
+    if not acceptable and role is not None:
+        raise ElfSourceOwnershipError(role, metadata, path.is_symlink())
+    require(acceptable, stage)
     return metadata
 
 
-def scan_elf(image):
-    regular_root_file(image, "elf-source-owner")
+def scan_elf(image, role):
+    regular_root_file(image, "elf-source-owner", role=role)
     check = subprocess.run(
         ["/usr/bin/readelf", "--wide", "--file-header", "--program-headers", "--dynamic", str(image)],
         env=HOST_ENV, capture_output=True, check=True, text=True, timeout=10,
@@ -115,7 +133,7 @@ def package_image(path):
 
 
 def stage_libs(jail, payloads):
-    pending = set().union(*(scan_elf(image) for image in payloads))
+    pending = set().union(*(scan_elf(image, role) for image, role in payloads))
     known = {}
     while pending:
         name = pending.pop()
@@ -124,7 +142,7 @@ def stage_libs(jail, payloads):
         image = package_image(LIB_DIR / name)
         known[name] = install_file(image, jail / "usr/lib/x86_64-linux-gnu" / name, "host-library-owner",
                                    executable=name == "ld-linux-x86-64.so.2")
-        pending |= scan_elf(image) - known.keys()
+        pending |= scan_elf(image, "lib") - known.keys()
     require("ld-linux-x86-64.so.2" in known, "glibc-loader-missing")
     (jail / "lib").symlink_to("usr/lib")
     (jail / "lib64").mkdir(mode=0o755)
@@ -186,9 +204,9 @@ def prepare(root, uid, gid):
     require(addon.resolve(strict=True).is_relative_to(release) and digest(addon) == FS_SAFE_SHA256,
             "native-addon-member")
     guard = root / "probe/normal-probe-guard"
-    require(guard.resolve(strict=True) == guard and not scan_elf(guard), "guard-not-static")
+    require(guard.resolve(strict=True) == guard and not scan_elf(guard, "probe-guard"), "guard-not-static")
     guard_sha = install_file(guard, jail / "fixture/normal-probe-guard", "guard-owner", executable=True)
-    libs = stage_libs(jail, [node, root / "probe/codex", setpriv, addon])
+    libs = stage_libs(jail, [(node, "node"), (root / "probe/codex", "codex"), (setpriv, "setpriv"), (addon, "native-addon")])
     receipt = {
         "setprivSha256": setpriv_sha, "readOnlyOsLibraries": libs,
         "syntheticEtcFiles": {name: digest(jail / "etc" / name) for name in files},
@@ -214,6 +232,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except ElfSourceOwnershipError as error:
+        print(json.dumps({"rootPreparation": False, "stage": str(error), "elfSource": error.facts}))
+        sys.exit(1)
     except RuntimeError as error:
         print(json.dumps({"rootPreparation": False, "stage": str(error)}))
         sys.exit(1)
