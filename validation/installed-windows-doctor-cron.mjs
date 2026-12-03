@@ -181,6 +181,11 @@ const stockRows = () => withReadOnly(owned.database, db => {
   assert.ok(rows.every(row => row.store_key === owned.store), 'Unexpected Cron partition.');
   return rows;
 });
+function expectedMigratedSchedule(authored) {
+  // Doctor anchors legacy every schedules without an explicit anchor to their creation time.
+  return { ...authored.schedule, anchorMs: authored.createdAtMs };
+}
+
 function reportPausedRowChecks(rows, setup) {
   const original = setup[0];
   const persisted = rows.find(row => row.job_id === original.job_id);
@@ -220,7 +225,8 @@ function reportPausedRowChecks(rows, setup) {
       primaryTargetMatches: job?.delivery?.to === delivery.to,
       completionMatches: isDeepStrictEqual(job?.delivery?.completionDestination, delivery.completionDestination),
       nameMatches: job?.name === authored.name,
-      scheduleMatches: isDeepStrictEqual(job?.schedule, authored.schedule),
+      scheduleMatches: isDeepStrictEqual(job?.schedule, expectedMigratedSchedule(authored)),
+      scheduleAnchorMatches: job?.schedule?.anchorMs === authored.createdAtMs,
       payloadMatches: isDeepStrictEqual(job?.payload, authored.payload),
       noRunState: Boolean(row) && state.lastRunAtMs == null && state.runningAtMs == null,
     });
@@ -244,7 +250,7 @@ function verifyPausedRows(rows, setup) {
     assert.equal(Object.hasOwn(job, 'notify'), false);
     assert.deepEqual(job.delivery, expected.get(row.job_id));
     assert.equal(job.name, authored.name);
-    assert.deepEqual(job.schedule, authored.schedule);
+    assert.deepEqual(job.schedule, expectedMigratedSchedule(authored));
     assert.deepEqual(job.payload, authored.payload);
     assert.ok(state.lastRunAtMs == null && state.runningAtMs == null);
     expected.delete(row.job_id);
