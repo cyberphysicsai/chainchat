@@ -1,15 +1,15 @@
-name: ChainChat native GitHub preview scope qualification
+name: ChainChat headed Chromium link destination qualification
 
 on:
   push:
-    branches: [codex-validation-native-l30-preview-scope-c8fb7d5]
+    branches: [codex-validation-native-l30-preview-status-c8fb7d5]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l30-preview-scope-c8fb7d5'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l30-preview-status-c8fb7d5'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     env:
@@ -43,26 +43,43 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-      - name: Install the lockfile and pinned Chromium
+      - name: Install the lockfile and pinned headed Chromium with its headless shell
         working-directory: openclaw
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = c8fb7d547db1af6a2669e4ff816e52f1915c64d6
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --dir ui exec playwright install --only-shell --with-deps chromium
+          pnpm --dir ui exec playwright install --with-deps chromium
       - name: Verify preview cache scope and errors in bundled Chat and Activity
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \
             "$RUNNER_TEMP/renderer-followup-evidence" "$PLAYWRIGHT_BROWSERS_PATH" |
             tee "$RUNNER_TEMP/renderer-followup-browser.log"
+      - name: Read the native destination display on an owned virtual screen
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null || [[ ! -x /usr/bin/import ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends xvfb xauth imagemagick
+          fi
+          manifest="$RUNNER_TEMP/renderer-followup-evidence/ui-manifest.json"
+          digest=$(sha256sum "$manifest" | cut -d' ' -f 1)
+          display_root=$(mktemp -d "$RUNNER_TEMP/cc-status-display-XXXXXX")
+          export CHAINCHAT_XVFB_ROOT="$display_root" CHAINCHAT_OWNED_XVFB=1 CHAINCHAT_STATUS_CAPTURE=1
+          xvfb-run --auto-servernum --auth-file "$display_root/Xauthority" \
+            --server-args='-screen 0 1600x1100x24 -nolisten tcp' \
+            node distribution/validation/followup/qualify-native-status.mjs \
+              openclaw "$manifest" "$PLAYWRIGHT_BROWSERS_PATH" "$digest" |
+              tee "$RUNNER_TEMP/destination-status.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chainchat-preview-scope-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          name: chainchat-preview-status-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/renderer-followup-evidence/ui-manifest.json
             ${{ runner.temp }}/renderer-followup-browser.log
+            ${{ runner.temp }}/destination-status.log
           if-no-files-found: ignore
           retention-days: 3
