@@ -15,7 +15,8 @@ const fetchGuard = "fetch-guard-B_7-F5Lc.mjs";
 const ssrf = "ssrf-BzkUH7oD.mjs";
 const ownerHashes = {
   [catalog]: "f913a08ff2a19db398bfc682fd9321c24f4ba0961f703b9b141920fd6c86cbc7",
-  [fetchGuard]: "b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbaafeeb4e6ac920345a6",
+  "fetch-guard-C0TnyfyA.mjs": "f97595d2210a10609f89ba85b9396d0c3bf10f9254e3813452848c4fc4c3caa8",
+  [fetchGuard]: "b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbafa913e6ac920345a6",
   [ssrf]: "a73e4048c58852ff52eb79d327a125d410e3551c20fe66e6e5c4f52ab410a2dd",
 };
 
@@ -35,8 +36,13 @@ if (isMainThread && process.argv.length === 4 &&
   const pinnedUrls = new Map();
   for (const [name, signature] of Object.entries(ownerHashes)) {
     const file = path.join(runtime, "dist", name);
-    assert.equal(realpathSync(file), file);
-    assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), signature);
+    try {
+      assert.equal(realpathSync(file), file);
+      assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), signature);
+    } catch {
+      process.stderr.write("CC_XAI_CATALOG_OWNER_PIN_REFUSED\n");
+      throw new Error("The isolated catalog owner did not match its exact packaged identity");
+    }
     pinnedUrls.set(pathToFileURL(file).href, name);
   }
   function ownerFrames() {

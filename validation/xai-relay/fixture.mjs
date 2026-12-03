@@ -84,6 +84,7 @@ let withheldBrowserProxyRequests = 0;
 let privateCredentialObservedInBrowser = false;
 let rejectedGatewayBoundary = 0;
 let optionalCatalogOffline = 0;
+let catalogOwnerPinRefused = false;
 const gatewayBoundaryDenials = [];
 const gatewayDenialCategories = new Set([
   "denied-broker-listener", "denied-unowned-listener", "denied-broker-client",
@@ -305,6 +306,7 @@ try {
       pending = lines.pop().slice(-4096);
       for (const line of lines) {
         if (line === "CC_XAI_OFFICIAL_PLUGIN_CATALOG_OFFLINE") optionalCatalogOffline++;
+        else if (line === "CC_XAI_CATALOG_OWNER_PIN_REFUSED") catalogOwnerPinRefused = true;
         else inspectGatewayBoundaryDenial(line);
       }
     });
@@ -498,7 +500,8 @@ try {
     browserMethods: calls.map(({ method, ok }) => [method, ok]).slice(0, 30),
     browserEvents: [...new Set(events.map(({ type }) => type))],
     withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets,
-    rejectedGatewayBoundary, gatewayBoundaryDenials, optionalCatalogOffline, privateCredentialObservedInBrowser,
+    rejectedGatewayBoundary, gatewayBoundaryDenials, optionalCatalogOffline, catalogOwnerPinRefused,
+    privateCredentialObservedInBrowser,
     talkCatalog: calls.filter(({ method, ok }) => method === "talk.catalog" && ok).map(({ reply }) => ({
       ready: reply?.realtime?.ready, activeProvider: reply?.realtime?.activeProvider,
       providers: reply?.realtime?.providers?.map(({ id, configured, transports }) => ({ id, configured, transports })),
