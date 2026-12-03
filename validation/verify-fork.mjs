@@ -348,7 +348,7 @@ try {
   const openMenu = async label => {
     const selected = row(label);
     await selected.waitFor();
-    await selected.getByRole('button', { name: 'Open session menu', exact: true }).click();
+    await selected.getByRole('button', { name: `Open session menu: ${parentKey}`, exact: true }).click();
   };
   const menu = name => page.getByRole('menuitem', { name, exact: true });
   const browserReceipt = (offset, method, check = () => true) => waitFor(() =>
@@ -374,9 +374,12 @@ try {
 
   stage = 'activate-the-native-threads-fork-menu';
   await openMenu(parentLabel);
+  stage = 'open-the-native-threads-advanced-actions';
   await menu('Advanced').click();
   const beforeFork = calls.length;
+  stage = 'select-the-native-threads-fork-action';
   await menu('Fork session').click();
+  stage = 'verify-the-native-fork-creation-receipt';
   const fork = await browserReceipt(beforeFork, 'sessions.create');
   assert.deepEqual(fork.params, { parentSessionKey: parentKey, fork: true, agentId: 'main' });
   const child = fork.result;
@@ -385,6 +388,7 @@ try {
   assert.equal(child.entry.parentSessionKey, parentKey);
   assert.deepEqual(child.entry.forkSource, { sessionKey: parentKey, sessionId: parent.sessionId });
   assert.equal(child.entry.forkedFromParent, true);
+  stage = 'verify-the-native-fork-chat-and-inherited-messages';
   await browserReceipt(beforeFork, 'chat.history', input => input.sessionKey === child.key);
   assert.ok(new URL(page.url()).pathname.startsWith('/chat'));
   await page.locator('.chat-bubble:visible').getByText(first, { exact: true }).waitFor();
