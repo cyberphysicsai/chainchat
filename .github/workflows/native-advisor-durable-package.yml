@@ -1,0 +1,158 @@
+name: ChainChat Advisor durable-result Windows package qualification
+
+on:
+  push:
+    branches: [codex-validation-native-advisor-durable-package]
+
+permissions:
+  contents: read
+
+env:
+  QUALIFICATION_INSTALLER_VERSION: '2.0.3'
+
+jobs:
+  fork-runtime:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable-package'
+    name: Build the pinned full fork archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Verify the exact candidate, lockfile, and pinned skill tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/followup/source.py --import openclaw
+          python -B distribution/validation/advisor-durable/source.py openclaw
+          test "$(git -C openclaw rev-parse HEAD)" = 16ad011211f3f058afc3ee740d2606f60cebf378
+      - name: Build and pack the full runtime
+        working-directory: openclaw
+        env:
+          OPENCLAW_CONTROL_UI_RELEASE_BUILD: '1'
+          OPENCLAW_PREPACK_PREPARED: '1'
+          OPENCLAW_PREPACK_ALLOW_UNRELEASED_CHANGELOG: '1'
+        run: |
+          set -euo pipefail
+          export GIT_COMMIT="$(git rev-parse HEAD)"
+          commit_date="$(git show -s --format=%cI HEAD)"
+          export OPENCLAW_BUILD_TIMESTAMP="$(node -p 'new Date(process.argv[1]).toISOString()' "$commit_date")"
+          output="$RUNNER_TEMP/openclaw-fork-runtime"
+          mkdir -p "$output"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm build
+          if [[ ! -f dist/control-ui/index.html ]]; then pnpm ui:build; fi
+          pnpm run prepack
+          trap 'pnpm run --if-present postpack' EXIT
+          node --import ./scripts/tsx.mjs scripts/lib/sanitize-bundler-helper-dts-exports.mts dist
+          node --import ./scripts/tsx.mjs scripts/write-package-dist-inventory.ts
+          pnpm pack --config.ignore-scripts=true --config.node-linker=hoisted --pack-destination "$output"
+          test -f "$output/openclaw-2026.11.13.tgz"
+          curl --fail --location --proto '=https' --proto-redir '=https' \
+            --output "$output/openclaw-official.tgz" \
+            https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz
+      - name: Verify candidate archive through the installer admission contract
+        run: python -B distribution/validation/advisor-durable/verify-combined-archive.py openclaw "$RUNNER_TEMP/openclaw-fork-runtime"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chainchat-advisor-durable-16ad011-fork-runtime
+          path: ${{ runner.temp }}/openclaw-fork-runtime/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  windows-installer:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable-package'
+    name: Build the disposable Windows x64 installer
+    needs: fork-runtime
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: distribution
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          persist-credentials: false
+          path: openclaw
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Use a short owned temporary directory on Windows
+        shell: pwsh
+        run: |
+          $shortTemp = Join-Path $env:RUNNER_TEMP 'ccq'
+          New-Item -ItemType Directory -Force -Path $shortTemp | Out-Null
+          $shortTemp = (Resolve-Path -LiteralPath $shortTemp).Path
+          if ($shortTemp.Length -gt 54) { throw 'The Windows qualification runner needs a shorter temporary root.' }
+          @("TEMP=$shortTemp", "TMP=$shortTemp", "TMPDIR=$shortTemp") | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify the exact candidate, lockfile, and pinned skill tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/followup/source.py --import openclaw
+          python -B distribution/validation/advisor-durable/source.py openclaw
+          test "$(git -C openclaw rev-parse HEAD)" = 16ad011211f3f058afc3ee740d2606f60cebf378
+      - name: Install locked source dependencies
+        working-directory: openclaw
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the exact native runtime and Control UI
+        working-directory: openclaw
+        run: pnpm build:runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: chainchat-advisor-durable-16ad011-fork-runtime
+          path: ${{ runner.temp }}/openclaw-fork-runtime
+      - name: Build and self-test the disposable Windows installer
+        working-directory: openclaw
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
+          python -B ../distribution/validation/advisor-durable/verify-combined-archive.py . $archives
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = Join-Path $env:RUNNER_TEMP 'chainchat-advisor-durable-16ad011-windows'
+          python -B chainchat-installer/build.py --output-dir $output --version $env:QUALIFICATION_INSTALLER_VERSION --platform windows `
+            --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
+            --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B ../distribution/validation/advisor-durable/verify-windows-artifact.py $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chainchat-advisor-durable-16ad011-windows-qualification-installer
+          path: ${{ runner.temp }}/chainchat-advisor-durable-16ad011-windows/
+          if-no-files-found: error
+          retention-days: 3
