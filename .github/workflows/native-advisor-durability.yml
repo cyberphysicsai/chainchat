@@ -41,7 +41,7 @@ jobs:
           python -B distribution/validation/followup/source.py --import openclaw
           python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread --managed-titles --talk-model-selection
           cd openclaw
-          test "$(git rev-parse HEAD)" = c42897647f1cc789c0cc0c432d951c29c22bac5a
+          test "$(git rev-parse HEAD)" = d2b560e2b26135dfb32f7e7182d6953b988dd2c4
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify scoped runtime admission and uncached Threads navigation
         working-directory: openclaw
@@ -59,6 +59,7 @@ jobs:
             src/gateway/server-methods/session-discussion.test.ts \
             src/talk/agent-consult-runtime.test.ts \
             src/gateway/talk/client-agent-runtime.scope.test.ts \
+            src/agents/embedded-agent-runner/run/model-setup.selected-model.test.ts \
             -- --maxWorkers=1 --no-passWithNoTests
           env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
             node scripts/ui.js test run src/pages/sessions/sessions-page.test.ts \
