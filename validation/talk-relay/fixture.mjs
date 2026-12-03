@@ -62,6 +62,10 @@ const runtime = path.join(release, "node_modules", "openclaw");
 const broker = path.join(runtime, "dist", "process", "spawn-broker", "worker.js");
 const pluginRoot = path.join(release, "chainchat");
 const pythonPath = path.join(release, "python", "python.exe");
+const skillName = "proof-of-interaction";
+const skillRoot = path.join(pluginRoot, "skill", skillName);
+const skillMember = "chainchat/skill/" + skillName + "/SKILL.md";
+const skillFile = path.join(release, skillMember);
 const manifest = JSON.parse(await fs.readFile(path.join(release, "release-manifest.json"), "utf8"));
 const build = JSON.parse(await fs.readFile(path.join(runtime, "dist", "build-info.json"), "utf8"));
 assert.equal(manifest.version, artifact.version);
@@ -69,20 +73,28 @@ assert.equal(manifest.source, source);
 assert.equal(manifest.canonicalSkillTree, skillTree);
 assert.equal(build.commit, manifest.source);
 assert.equal(build.version, "2026.11.13");
-for (const name of ["chainchat/openclaw.plugin.json", "chainchat/package.json", "chainchat/skill/provenance.json"]) {
+for (const name of ["chainchat/openclaw.plugin.json", "chainchat/package.json", "chainchat/skill/provenance.json", skillMember]) {
   const file = path.join(release, name);
   assert.equal(await fs.realpath(file), file);
   assert.match(manifest.files[name] ?? "", /^[a-f0-9]{64}$/u);
   assert.equal(await hashFile(file), manifest.files[name]);
 }
+const skillProvenance = JSON.parse(await fs.readFile(path.join(pluginRoot, "skill", "provenance.json"), "utf8"));
+const skillInstruction = await fs.lstat(skillFile);
+assert.ok(skillInstruction.isFile() && skillInstruction.nlink === 1 && skillInstruction.size > 0 &&
+  skillInstruction.size <= 256 * 1024, "The packaged skill instructions must be a bounded, regular file");
+assert.equal(skillProvenance.commit, skillRevision);
+assert.equal(skillProvenance.tree, skillTree);
+assert.equal(skillProvenance.files?.["SKILL.md"], manifest.files[skillMember], "The two pinned manifests must agree");
 const declaration = JSON.parse(await fs.readFile(path.join(pluginRoot, "openclaw.plugin.json"), "utf8"));
 const extension = JSON.parse(await fs.readFile(path.join(pluginRoot, "package.json"), "utf8"));
 assert.equal(declaration.id, "chainchat");
 assert.equal(declaration.activation?.onStartup, true);
 assert.deepEqual(declaration.activation?.onCapabilities, ["hook"]);
 assert.equal(declaration.enabledByDefault, true);
+assert.deepEqual(declaration.skills, ["./skill"]);
 assert.deepEqual(extension.openclaw?.extensions, ["./index.js"]);
-console.log(JSON.stringify({ stockTalkPluginDeclarationVerified: true }));
+console.log(JSON.stringify({ stockTalkPluginDeclarationVerified: true, stockSkillInstructionBytesVerified: true }));
 
 // Read the exact package-attested SDK bytes from the same installed plugin boundary.
 const chainChatSdkMembers = Object.fromEntries(
@@ -159,6 +171,7 @@ const events = [];
 const unrelatedEvents = [];
 const clients = [];
 const modelRequests = new Map();
+const discoverableSkillAgents = new Set();
 let socket, gateway, fault, stage = "initialize";
 let relayId;
 let gatewayClosed = false;
@@ -369,6 +382,54 @@ async function readBody(request) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+function isAbsoluteWindowsPath(value) {
+  return typeof value === "string" && /^[a-z]:[/\\]/iu.test(value) &&
+    !/(?:^|[/\\])\.{1,2}(?:[/\\]|$)|\x00/u.test(value);
+}
+
+function sameWindowsPath(value, expected) {
+  return isAbsoluteWindowsPath(value) && path.win32.relative(expected, value) === "";
+}
+
+function readPoIGuidancePaths(system) {
+  const lines = system.split(/\r?\n/u);
+  const guidanceLines = lines.filter((line) => line.startsWith("Your agent's Timechain and registry are at "));
+  if (guidanceLines.length !== 1) return [];
+  const jsonString = /("(?:[^"\\]|\\.)*")/u.source;
+  const match = new RegExp("^Your agent's Timechain and registry are at " + jsonString +
+    "\\. Use " + jsonString + " with modules in " + jsonString + "\\.$", "u").exec(guidanceLines[0]);
+  try {
+    return match ? match.slice(1).map((value) => JSON.parse(value)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function getSkillCatalogLocations(system) {
+  const catalogs = [...system.replaceAll("\r\n", "\n")
+    .matchAll(/^<available_skills>\n([\s\S]*?)\n<\/available_skills>$/gmu)];
+  if (catalogs.length !== 1) return [];
+  const locations = [];
+  for (const [, block] of catalogs[0][1].matchAll(/^ {2}<skill>\n([\s\S]*?)\n {2}<\/skill>$/gmu)) {
+    if (/^ {4}<name>proof-of-interaction<\/name>$/mu.test(block)) {
+      const location = /^ {4}<location>(.*)<\/location>$/mu.exec(block)?.[1] ?? "";
+      locations.push(location.replaceAll("&lt;", "<").replaceAll("&gt;", ">")
+        .replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&"));
+    }
+  }
+  return locations;
+}
+
+async function isListedCanonicalSkill(value) {
+  if (typeof value !== "string") return false;
+  const location = /^~[/\\]/u.test(value) ? scratch + path.sep + value.slice(2) : value;
+  if (sameWindowsPath(location, skillFile)) return true;
+  const pluginLink = path.join(state, "plugin-skills", skillName, "SKILL.md");
+  // Resolve only this exact OpenClaw-generated link, never prompt-supplied filesystem targets.
+  return sameWindowsPath(location, pluginLink) &&
+    (await fs.realpath(pluginLink).then((resolved) => sameWindowsPath(resolved, skillFile), () => false));
+}
+
 // The synthetic text peer intentionally cannot emit exec, writes or arbitrary tool input.
 const peer = createServer(async (request, response) => {
   try {
@@ -417,29 +478,35 @@ const peer = createServer(async (request, response) => {
     const markers = system.split("[ChainChat Proof of Interaction]").length - 1;
     const selectedOwner = job === "ordinary-control" ? controlAgentId : agentId;
     const ownChain = path.join(state, "chainchat", "agents", "agent-" + selectedOwner);
-    const normalize = (value) => value.replaceAll("\\", "/").replace(/\/{2,}/gu, "/");
-    const canonicalSkillPath = normalize(system).includes(normalize(
-      path.join(pluginRoot, "skill", "proof-of-interaction", "SKILL.md"),
-    ));
-    const canonicalRevision = system.includes("Your installed canonical skill revision is " + skillRevision + ".");
-    const ownAgentChain = normalize(system).includes(normalize(ownChain));
+    const [promptChain, promptPython, promptSkillRoot] = readPoIGuidancePaths(system);
+    const canonicalSkillRoot = sameWindowsPath(promptSkillRoot, skillRoot);
+    const canonicalPython = sameWindowsPath(promptPython, pythonPath);
+    const canonicalRevision = system.split(/\r?\n/u).includes("Your installed canonical skill revision is " + skillRevision + ".");
+    const ownAgentChain = sameWindowsPath(promptChain, ownChain);
+    const locations = getSkillCatalogLocations(system);
+    const canonicalListedSkill = locations.length === 1 && await isListedCanonicalSkill(locations[0]);
+    const canonicalDiscoveredSkill = discoverableSkillAgents.has(selectedOwner);
+    const names = (body.tools ?? []).map((row) => row.function?.name);
+    const read = names.find((name) => name?.toLowerCase() === "read");
+    const skillReadAdvertised = names.includes("skills_read");
     const chainFilePresent = await fs.stat(path.join(ownChain, "chain", "rings.jsonl"))
       .then((entry) => entry.isFile() && entry.size > 0, () => false);
     console.log(JSON.stringify({ talkPoiProviderBoundary: job, selectedModel: true,
       taggedContext: markers === 1, unexpectedMarkerMultiplicity: markers > 1,
-      canonicalSkillPath, canonicalRevision, ownAgentChain, chainFilePresent }));
+      canonicalSkillRoot, canonicalPython, canonicalRevision, canonicalListedSkill, canonicalDiscoveredSkill,
+      listedSkillCount: locations.length, skillReadAdvertised, readAdvertised: Boolean(read), ownAgentChain, chainFilePresent }));
     assert.notEqual(job, "unclassified", "The observed provider call was not a known Talk or ordinary text request");
     assert.equal(markers, 1, "The classified model call must carry one native PoI context");
-    assert.ok(canonicalSkillPath && canonicalRevision && ownAgentChain && chainFilePresent,
+    assert.ok(canonicalSkillRoot && canonicalPython && canonicalRevision && ownAgentChain && chainFilePresent,
       "The loaded PoI context must match the exact installed skill and its own existing disposable chain");
+    assert.ok(canonicalListedSkill && canonicalDiscoveredSkill && (read || skillReadAdvertised),
+      "The model must be able to discover and read the same file through OpenClaw's native skill catalog");
     if (job === "ordinary-control") {
       assert.equal(poiFacts.controlWire, false);
       poiFacts.controlWire = true;
       response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       return sse(response, { content: controlReply }, "stop");
     }
-    const names = (body.tools ?? []).map((row) => row.function?.name);
-    const read = names.find((name) => name?.toLowerCase() === "read");
     assert.ok(read, "Configured safe read missing from the delegated tool grant");
     assert.ok(!names.some((name) => /^(exec|process|write|edit|apply_patch|browser)$/iu.test(name)), "Delegated model gained a forbidden tool");
     assert.ok(!modelRequests.has(job), "Duplicate delegated request");
@@ -556,6 +623,7 @@ function ownedEvent(predicate) {
 }
 async function beginConsult(owner, session, callId, question) {
   const countBefore = captured.received;
+  if (enforcementUnavailable) progress("poi-unavailable-append-audio");
   await owner("talk.session.appendAudio", { sessionId: relayId, audioBase64: Buffer.alloc(960).toString("base64"), timestamp: Date.now() });
   const responseId = "response_" + callId;
   socket.send(JSON.stringify({ type: "response.created", response: { id: responseId, status: "in_progress" } }));
@@ -567,12 +635,14 @@ async function beginConsult(owner, session, callId, question) {
       output: [{ id: "item_" + callId, type: "function_call", status: "completed", call_id: callId, name: consult, arguments: JSON.stringify({ question }) }],
     },
   }));
+  if (enforcementUnavailable) progress("poi-unavailable-provider-tool-event");
   const toolEvent = await waitFor(
     () => ownedEvent(({ type, name, args }) => type === "toolCall" && name === consult && args?.question === question),
     "the native owner-scoped provider tool request",
   );
   assert.equal(captured.received, countBefore, "The browser-relay variant requires the native caller's consult RPC");
   // This is the real packaged browser's submitRealtimeTalkConsult RPC contract.
+  if (enforcementUnavailable) progress("poi-unavailable-submit-consult");
   const call = await owner("talk.client.toolCall", {
     sessionKey: session.key,
     callId: toolEvent.callId,
@@ -796,6 +866,24 @@ try {
     return session;
   }
 
+  async function verifyDiscoveredSkill(id, session) {
+    const result = await owner("skills.status", { agentId: id, sessionKey: session.key });
+    const rows = result.skills.filter(({ name }) => name === skillName);
+    const row = rows.length === 1 ? rows[0] : undefined;
+    const status = {
+      exactAgent: result.agentId === id,
+      definitions: rows.length,
+      eligible: row?.eligible === true,
+      modelVisible: row?.modelVisible === true,
+      enabled: row?.disabled === false,
+      verifiedInstructionPath: await isListedCanonicalSkill(row?.filePath),
+    };
+    console.log(JSON.stringify({ nativePoiSkillDiscovery: id === controlAgentId ? "chat" : "talk", ...status }));
+    assert.ok(status.exactAgent && status.eligible && status.modelVisible && status.enabled &&
+      status.verifiedInstructionPath, "OpenClaw must discover the verified installed skill for this session");
+    discoverableSkillAgents.add(id);
+  }
+
   if (enforcementUnavailable) {
     progress("poi-unavailable-ordinary-chat");
     const control = await createExplicitlyNamedSession(controlAgentId, "Isolated PoI Chat control");
@@ -817,17 +905,21 @@ try {
     await waitForPoIBlock(blockedChat.runId, control.key);
     assert.equal(captured.relayConnections, 0);
 
-    progress("poi-unavailable-delegated-talk");
+    progress("poi-unavailable-create-talk-session");
     const session = await createExplicitlyNamedSession(agentId, "Isolated PoI Talk delegation");
+    progress("poi-unavailable-create-relay");
     const relay = await owner("talk.session.create", {
       sessionKey: session.key, provider: "openai", model: voiceModel,
       mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
     });
     relayId = relay.sessionId;
     assert.ok(relayId && relayId === relay.voiceSessionId && relay.transport === "gateway-relay");
+    progress("poi-unavailable-relay-ready");
     await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.ready"), "unavailable-skill synthetic relay ready");
     const blockedTalk = await beginConsult(owner, session, "poi-unavailable", positiveQuestion);
+    progress("poi-unavailable-consult-terminal");
     await waitForPoIBlock(blockedTalk.runId, session.key);
+    progress("poi-unavailable-close-relay");
     assert.deepEqual(await owner("talk.session.close", { sessionId: relayId }), { ok: true });
     await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.closed"), "terminal relay event");
     await waitFor(() => socket.readyState === socket.CLOSED, "unavailable-skill voice socket closed");
@@ -849,6 +941,7 @@ try {
   progress("ordinary-poi-text-control");
   // Match the installed Chat smoke's normal durable session inside this disposable run root.
   const control = await createExplicitlyNamedSession(controlAgentId, "Isolated PoI Chat control");
+  await verifyDiscoveredSkill(controlAgentId, control);
   const controlRun = await owner("chat.send", {
     sessionKey: control.key, sessionId: control.sessionId, message: controlQuestion,
     idempotencyKey: randomUUID(), deliver: false,
@@ -864,6 +957,7 @@ try {
   console.log(JSON.stringify({ talkPoiOrdinaryControl: { ...poiFacts } }));
 
   const session = await createExplicitlyNamedSession(agentId, "Isolated PoI Talk delegation");
+  await verifyDiscoveredSkill(agentId, session);
 
   progress("gateway-relay-ready");
   const relay = await owner("talk.session.create", {
@@ -996,8 +1090,14 @@ try {
       nativeCategories: [...gatewayCategories], boundaryCategories: boundaryRecords,
     }));
   } else {
+    const knownCode = ["INVALID_REQUEST", "UNAVAILABLE", "FORBIDDEN", "CLIENT_TIMEOUT", "NOT_FOUND", "TIMEOUT"];
     console.error(JSON.stringify({ installedPoiAcceptanceFailed: true, mode, stage, modelPosts: captured.modelPosts,
-      failureKind: error?.code === "ERR_ASSERTION" ? "assertion" : "runtime",
+      relayConnections: captured.relayConnections,
+      failureKind: error?.code === "ERR_ASSERTION" ? "assertion"
+        : error?.message?.startsWith("Timed out waiting for ") ? "fixture-timeout"
+          : error?.name === "AbortError" ? "abort" : "runtime",
+      failureCode: knownCode.includes(error?.code) ? error.code : undefined,
+      boundaryDenials: boundaryRecords.filter(({ category }) => category.startsWith("denied-")),
     }));
     if (!enforcementUnavailable) console.error("Bounded Talk fixture failed at " + stage + "\n" + redact(error.stack ?? error));
   }
