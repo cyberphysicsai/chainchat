@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Keep the hosted probe's native diagnostics in memory and emit only typed facts."""
+"""Keep the hosted probe output in memory until its owned cgroup retires."""
 
 import json
 import os
+from pathlib import Path
 import re
 import selectors
 import subprocess
@@ -11,36 +12,28 @@ import time
 
 MAX_LINE = 4096
 MAX_COUNT = 65535
-MAX_OUTPUT = 4
+MAX_OUTPUT = 5
 
-STAGES = set("""package-and-environment stock-loader-registration stock-supervision-options-import
+STAGES = set("""package-and-environment normal-confinement stock-loader-registration stock-supervision-options-import
 stock-spawn-invocation-import stock-client-import stock-catalog-projection-import stock-configured-launch
 stock-native-start verify-native-membership stock-initialize first-native-page second-native-page
 stock-preview-and-projection stock-graceful-close""".split())
-KINDS = set("fs child worker net inspector wasi addon ffi openssl-store".split())
 SCOPES = set("""FileSystem FileSystemRead FileSystemWrite ChildProcess WorkerThreads
 Net Inspector WASI Addon FFI OpenSSLStore other""".split())
-CALLERS = set("machine-identity-probe codex-policy host-account-probe private-state-file state-open other".split())
-EXACT_PATHS = {
-    b"/etc/codex/requirements.toml": "codex-requirements",
-    b"/etc/codex/managed_config.toml": "codex-legacy-managed",
-    b"/etc/machine-id": "machine-id",
-    b"/etc/passwd": "passwd",
-    b"/etc/group": "group",
-    b"/etc/shells": "shells",
-    b"/etc/os-release": "os-release",
-}
-PATH_PREFIXES = {
-    b"/proc/": "private-proc", b"/tmp/": "private-tmp", b"/run/": "private-runtime",
-    b"/dev/": "private-device", b"/sys/": "system-kernel", b"/etc/": "system-config", b"/usr/": "system-usr",
-}
-OWNED_PREFIXES = {b"/state/": "fixture-state", b"/probe/": "fixture-probe", b"/install/": "installed-runtime"}
-RESOURCES = set(EXACT_PATHS.values()) | set(PATH_PREFIXES.values()) | set(OWNED_PREFIXES.values()) | {"other", "none"}
 NAMESPACE = {
     "privateNetwork": True, "externalInterfaces": 0, "loopbackUp": False, "privatePidNamespace": True,
-    "privateRuntimeTmpfs": True, "installedAndProbeBytesReadOnly": True, "memoryLimitMiB": 1024, "processLimit": 64,
+    "privateRuntimeEmpty": True, "installedAndProbeBytesReadOnly": True, "memoryLimitMiB": 1024, "processLimit": 64,
 }
-INET = {"ipv4SocketDenied": True, "ipv6SocketDenied": True, "unixDomainSocketAvailable": True}
+INET = {"ipv4SocketDenied": True, "ipv6SocketDenied": True, "unixDomainSocketAvailable": True,
+        "inheritedNonStdioDescriptorsClosed": True}
+CONFINEMENT = {
+    "normalNodeLaunch": True, "privatePidAndRoot": True, "syntheticIdentity": True,
+    "emptyHomesAndRuntime": True, "onlyFixtureStateWritable": True,
+}
+NAMESPACE_FAILURE = set("""namespace-arguments namespace-identities cgroup-limits network-disconnected
+mount-root proc-isolation owned-mounts pseudo-devices normal-exec""".split())
+GUARD_FAILURE = set("""guard-entry guard-owned-path guard-descriptors guard-process-group guard-ip-family-filter
+guard-local-broker-family guard-working-directory guard-stdio-receipt guard-exec""".split())
 DIAGNOSTIC_VALUES = {
     "name": set("Error TypeError ReferenceError AssertionError ProcessInspectionError PluginStateStoreError other".split()),
     "code": {None} | set("""ERR_ACCESS_DENIED ERR_MODULE_NOT_FOUND ERR_WORKER_INIT_FAILED ERR_WORKER_PATH
@@ -72,21 +65,6 @@ def bounded_int(value, minimum, maximum):
     return type(value) is int and minimum <= value <= maximum
 
 
-def valid_boundary(record):
-    if type(record) is not dict or set(record) != {"classifiedDenials", "dropped"}:
-        return False
-    denials = record["classifiedDenials"]
-    if type(denials) is not dict or len(denials) > 16 or not bounded_int(record["dropped"], 0, 256):
-        return False
-    for key, count in denials.items():
-        values = key.split("/")
-        if len(values) != 5 or not bounded_int(count, 1, 256):
-            return False
-        if any(value not in options for value, options in zip(values, (STAGES, KINDS, SCOPES, RESOURCES, CALLERS))):
-            return False
-    return True
-
-
 def valid_diagnostic(record):
     booleans = {"nativeBrokerFrame", "requestsNodeNetFlag"}
     return (type(record) is dict and set(record) == DIAGNOSTIC_VALUES.keys() | booleans
@@ -100,15 +78,12 @@ def status_kind(record):
     for name, expected in (("namespace", NAMESPACE), ("network", INET)):
         if set(record) == expected.keys() and literal_fields(record, expected):
             return name
-    if (set(record) == {"privateProcessGroupVisible", "createdPrivateSession"}
-            and record["privateProcessGroupVisible"] is True and type(record["createdPrivateSession"]) is bool):
-        return "process-group"
-    optional = {"parentPermissionBoundary"}
-    if optional <= record.keys() and not valid_boundary(record["parentPermissionBoundary"]):
-        return None
+    if (set(record) == CONFINEMENT.keys() | {"mountCount", "osLibraryCount"} and literal_fields(record, CONFINEMENT)
+            and bounded_int(record["mountCount"], 16, 32) and bounded_int(record["osLibraryCount"], 1, 14)):
+        return "confinement"
     if record.get("type") == "failed":
         expected = {"type", "stage", "assertion", "diagnostics"}
-        if (expected <= record.keys() <= expected | optional and one_of(record["stage"], STAGES)
+        if (set(record) == expected and one_of(record["stage"], STAGES)
                 and type(record["assertion"]) is bool and type(record["diagnostics"]) is list
                 and len(record["diagnostics"]) <= 3 and all(map(valid_diagnostic, record["diagnostics"]))):
             return "terminal"
@@ -116,7 +91,7 @@ def status_kind(record):
         expected = {"type": "catalog-complete", "pages": 2, "version": "0.172.0", "promptInput": False,
                     "stockGracefulClose": True, "nativeNamespaceIdentityVerified": True}
         keys = expected.keys() | {"identityHomeReported"}
-        if (keys <= record.keys() <= keys | optional and literal_fields(record, expected)
+        if (set(record) == keys and literal_fields(record, expected)
                 and type(record["identityHomeReported"]) is bool):
             return "terminal"
     return None
@@ -129,20 +104,11 @@ def unique_keys(pairs):
     return record
 
 
-def classify_path(location, root):
-    if location in EXACT_PATHS:
-        return EXACT_PATHS[location]
-    if location == b"/opt":
-        return "fixture-parent-directory"
-    if location == root + b"/install/releases/2.0.3":
-        return "fixture-release-directory"
-    for prefix, category in OWNED_PREFIXES.items():
-        if location.startswith(root + prefix):
-            return category
-    for prefix, category in PATH_PREFIXES.items():
-        if location.startswith(prefix):
-            return category
-    return "other" if location else "none"
+def parse_line(line):
+    try:
+        return json.loads(line.decode("utf-8"), object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        return None
 
 
 class LineReader:
@@ -171,11 +137,8 @@ class LineReader:
 
 
 class Collector:
-    def __init__(self, root):
-        self.root = root
+    def __init__(self):
         self.status = {}
-        self.denied = {}
-        self.allowed = 0
         self.dropped_stdout = 0
         self.dropped_stderr = 0
         self.overlong = 0
@@ -186,10 +149,7 @@ class Collector:
         self.overlong = increment(self.overlong)
 
     def accept_stdout(self, line):
-        try:
-            record = json.loads(line.decode("utf-8"), object_pairs_hook=unique_keys)
-        except (ValueError, RecursionError):
-            record = None
+        record = parse_line(line)
         category = status_kind(record)
         if category is None or category in self.status or len(self.status) >= MAX_OUTPUT:
             self.dropped_stdout = increment(self.dropped_stdout)
@@ -197,25 +157,40 @@ class Collector:
         self.status[category] = record
 
     def accept_stderr(self, line):
-        if line.startswith(b"Access 1 to /") and not re.search(rb"[\x00-\x1f\x7f]", line):
-            self.allowed = increment(self.allowed)
-        elif line.startswith(b"Access 0 to /") and not re.search(rb"[\x00-\x1f\x7f]", line):
-            category = classify_path(line[len(b"Access 0 to "):], self.root)
-            self.denied[category] = increment(self.denied.get(category, 0))
-        else:
-            self.dropped_stderr = increment(self.dropped_stderr)
+        if "prelaunch-failure" not in self.status and len(self.status) < MAX_OUTPUT:
+            record = parse_line(line)
+            if type(record) is dict and ((set(record) == {"normalNamespaceFailed"}
+                    and one_of(record["normalNamespaceFailed"], NAMESPACE_FAILURE)) or
+                    (set(record) == {"normalNodeLaunch", "stage"} and record["normalNodeLaunch"] is False
+                     and one_of(record["stage"], GUARD_FAILURE))):
+                self.status["prelaunch-failure"] = record
+                return
+        self.dropped_stderr = increment(self.dropped_stderr)
 
-    def report(self, outcome):
+    def report(self, outcome, retired):
         return {
-            "type": "native-fs-observation", "scope": "diagnostic-parent",
-            "allowedChecks": self.allowed, "deniedChecks": self.denied,
+            "type": "normal-node-probe-custody", "ownedCgroupRetired": retired,
             "discardedStdoutLines": self.dropped_stdout, "discardedStderrLines": self.dropped_stderr,
             "overlongLines": self.overlong, "collectorOutcome": outcome,
         }
 
 
-def run(root, argv):
-    collector = Collector(os.fsencode(root))
+def retire(unit):
+    target = f"{unit}.service"
+    try:
+        subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "stop", "--", target],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        cgroup = Path("/sys/fs/cgroup/system.slice") / target
+        if not cgroup.exists():
+            return True
+        with (cgroup / "cgroup.events").open("rb") as events:
+            return b"populated 0" in events.read(1024).splitlines()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def run(unit, argv):
+    collector = Collector()
     outcome = "complete"
     status = 1
     try:
@@ -241,28 +216,45 @@ def run(root, argv):
                 child.kill()  # The shell trap stops and verifies the exact owned service.
     except OSError:
         outcome = "launch-failure"
-    for record in collector.status.values():
-        print(json.dumps(record))
-    print(json.dumps(collector.report(outcome)), flush=True)
-    if outcome != "complete" or not 0 <= status <= 255:
+    retired = retire(unit)
+    if retired:
+        for record in collector.status.values():
+            print(json.dumps(record))
+    print(json.dumps(collector.report(outcome, retired)), flush=True)
+    if not retired or outcome != "complete" or not 0 <= status <= 255:
         return 1
     complete = collector.status.get("terminal", {}).get("type") == "catalog-complete"
-    return status or (0 if collector.allowed and complete else 1)
+    return status or (0 if set(collector.status) == {"namespace", "network", "confinement", "terminal"} and complete else 1)
 
 
 def main(args):
-    if (len(args) < 9 or os.environ.get("GITHUB_ACTIONS") != "true"
+    if (len(args) != 9 or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("RUNNER_OS") != "Linux" or os.environ.get("RUNNER_ARCH") != "X64"
             or os.environ.get("GITHUB_REPOSITORY") != "cyberphysicsai/chainchat"
-            or os.environ.get("GITHUB_REF") != "refs/heads/codex-validation-native-l43-codex-linux-823e60fc"):
+            or os.environ.get("GITHUB_REF") != "refs/heads/codex-validation-native-l43-codex-linux-normal-823e60fc"):
         return 1
-    root, *command = args
+    root, uid, gid, *identity = args
+    namespaces, outer_pid = identity[:5], identity[5]
     match = re.fullmatch(r"/opt/cc-l43-codex\.([a-zA-Z0-9]{8})", root)
-    if not match or command[:7] != ["/usr/bin/sudo", "-n", "systemd-run", f"--unit=cc-codex-{match[1]}-probe",
-                                    "--wait", "--pipe", "--collect"]:
+    if (not match or any(not re.fullmatch(r"[1-9][0-9]{3,4}", value) or int(value) >= 65535 for value in (uid, gid))
+            or not re.fullmatch(r"[1-9][0-9]{1,9}", outer_pid) or int(outer_pid) <= 64
+            or any(not re.fullmatch(fr"{kind}:\[[0-9]+\]", value)
+                   for kind, value in zip(("net", "mnt", "pid", "ipc", "uts"), namespaces))):
         return 1
-    return run(root, command)
+    unit = f"cc-codex-{match[1]}-probe"
+    command = [
+        "/usr/bin/sudo", "-n", "/usr/bin/systemd-run", f"--unit={unit}", "--wait", "--pipe", "--collect",
+        "--service-type=exec", "-p", "PrivateNetwork=yes", "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes",
+        "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes", "-p", "NoNewPrivileges=yes",
+        "-p", "TemporaryFileSystem=/run:ro,nosuid,nodev,noexec,size=8M", "-p", f"ReadWritePaths={root}/state",
+        "-p", "RestrictAddressFamilies=AF_UNIX AF_NETLINK", "-p", "MemoryMax=1024M", "-p", "MemorySwapMax=0",
+        "-p", "TasksMax=64", "-p", "RuntimeMaxSec=150s", "-p", "TimeoutStopSec=10s", "-p", "KillMode=control-group",
+        "/usr/bin/env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8",
+        "/usr/bin/unshare", "--mount", "--propagation", "private", "--ipc", "--uts",
+        "/bin/bash", f"{root}/probe/hosted.sh", "--mount-root", root, unit, uid, gid, *namespaces, outer_pid,
+    ]
+    return run(unit, command)
 
 
 if __name__ == "__main__":
@@ -270,5 +262,5 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv[1:]))
     except Exception:
         # A collector bug must not expose stack arguments or captured output.
-        print('{"type":"native-fs-observation","collectorOutcome":"internal-error"}', flush=True)
+        print('{"type":"normal-node-probe-custody","collectorOutcome":"internal-error"}', flush=True)
         sys.exit(1)

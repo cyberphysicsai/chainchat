@@ -1,8 +1,8 @@
-name: ChainChat installed Linux Codex stdio qualification
+name: ChainChat installed Linux Codex isolated normal Node qualification
 
 on:
   push:
-    branches: [codex-validation-native-l43-codex-linux-823e60fc]
+    branches: [codex-validation-native-l43-codex-linux-normal-823e60fc]
 
 permissions:
   actions: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   installed-linux-codex-stdio:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l43-codex-linux-823e60fc'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l43-codex-linux-normal-823e60fc'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -88,7 +88,7 @@ jobs:
             125369335 codex-x86_64-unknown-linux-musl.tar.gz
           download https://registry.npmjs.org/@openclaw/codex/-/codex-2026.11.13.tgz 1049915 codex-2026.11.13.tgz
           download https://registry.npmjs.org/smol-toml/-/smol-toml-1.9.1.tgz 31492 smol-toml-1.9.1.tgz
-      - name: Install without launch and prove the real local catalog without a network
+      - name: Install without launch and prove the isolated normal Node catalog
         shell: bash
         run: |
           set -euo pipefail

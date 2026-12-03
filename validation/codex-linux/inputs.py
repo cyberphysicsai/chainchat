@@ -1,7 +1,6 @@
 """Admit signed-distribution commitments and prepare a synthetic local catalog."""
 
 from datetime import datetime, timezone
-import errno
 from hashlib import file_digest
 from importlib import util
 import json
@@ -9,7 +8,6 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import socket
 import sys
 import tarfile
 from uuid import UUID
@@ -122,7 +120,9 @@ def seed_rollout(home, workspace, day):
     return {"id": thread, "path": str(path), "sha256": hash_file(path)}
 
 
-def prepare(root, archives):
+def prepare(root, archives, host_pid):
+    pid = str(host_pid)
+    verify(pid.isascii() and pid.isdecimal() and int(pid) > 64 and Path(f"/proc/{pid}").is_dir(), "fixture-host-pid")
     writable = root / "state"
     probe = root / "probe"
     release = root / "install" / "releases" / "2.0.3"
@@ -163,46 +163,36 @@ def prepare(root, archives):
                 "OPENCLAW_CONFIG_PATH": str(writable / "openclaw" / "absent-config.json")}
     payload = {"nodeEnv": node_env, "nativeEnv": native_env, "preview": PREVIEW, "expected": expected,
                "releaseManifestSha256": hash_file(manifest_path), "codexSha256": binary_sha,
-               "hostNamespaces": {name: os.readlink(f"/proc/self/ns/{name}") for name in ("net", "mnt", "pid")}}
+               "hostNamespaces": {name: os.readlink(f"/proc/self/ns/{name}")
+                                  for name in ("net", "mnt", "pid", "ipc", "uts")},
+               "hostPid": int(pid)}
     (probe / "plan.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
 def execute(root):
-    verify(os.getuid() >= 1000 and os.getgid() >= 1000, "fixture-non-root")
-    # An inherited process group can belong to the outer PID namespace. Give
-    # this workload a visible session/group before the stock procfs verifier.
-    group_was_visible = os.getpgrp() > 0
-    if not group_was_visible:
-        os.setsid()
-    process_stat = Path("/proc/self/stat").read_text(encoding="ascii")
-    fields = process_stat[process_stat.rindex(")") + 1:].split()
-    verify(os.getpgrp() > 0 and int(fields[2]) == os.getpgrp(), "private-process-group-identity")
-    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
-    verify(re.fullmatch(r"[a-f0-9-]{36}", boot_id), "private-proc-boot-identity")
-    print(json.dumps({"privateProcessGroupVisible": True, "createdPrivateSession": not group_was_visible}), flush=True)
-    for family in (socket.AF_INET, socket.AF_INET6):
-        try:
-            created = socket.socket(family, socket.SOCK_STREAM)
-        except OSError as failure:
-            verify(failure.errno in {errno.EAFNOSUPPORT, errno.EPERM, errno.EACCES}, "ip-socket-denial-unverified")
-        else:
-            created.close()
-            raise ValueError("sandbox-allowed-ip-socket")
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
-        pass
-    print(json.dumps({"ipv4SocketDenied": True, "ipv6SocketDenied": True, "unixDomainSocketAvailable": True}), flush=True)
+    verify(os.getuid() == 0 and re.fullmatch(r"/opt/cc-l43-codex\.[A-Za-z0-9]{8}", str(root)), "normal-exec-root")
+    jail = root / "normal-node-jail"
+    verify(jail.resolve(strict=True) == jail and jail.stat().st_uid == 0, "normal-exec-jail")
+    verify(Path(jail / "proc/self/stat").read_bytes().startswith(b"1 "), "normal-exec-pid-one")
+    for point in (jail, jail / "proc", jail / "proc/sys"):
+        verify(os.statvfs(point).f_flag & os.ST_RDONLY, "normal-exec-readonly")
+    identities = json.loads((jail / "fixture/preparation.json").read_bytes())
+    uid, gid = identities["uid"], identities["gid"]
+    verify(type(uid) is int and type(gid) is int and 1000 <= uid < 65535 and 1000 <= gid < 65535, "normal-exec-identity")
     plan = json.loads((root / "probe" / "plan.json").read_bytes())
-    release, probe, state = root / "install" / "releases" / "2.0.3", root / "probe", root / "state"
-    node = release / "node" / "bin" / "node"
-    os.chdir(state / "workspace")
-    # Node's net capability covers local Unix broker sockets too. The service's
-    # address-family filter enforces the IP denial across this entire process tree.
-    # Node parses this category before executing JS. The driver then removes
-    # the variable before loading any code that can launch a worker or child.
-    node_env = plan["nodeEnv"] | {"NODE_DEBUG_NATIVE": "PERMISSION_MODEL"}
-    os.execve(node, [str(node), "--no-warnings", "--max-old-space-size=256", "--permission", "--allow-worker", "--allow-net",
-                    "--allow-child-process", f"--allow-fs-read={root}", "--allow-fs-read=/proc",
-                    f"--allow-fs-write={state}", str(probe / "catalog.mjs"), str(release), str(root)], node_env)
+    node_env = plan["nodeEnv"]
+    fixed = {"LANG": "C.UTF-8", "PATH": "/usr/bin:/bin", "RUST_LOG": "warn", "NO_COLOR": "1",
+             "NODE_DISABLE_COMPILE_CACHE": "1", "OPENCLAW_NO_AUTO_UPDATE": "1"}
+    local = {"HOME": "home", "XDG_CONFIG_HOME": "xdg-config", "XDG_DATA_HOME": "xdg-data", "XDG_CACHE_HOME": "xdg-cache",
+             "TMPDIR": "temp", "CODEX_HOME": "codex-home", "CODEX_APP_SERVER_MANAGED_CONFIG_PATH": "codex-home/managed_config.toml",
+             "OPENCLAW_HOME": "openclaw", "OPENCLAW_STATE_DIR": "openclaw", "OPENCLAW_CONFIG_PATH": "openclaw/absent-config.json"}
+    verify(node_env == fixed | {key: str(root / "state" / leaf) for key, leaf in local.items()}, "normal-exec-clean-environment")
+    release = root / "install/releases/2.0.3"
+    chroot = "/usr/sbin/chroot"
+    os.execve(chroot, [chroot, str(jail), "/usr/bin/setpriv", "--reuid", str(uid), "--regid", str(gid), "--clear-groups",
+                       "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all",
+                       "/fixture/normal-probe-guard", str(release / "node/bin/node"), str(root / "probe/catalog.mjs"),
+                       str(release), str(root)], node_env)
 
 
 def verify_unchanged(root):
@@ -217,10 +207,20 @@ def verify_unchanged(root):
 
 def main():
     command = sys.argv[1]
-    args = [Path(item).resolve(strict=command != "fork") for item in sys.argv[2:]]
+    verify(len(sys.argv) == {"fork": 4, "prepare": 5, "execute": 3, "verify": 3}[command], "fixture-arguments")
+    args = [Path(item).resolve(strict=command != "fork") for item in sys.argv[2:4]]
+    if command == "prepare":
+        args.append(sys.argv[4])
     handlers = {"fork": admit_fork_archive, "prepare": prepare, "execute": execute, "verify": verify_unchanged}
     handlers[command](*args)
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["execute"]:
+        try:
+            main()
+        except Exception:
+            print('{"normalNamespaceFailed":"normal-exec"}', file=sys.stderr, flush=True)
+            sys.exit(1)
+    else:
+        main()

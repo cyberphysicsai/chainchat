@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { channel } from 'node:diagnostics_channel';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { verifyConfinement } from './preflight.mjs';
 
 const SOURCE = '823e60fcb418a5edbb139d0f3b54ae087a865ac4';
 const readJSON = async (filename) => JSON.parse(await fs.readFile(filename, 'utf8'));
@@ -30,53 +30,6 @@ async function capabilities(pid) {
   assert.match(status, /^NoNewPrivs:\s+1$/m);
   const uidMatch = status.match(/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/m);
   assert.ok(uidMatch?.slice(1).every((value) => Number(value) === process.getuid()));
-}
-
-function observeParentPermissionDenials(root, getStage) {
-  const channels = ['fs', 'child', 'worker', 'net', 'inspector', 'wasi', 'addon', 'ffi', 'openssl-store'];
-  const scopes = new Set(['FileSystem', 'FileSystemRead', 'FileSystemWrite', 'ChildProcess', 'WorkerThreads',
-    'Net', 'Inspector', 'WASI', 'Addon', 'FFI', 'OpenSSLStore']);
-  const counters = new Map();
-  let dropped = 0;
-  const receivers = channels.map((kind) => {
-    const observer = channel(`node:permission-model:${kind}`);
-    const capture = (event) => {
-      if (event?.drop === true) return;
-      const scope = scopes.has(event?.permission) ? event.permission : 'other';
-      const location = typeof event?.resource === 'string' ? event.resource : '';
-      const resource = location === '/etc/machine-id' ? 'machine-id' : location === '/etc/passwd' ? 'passwd' :
-        location === '/etc/codex/requirements.toml' ? 'codex-requirements' :
-        location === '/etc/codex/managed_config.toml' ? 'codex-legacy-managed' :
-        location === '/etc/shells' ? 'shells' : location === '/etc/group' ? 'group' :
-        location === '/etc/os-release' ? 'os-release' : location.startsWith(`${root}/state/`) ? 'fixture-state' :
-        location.startsWith(`${root}/probe/`) ? 'fixture-probe' : location.startsWith(`${root}/install/`) ? 'installed-runtime' :
-        location.startsWith('/proc/') ? 'private-proc' : location.startsWith('/tmp/') ? 'private-tmp' :
-        location.startsWith('/run/') ? 'private-runtime' : location.startsWith('/dev/') ? 'private-device' :
-        location.startsWith('/sys/') ? 'system-kernel' : location.startsWith('/etc/') ? 'system-config' :
-        location.startsWith('/usr/') ? 'system-usr' : location ? 'other' : 'none';
-      let caller = 'other';
-      if (kind === 'fs') {
-        const frames = new Error().stack ?? '';
-        if (/probeMachineIdentity|current-machine-identity/u.test(frames)) caller = 'machine-identity-probe';
-        else if (/readCodexRequirementsToml/u.test(frames)) caller = 'codex-policy';
-        else if (/getHostAccountName|host-account-name/u.test(frames)) caller = 'host-account-probe';
-        else if (/preparePrivateStoreFileSync|createPrivateStoreDirectorySync|private-store-file/u.test(frames)) caller = 'private-state-file';
-        else if (/openClawStateWorker|sqlite-worker-broker|openclaw-state-db|sqlite-database-admission/u.test(frames)) caller = 'state-open';
-      }
-      const key = `${getStage()}/${kind}/${scope}/${resource}/${caller}`;
-      if (counters.size === 16 && !counters.has(key)) {
-        dropped = Math.min(dropped + 1, 256);
-      } else {
-        counters.set(key, Math.min((counters.get(key) ?? 0) + 1, 256));
-      }
-    };
-    observer.subscribe(capture);
-    return { observer, capture };
-  });
-  return () => {
-    for (const { observer, capture } of receivers) observer.unsubscribe(capture);
-    return { classifiedDenials: Object.fromEntries(counters), dropped };
-  };
 }
 
 function failureFacts(error) {
@@ -114,13 +67,9 @@ function failureFacts(error) {
 
 let client;
 let hooks;
-let parentPermissionBoundary;
-let stopParentPermissionObserver;
 let stage = 'package-and-environment';
 let pass = false;
 try {
-  assert.equal(process.env.NODE_DEBUG_NATIVE, 'PERMISSION_MODEL');
-  delete process.env.NODE_DEBUG_NATIVE;
   const scratch = await fs.realpath(process.argv[3]);
   assert.equal(process.platform, 'linux');
   assert.equal(process.arch, 'x64');
@@ -130,7 +79,7 @@ try {
   assert.equal(release, path.join(scratch, 'install', 'releases', '2.0.3'));
   assert.equal(await fs.realpath(process.execPath), path.join(release, 'node', 'bin', 'node'));
   assert.equal(process.versions.node, '26.13.1');
-  const { nodeEnv, nativeEnv, expected, preview, releaseManifestSha256, codexSha256, hostNamespaces } =
+  const { nodeEnv, nativeEnv, expected, preview, releaseManifestSha256, codexSha256, hostNamespaces, hostPid } =
     await readJSON(path.join(scratch, 'probe', 'plan.json'));
   const probe = path.join(scratch, 'probe');
   const [plugin, modules] = [path.join(probe, 'node_modules', '@openclaw', 'codex'), path.join(release, 'node_modules')];
@@ -141,17 +90,13 @@ try {
   assert.deepEqual(canonicalEnv(process.env), canonicalEnv(nodeEnv));
   assert.equal(os.homedir(), nativeEnv.HOME);
   const actualNamespaces = {};
-  for (const names of ['net', 'mnt', 'pid']) {
+  for (const names of ['net', 'mnt', 'pid', 'ipc', 'uts']) {
     actualNamespaces[names] = await fs.readlink(`/proc/self/ns/${names}`);
     assert.notEqual(actualNamespaces[names], hostNamespaces[names]);
   }
   await capabilities('self');
-  assert.equal(process.permission.has('net'), true); // Required for the private native-resource Unix broker.
-  for (const scope of ['addon', 'ffi']) assert.equal(process.permission.has(scope), false);
-  assert.equal(process.permission.has('fs.write', release), false);
-  assert.equal(process.permission.has('fs.read', path.dirname(scratch)), false);
-  assert.equal(process.permission.has('child'), true);
-  assert.equal(process.permission.has('worker'), true);
+  stage = 'normal-confinement';
+  emit(await verifyConfinement(scratch, hostNamespaces, hostPid));
 
   const manifestBytes = await fs.readFile(path.join(release, 'release-manifest.json'));
   assert.equal(sha(manifestBytes), releaseManifestSha256);
@@ -182,7 +127,6 @@ try {
   const pluginURL = pathToFileURL(plugin + path.sep).href;
   const installedResolver = pathToFileURL(path.join(release, 'resolve-owned-sdk.mjs')).href;
   stage = 'stock-loader-registration';
-  stopParentPermissionObserver = observeParentPermissionDenials(scratch, () => stage);
   hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       if (context.parentURL?.startsWith(pluginURL) && (specifier.startsWith('openclaw/plugin-sdk/') ||
@@ -228,8 +172,6 @@ try {
 
   stage = 'stock-native-start';
   client = await CodexAppServerClient.start(options);
-  parentPermissionBoundary = stopParentPermissionObserver();
-  stopParentPermissionObserver = undefined;
   stage = 'verify-native-membership';
   const nativePid = client.getTransportPid();
   assert.ok(Number.isSafeInteger(nativePid) && nativePid > 0 && nativePid !== process.pid);
@@ -280,12 +222,10 @@ try {
   await assert.rejects(fs.stat(`/proc/${nativePid}`), { code: 'ENOENT' });
   client = undefined;
   emit({ type: 'catalog-complete', pages: 2, version: '0.172.0', identityHomeReported,
-    promptInput: false, stockGracefulClose: true, nativeNamespaceIdentityVerified: true, parentPermissionBoundary });
+    promptInput: false, stockGracefulClose: true, nativeNamespaceIdentityVerified: true });
   pass = true;
 } catch (error) {
-  if (stopParentPermissionObserver) parentPermissionBoundary = stopParentPermissionObserver();
-  emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError', diagnostics: failureFacts(error),
-    parentPermissionBoundary });
+  emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError', diagnostics: failureFacts(error) });
   process.exitCode = 1;
 } finally {
   try { await client?.closeAndWait({ forceKillDelayMs: 4000, exitTimeoutMs: 6000 }); }
