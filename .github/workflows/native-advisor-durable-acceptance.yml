@@ -49,6 +49,9 @@ jobs:
           $runId = 47156472256
           $buildHead = 'b08b1f093417b6c818c66f5d62fa1d410201d589'
           $artifactName = 'chainchat-advisor-durable-16ad011-windows-qualification-installer'
+          $artifactId = 15751349705
+          $artifactSize = 147584710
+          $artifactDigest = 'sha256:3b77ca71c06a844c850595c17a1f800149c1a36a8e7144300d8864b4402d92b8'
           $run = gh api "$repository/actions/runs/$runId" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($run.id -ne $runId -or $run.head_sha -cne $buildHead -or
@@ -65,9 +68,10 @@ jobs:
           $artifact = $matching[0]
           if ($artifact.expired -ne $false -or $artifact.workflow_run.id -ne $runId -or
               $artifact.workflow_run.repository_id -ne $repositoryId -or $artifact.workflow_run.head_repository_id -ne $repositoryId -or
-              $artifact.workflow_run.head_sha -cne $buildHead -or $artifact.id -lt 1 -or
-              $artifact.size_in_bytes -lt 1 -or $artifact.size_in_bytes -gt 272629760 -or
-              $artifact.digest -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Windows artifact metadata differs from the pinned build' }
+              $artifact.workflow_run.head_sha -cne $buildHead -or $artifact.id -ne $artifactId -or
+              $artifact.size_in_bytes -ne $artifactSize -or $artifact.digest -cne $artifactDigest) {
+            throw 'Windows artifact metadata differs from the pinned build'
+          }
           $zip = Join-Path $env:RUNNER_TEMP 'cc-advisor-16ad011.zip'
           $metadata = $zip + '.json'
           if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $metadata)) { throw 'Artifact paths must be fresh' }

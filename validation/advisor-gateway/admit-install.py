@@ -205,6 +205,11 @@ def main():
     assets.mkdir()
     extract(archive, plain(assets, Path.is_dir), owner["INSTALLER"])
     setup, publisher, receipt = owner["read_artifact"](assets)
+    require(
+        receipt["installerSha256"] == "ae7634a24d945701cf9474c7a9d917b88822d3f91fbbfd3c858c8860676be6c9"
+        and receipt["manifestSha256"] == "29479477dd8c55f095ff3ecab42bacc2381e4eb0ecd1428e77b41c4a6401b8fc",
+        "Setup or its publisher manifest differs from the exact Windows build receipt",
+    )
     original = plain(assets / "windows-qualification-receipt.json", Path.is_file)
     require(json.loads(original.read_bytes()) == receipt, "Setup and archived build receipt disagree")
     pins = {**receipt, **read_embedded(setup, publisher, receipt), "buildRun": BUILD_RUN, "buildHead": BUILD_HEAD,
