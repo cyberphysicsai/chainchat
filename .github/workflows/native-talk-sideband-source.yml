@@ -1,0 +1,65 @@
+name: ChainChat Talk GPT-Live sideband source qualification
+
+on:
+  push:
+    branches: [codex-validation-native-talk-sideband-source-c8fb7d5]
+
+permissions:
+  contents: read
+
+jobs:
+  talk-source:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-talk-sideband-source-c8fb7d5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: distribution
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the exact fork and restore dependencies
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/followup/source.py --import openclaw
+          cd openclaw
+          test "$(git rev-parse HEAD)" = c8fb7d547db1af6a2669e4ff816e52f1915c64d6
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify stock GPT-Live bridge, delegation and supersession with simulated transport
+        working-directory: openclaw
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/cc-talk-bridge.XXXXXX")"
+          env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
+            node --max-old-space-size=3072 node_modules/vitest/vitest.mjs run \
+            --config test/vitest/vitest.extension-provider-openai.config.ts --maxWorkers=1 --no-passWithNoTests \
+            extensions/openai/realtime-quicksilver-gateway-bridge.test.ts \
+            extensions/openai/realtime-quicksilver-delegation.test.ts
+      - name: Verify Talk authority and permission parity in the Gateway client
+        working-directory: openclaw
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/cc-talk-authority.XXXXXX")"
+          env -i PATH="$PATH" HOME="$scratch" TMPDIR="$scratch" CI=1 NODE_ENV=test NODE_DISABLE_COMPILE_CACHE=1 \
+            node --max-old-space-size=3072 node_modules/vitest/vitest.mjs run \
+            --config test/vitest/vitest.gateway-client.config.ts --maxWorkers=1 --no-passWithNoTests \
+            src/gateway/talk/client-authority.test.ts \
+            src/gateway/talk/client-permission-parity.test.ts \
+            src/gateway/talk/client-gateway-control.agent-consult.test.ts
