@@ -103,6 +103,12 @@ let relayId;
 let gatewayClosed = false;
 const boundaryRecords = [];
 const gatewayCategories = new Set();
+const startupPluginTrace = {
+  chainchat: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
+  openai: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
+  startupPlanRan: false,
+  pluginRegistryPublished: false,
+};
 const readinessObserved = { socketError: false, nonReadyHttp: false };
 const allowedBoundary = {
   category: ["preload-ready", "literal-loopback-lookup", "owned-broker-wait", "owned-broker-connected",
@@ -137,7 +143,21 @@ function collectStartupLine(line) {
     console.log(JSON.stringify({ talkBoundary: output }));
     return;
   }
+  const trace = /startup trace: plugins\.gateway-load\.plugin\.(chainchat|openai) /u.exec(line);
+  if (trace) {
+    const facts = startupPluginTrace[trace[1]];
+    facts.attempted = true;
+    facts.loadFailed ||= /\bloadFailedCount=1\.0\b/u.test(line);
+    facts.registerReached ||= /\bregisterMs=\d{1,9}\.\d\b/u.test(line);
+    facts.registerFailed ||= /\bregisterFailedCount=1\.0\b/u.test(line);
+  }
+  startupPluginTrace.startupPlanRan ||= /startup trace: plugins\.gateway-prepare /u.test(line);
+  startupPluginTrace.pluginRegistryPublished ||=
+    /startup trace: plugins\.runtime-post-bind loadedPluginCount=\d{1,9}\.\d gatewayMethodCount=\d{1,9}\.\d/u.test(line);
   const patterns = [
+    ["chainchat-load-phase-failed", /\[plugins\] chainchat failed during load\b|plugin failed during load.*\(plugin=chainchat[,)]/iu],
+    ["chainchat-register-phase-failed", /\[plugins\] chainchat failed during register\b|plugin failed during register.*\(plugin=chainchat[,)]/iu],
+    ["chainchat-candidate-rejected", /blocked plugin candidate:.*chainchat|configured plugin path.*chainchat/iu],
     ["broker-readiness-deadline", /spawn broker readiness deadline exceeded/iu],
     ["broker-attachment-error", /native resource (?:attachment|transport|response identity)/iu],
     ["gateway-refused-config", /invalid config|configuration is invalid|unknown configuration|ZodError/iu],
@@ -319,7 +339,7 @@ function identity() {
     privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }),
   };
 }
-async function connect(GatewayClient, endpoint, scopes, sink) {
+async function connect(GatewayClient, endpoint, scopes, sink, observeHello) {
   let ready = false;
   const connection = new GatewayClient({
     url: endpoint,
@@ -331,7 +351,15 @@ async function connect(GatewayClient, endpoint, scopes, sink) {
     scopes,
     sharedStateMode: "read-only",
     deviceIdentity: identity(),
-    onHelloOk: () => { ready = true; },
+    onHelloOk: (hello) => {
+      observeHello?.({
+        commitMatches: hello?.server?.commit === manifest.source,
+        chainChatStatusAdvertised: hello?.features?.methods?.includes("chainchat.status") === true,
+        chainChatReadinessAdvertised: hello?.features?.methods?.includes("chainchat.readiness") === true,
+        talkRelayAdvertised: hello?.features?.methods?.includes("talk.session.create") === true,
+      });
+      ready = true;
+    },
     onConnectError: (error) => { fault ??= error; },
     onEvent: (envelope) => {
       if (["talk.event", "chat"].includes(envelope.event)) {
@@ -346,7 +374,7 @@ async function connect(GatewayClient, endpoint, scopes, sink) {
   clients.push(connection);
   connection.start();
   await waitFor(() => ready, "synthetic authenticated operator");
-  return (method, params) => connection.request(method, params, { timeoutMs: 46_000 });
+  return (method, params, timeoutMs = 46_000) => connection.request(method, params, { timeoutMs });
 }
 function ownedEvent(predicate) {
   return events.find(({ event, payload }) => event === "talk.event" && payload?.relaySessionId === relayId && predicate(payload))?.payload;
@@ -406,7 +434,8 @@ try {
   const providerRef = (model) => textProvider + "/" + model;
   const fixtureConfig = {
     gateway: { mode: "local", bind: "loopback", port: gatewayPort, auth: { mode: "token", token: gatewayToken }, controlUi: { enabled: false } },
-    logging: { consoleLevel: "warn", level: "silent" },
+    // The existing line consumer retains only allowlisted categories and booleans.
+    logging: { consoleLevel: "info", level: "silent" },
     discovery: { mdns: { mode: "off" } },
     update: { checkOnStart: false },
     telemetry: { enabled: false },
@@ -455,6 +484,7 @@ try {
     OPENCLAW_PROFILE: "chainchat-native", CHAINCHAT_RELEASE: manifest.version,
     CHAINCHAT_PLUGIN_DIR: pluginRoot, CHAINCHAT_PYTHON: pythonPath,
     OPENCLAW_NO_RESPAWN: "1", OPENCLAW_SKIP_CRON: "1", OPENCLAW_SKIP_CHANNELS: "1", OPENCLAW_NO_AUTO_UPDATE: "1",
+    OPENCLAW_GATEWAY_STARTUP_TRACE: "1",
   };
   const guardUrl = new URL("./loopback.mjs", import.meta.url).href;
   progress("gateway-start");
@@ -484,7 +514,9 @@ try {
   progress("gateway-authenticate");
   Object.assign(process.env, stateEnv);
   const { GatewayClient } = await import(pathToFileURL(path.join(runtime, "dist", "plugin-sdk", "gateway-runtime.js")).href);
-  const owner = await connect(GatewayClient, endpoint, ["operator.read", "operator.write", "operator.admin", "operator.talk"], events);
+  let ownerHello;
+  const owner = await connect(GatewayClient, endpoint, ["operator.read", "operator.write", "operator.admin", "operator.talk"],
+    events, (hello) => { ownerHello = hello; });
   const outsider = await connect(GatewayClient, endpoint, ["operator.talk"], unrelatedEvents);
 
   progress("chainchat-native-readiness");
@@ -492,16 +524,54 @@ try {
     const allowed = ["INVALID_REQUEST", "UNAVAILABLE", "FORBIDDEN", "CLIENT_TIMEOUT"];
     return allowed.includes(error?.code) ? error.code : "other";
   };
+  function factForPluginConfig(config) {
+    const plugins = config?.plugins;
+    const configuredPath = plugins?.load?.paths;
+    const entry = plugins?.entries?.chainchat;
+    const python = entry?.config?.pythonBin;
+    const pathKind = (value, expected, reference) => value === expected ? "owned"
+      : value === reference ? "reference" : value === undefined ? "absent" : "other";
+    return {
+      pluginsEnabled: plugins?.enabled === true,
+      chainChatAllowed: plugins?.allow?.includes("chainchat") === true,
+      chainChatEnabled: entry?.enabled === true,
+      promptHookAllowed: entry?.hooks?.allowPromptModification === true,
+      conversationHookAllowed: entry?.hooks?.allowConversationAccess === true,
+      configuredPath: Array.isArray(configuredPath) && configuredPath.length === 1
+        ? pathKind(configuredPath[0], pluginRoot, "$" + "{CHAINCHAT_PLUGIN_DIR}") : "absent-or-nonunique",
+      python: pathKind(python, pythonPath, "$" + "{CHAINCHAT_PYTHON}"),
+    };
+  }
+  async function describeRegistration() {
+    // Keep this to the exact, read-only local config route. Both catalog inspection
+    // and listing can schedule outbound catalog fetches in this release.
+    try {
+      const snapshot = await owner("config.get", {}, 8_000);
+      return {
+        read: true,
+        valid: snapshot?.valid === true,
+        ownedConfig: snapshot?.path === configPath,
+        resolved: factForPluginConfig(snapshot?.resolved),
+        runtime: factForPluginConfig(snapshot?.runtimeConfig ?? snapshot?.config),
+      };
+    } catch (error) {
+      return { read: false, error: readinessFailureClass(error) };
+    }
+  }
   try {
     const status = await owner("chainchat.status", {});
     assert.ok(status.skill === "proof-of-interaction" && status.activation === "native");
     assert.equal(status.release, manifest.version);
     poiFacts.status = true;
   } catch (error) {
+    const config = await describeRegistration();
     console.log(JSON.stringify({
       talkPoiStatusRefused: readinessFailureClass(error),
       methodUnregistered: error?.message === "unknown method: chainchat.status",
       brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
+      ownerHello,
+      startupPluginTrace,
+      config,
       nativeCategories: [...gatewayCategories],
     }));
     throw new Error("The installed fixture did not confirm ChainChat plugin registration");
