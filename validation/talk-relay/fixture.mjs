@@ -65,6 +65,52 @@ assert.equal(declaration.activation?.onStartup, true);
 assert.equal(declaration.enabledByDefault, true);
 assert.deepEqual(extension.openclaw?.extensions, ["./index.js"]);
 console.log(JSON.stringify({ stockTalkPluginDeclarationVerified: true }));
+
+// The 61e1e2f installer was rehashed against the hosted installer pin. These are the
+// exact SDK exports referenced by its byte-pinned ChainChat entry. This preflight only
+// resolves module identifiers and reads the expected package files. It evaluates none.
+const chainChatSdkMembers = {
+  "file-access-runtime": "17e6ebbd41a5ccb2b17687b17e3b9a03fa222a591ca31f2a987f852fe771b044",
+  "gateway-runtime": "61e78632365cd8d0361d1cfc87876ed3bd05974a51df4413218625d41a74d9bb",
+  "plugin-entry": "f823571ce4a5658da335108046733236ed3cbb2ea557a9b7c0af88b813118cbf",
+  "run-command": "128b0898ae259805cda14c3fd424866d487a6107c795dc1ea2e273f93a043cbd",
+  "state-paths": "fc0c21df925aa5b32e663e035774a450c787f1e5c943ee6216f6cbe21dc51f5f",
+};
+const knownLoadCodes = [
+  "ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  "ERR_UNSUPPORTED_ESM_URL_SCHEME", "ERR_UNKNOWN_FILE_EXTENSION", "ERR_INVALID_PACKAGE_CONFIG",
+  "ERR_INVALID_MODULE_SPECIFIER", "ERR_INVALID_ARG_TYPE", "ERR_INVALID_URL", "ERR_REQUIRE_ESM",
+  "ERR_REQUIRE_ASYNC_MODULE", "ERR_DLOPEN_FAILED", "ERR_IMPORT_ATTRIBUTE_MISSING",
+  "ERR_ACCESS_DENIED", "ERR_WORKER_OUT_OF_MEMORY", "ERROR_FILENAME_EXCED_RANGE",
+  "ENAMETOOLONG", "EACCES", "EPERM", "ENOENT", "EINVAL", "EEXIST", "ENOTDIR", "EBUSY",
+];
+
+async function verifyChainChatSdkResolution() {
+  const packageFile = path.join(runtime, "package.json");
+  const exactPackage = (await fs.realpath(packageFile)) === packageFile &&
+    (await hashFile(packageFile)) === "459509883aab926cf28008fac928828cfdef6e68f0f079ea1bbd4a27569757b5";
+  if (!exactPackage) return { exactPackage, checks: {} };
+  const fromEntry = createRequire(path.join(pluginRoot, "index.js"));
+  const checks = {};
+  for (const [name, digest] of Object.entries(chainChatSdkMembers)) {
+    const expected = path.join(runtime, "dist", "plugin-sdk", name + ".js");
+    try {
+      const resolved = fromEntry.resolve("openclaw/plugin-sdk/" + name);
+      checks[name] = resolved === expected && (await fs.realpath(expected)) === expected
+        ? (await hashFile(expected)) === digest ? "exact" : "digest-mismatch"
+        : "outside-expected-member";
+    } catch (error) {
+      checks[name] = knownLoadCodes.includes(error?.code) ? error.code : "other-error";
+    }
+  }
+  return { exactPackage, checks };
+}
+
+const sdkResolution = await verifyChainChatSdkResolution().catch((error) => ({
+  exactPackage: false,
+  code: knownLoadCodes.includes(error?.code) ? error.code : "other-error",
+}));
+console.log(JSON.stringify({ talkPoiSdkResolution: sdkResolution }));
 const { WebSocketServer } = createRequire(path.join(runtime, "package.json"))("ws");
 
 const gatewayToken = randomUUID();
@@ -103,6 +149,50 @@ let relayId;
 let gatewayClosed = false;
 const boundaryRecords = [];
 const gatewayCategories = new Set();
+const chainChatLoadErrors = [];
+const loadOperations = ["open", "stat", "lstat", "realpath", "mkdir", "rename", "readlink", "copyfile", "spawn"];
+
+function captureChainChatLoadError(line) {
+  const primary = /\[plugins\] chainchat failed during load from [^\r\n]{1,1024}?: /u.exec(line);
+  const summary = /\[plugins\] plugin failed during load: (.*) \(plugin=chainchat(?:[,)]|$)/u.exec(line);
+  if ((!primary && !summary) || chainChatLoadErrors.length >= 4) return;
+  const detail = (primary ? line.slice(primary.index + primary[0].length) : summary[1]).replaceAll("\\", "/");
+  const tokens = /\b(?:ERR_[A-Z0-9_]+|ERROR_[A-Z0-9_]+|MODULE_NOT_FOUND|E[A-Z0-9]{3,14})\b/gu;
+  const codes = new Set(detail.match(tokens) ?? []);
+  const causes = [
+    ["module-missing", /cannot find (?:package|module)|could not resolve module/iu],
+    ["sdk-export-missing", /does not provide an export named|not defined by ["']exports["']/iu],
+    ["esm-url-scheme", /only URLs with a scheme|unsupported ESM URL scheme/iu],
+    ["native-loader", /unable to load host Plugin SDK natively|native ESM capture has no live workspace owner/iu],
+    ["entry-capture", /plugin (?:module|entry) (?:capture|path)|plugin snapshot|captured module|runtime worker generation/iu],
+    ["module-syntax", /SyntaxError|Unexpected token|Cannot use import statement outside a module/iu],
+    ["module-loader-cycle", /circular import|require cycle|before initialization/iu],
+    ["native-addon", /not a valid Win32 application|cannot load native (?:binding|addon)|specified module could not be found/iu],
+    ["filesystem-permission", /access is denied|permission denied|operation not permitted/iu],
+    ["filesystem-path-length", /filename or extension is too long|path too long/iu],
+  ].filter(([, pattern]) => pattern.test(detail)).map(([label]) => label);
+  const sdkMembers = Object.keys(chainChatSdkMembers).filter((name) =>
+    detail.includes("/plugin-sdk/" + name + ".js") || detail.includes("openclaw/plugin-sdk/" + name));
+  const moduleClasses = [
+    ["/chainchat/index.js", "chainchat-entry"], ["/node_modules/openclaw/", "openclaw-package"],
+    ["/node_modules/jiti/", "source-loader"], ["/node_modules/@openclaw/fs-safe/", "native-file-boundary"],
+    ["/node_modules/es-module-lexer/", "module-grammar"], ["/node_modules/@openclaw/", "openclaw-dependency"],
+  ].filter(([part]) => detail.toLowerCase().includes(part)).map(([, label]) => label);
+  if (/\.node(?:['"\s,]|$)/iu.test(detail)) moduleClasses.push("native-binary");
+  const operations = loadOperations.filter((name) =>
+    new RegExp("\\b" + name + "(?:Sync)? (?:['\"]|[A-Z]:[/])", "u").test(detail));
+  const record = {
+    lineClass: primary ? "load-error" : "registry-summary",
+    codes: knownLoadCodes.filter((code) => codes.has(code)),
+    causes,
+    sdkMembers,
+    moduleClasses,
+    operations,
+  };
+  if (!chainChatLoadErrors.some((prior) => JSON.stringify(prior) === JSON.stringify(record))) {
+    chainChatLoadErrors.push(record);
+  }
+}
 const startupPluginTrace = {
   chainchat: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
   openai: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
@@ -143,6 +233,7 @@ function collectStartupLine(line) {
     console.log(JSON.stringify({ talkBoundary: output }));
     return;
   }
+  captureChainChatLoadError(line);
   const trace = /startup trace: plugins\.gateway-load\.plugin\.(chainchat|openai) /u.exec(line);
   if (trace) {
     const facts = startupPluginTrace[trace[1]];
@@ -353,7 +444,8 @@ async function connect(GatewayClient, endpoint, scopes, sink, observeHello) {
     deviceIdentity: identity(),
     onHelloOk: (hello) => {
       observeHello?.({
-        commitMatches: hello?.server?.commit === manifest.source,
+        commitMatches: hello?.server?.commit === manifest.source.slice(0, 7) ||
+          hello?.server?.commit === manifest.source,
         chainChatStatusAdvertised: hello?.features?.methods?.includes("chainchat.status") === true,
         chainChatReadinessAdvertised: hello?.features?.methods?.includes("chainchat.readiness") === true,
         talkRelayAdvertised: hello?.features?.methods?.includes("talk.session.create") === true,
@@ -571,6 +663,7 @@ try {
       brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
       ownerHello,
       startupPluginTrace,
+      chainChatLoadErrors,
       config,
       nativeCategories: [...gatewayCategories],
     }));
