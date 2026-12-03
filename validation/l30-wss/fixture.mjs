@@ -98,6 +98,8 @@ const knownNetworkDenials = new Set([
   'github-transport-private-item',
 ]);
 const deniedNetworkMarker = /^CHAINCHAT_FIXTURE_NETWORK_BLOCKED ([a-z-]{1,60})$/u;
+const deniedTcpPrefix = 'CHAINCHAT_WSS_TCP_DENIAL ';
+let deniedTcp;
 const startupTags = new Set();
 const startupPatterns = [
   ['agent-roster-default', /multi-agent rosters require agents\.ownership/u],
@@ -111,6 +113,22 @@ const startupPatterns = [
   ['storage', /storage failure|SQLITE_CANTOPEN|SQLITE_IOERR|SQLITE_CORRUPT/u],
 ];
 const running = () => gateway && !childError && gateway.exitCode === null && gateway.signalCode === null;
+
+function decodeTcpDenial(encoded) {
+  if (encoded.length > 1200) return undefined;
+  let data;
+  try { data = JSON.parse(encoded); } catch { return undefined; }
+  if (!data || !['loopback', 'official-catalog', 'github-api', 'fixture-dns-name', 'other', 'missing'].includes(data.target) ||
+      !['fixture', 'https', 'http', 'other'].includes(data.port)) return undefined;
+  return { target: data.target, port: data.port, undici: data.undici === true,
+    fields: ['host', 'hostname', 'servername', 'port', 'path', 'lookup']
+      .filter(field => Array.isArray(data.fields) && data.fields.includes(field)),
+    frames: (Array.isArray(data.frames) ? data.frames : []).slice(0, 3).filter(frame => frame &&
+      typeof frame.name === 'string' && /^[a-z0-9_.-]{1,96}\.(?:mjs|js)$/iu.test(frame.name) &&
+      Number.isInteger(frame.line) && frame.line > 0 && frame.line < 10_000_000 &&
+      Number.isInteger(frame.column) && frame.column > 0 && frame.column < 10_000_000)
+      .map(({ name, line, column }) => ({ name, line, column })) };
+}
 const traces = async () => {
   const serialized = await fs.readFile(path.join(scratch, 'github-fixture-transport.jsonl'), 'utf8')
     .catch(error => error?.code === 'ENOENT' ? '' : Promise.reject(error));
@@ -227,6 +245,7 @@ try {
       for (const line of lines) {
         if (line === 'CHAINCHAT_WSS_BROKER_WAIT') brokerWaited = true;
         if (line === 'CHAINCHAT_WSS_BROKER_CONNECTED') brokerConnected = true;
+        if (line.startsWith(deniedTcpPrefix)) deniedTcp ??= decodeTcpDenial(line.slice(deniedTcpPrefix.length));
         if (line.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED')) {
           const denial = deniedNetworkMarker.exec(line.trim())?.[1];
           blockedAttempt = true;
@@ -327,7 +346,7 @@ try {
   mark('github preview fixture failed', { stage, blockedAttempt,
     gatewayRefused: typeof error?.gatewayCode === 'string', assertion: error?.name === 'AssertionError',
     spawnStatus, gatewayExit, brokerWaited, brokerConnected, startupTags: [...startupTags].sort(),
-    networkDenials: [...networkDenials].sort(), readinessAttempts, lastReadiness });
+    networkDenials: [...networkDenials].sort(), deniedTcp, readinessAttempts, lastReadiness });
   process.exitCode = 1;
 } finally {
   const cleanup = await Promise.allSettled([admin?.stop(), browserFence?.close()]);

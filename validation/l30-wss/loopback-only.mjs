@@ -35,10 +35,40 @@ const endpointOf = input => typeof input === 'object' ? input?.path : input;
 const ownerFile = digest => path.join(scratch, `wss-broker-${digest}.owner`);
 let pendingEndpoint;
 let connectionReported = false;
+let tcpDenialReported = false;
 
 function deny(kind) {
   process.stderr.write('CHAINCHAT_FIXTURE_NETWORK_BLOCKED ' + kind + '\n');
   throw new Error('The fixture permits only its own loopback endpoint and registered broker pipes');
+}
+
+function reportDeniedTcp(input, host, port) {
+  if (tcpDenialReported) return;
+  tcpDenialReported = true;
+  const address = typeof host === 'string' ? host.toLowerCase() : '';
+  const target = ['127.0.0.1', '::1', 'localhost'].includes(address) ? 'loopback'
+    : address === 'clawhub.ai' ? 'official-catalog'
+    : address === 'api.github.com' ? 'github-api'
+    : address.endsWith('.test') ? 'fixture-dns-name'
+    : address ? 'other' : 'missing';
+  const frames = [];
+  let undici = false;
+  for (const line of (new Error().stack ?? '').split('\n')) {
+    if (line.includes('node:internal/deps/undici/') || /[\\/]node_modules[\\/]undici[\\/]/u.test(line)) undici = true;
+    const frame = /(file:\/\/\/[^()\r\n]+):(\d{1,7}):(\d{1,7})\)?$/u.exec(line);
+    if (!frame || frames.length >= 3) continue;
+    let file;
+    try { file = fileURLToPath(frame[1]); } catch { continue; }
+    const relative = path.relative(packageRoot, file);
+    const name = path.basename(file);
+    if (!relative.startsWith('dist' + path.sep) || !/^[a-z0-9_.-]{1,96}\.(?:mjs|js)$/iu.test(name)) continue;
+    frames.push({ name, line: Number(frame[2]), column: Number(frame[3]) });
+  }
+  const fields = ['host', 'hostname', 'servername', 'port', 'path', 'lookup']
+    .filter(field => input && typeof input === 'object' && Object.hasOwn(input, field));
+  process.stderr.write('CHAINCHAT_WSS_TCP_DENIAL ' + JSON.stringify({ target,
+    port: Number(port) === expectedPort ? 'fixture' : Number(port) === 443 ? 'https' : Number(port) === 80 ? 'http' : 'other',
+    undici, fields, frames }) + '\n');
 }
 
 function canWaitForOwnedBroker(digest) {
@@ -144,6 +174,9 @@ Socket.prototype.connect = function (...args) {
   }
   const port = typeof input === 'object' ? input?.port : input;
   const host = typeof input === 'object' ? input?.host : (normalized ? args[0][1] : args[1]);
-  if (Number(port) !== expectedPort || host !== '127.0.0.1') return deny('unexpected-tcp-connection');
+  if (Number(port) !== expectedPort || host !== '127.0.0.1') {
+    reportDeniedTcp(input, host, port);
+    return deny('unexpected-tcp-connection');
+  }
   return connect.apply(this, args);
 };
