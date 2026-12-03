@@ -75,7 +75,7 @@ export async function prepareStockRenderer({
   const rtcEvidence = {
     stage: "before-start", offerStatus: null, offerType: "unseen", offerFailed: false,
     acceptedVoiceCreate: false, stopVisible: false, remoteChannelOpen: false,
-    calleeAnswer: "unseen", offerIncludedCandidates: false,
+    calleeAnswer: "unseen", offerIncludedCandidates: false, rtp: null,
   };
   try {
     const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US", viewport: { width: 1440, height: 900 } });
@@ -367,7 +367,12 @@ export async function prepareStockRenderer({
           assert.equal(offerCount, 2);
           offerRequest = undefined;
           rtcEvidence.stage = "verify-selected-loopback-rtp";
-          await until(() => verifySelectedLoopbackAudio(page, callee), "literal loopback RTP in both directions");
+          await until(async () => {
+            rtcEvidence.rtp = await readSelectedAudioStats(page, callee);
+            return rtcEvidence.rtp.every(({ inbound }) => inbound.some(({ packets, local, remote }) =>
+              packets > 0 && [local, remote].every(({ kind, address }) =>
+                ["host", "prflx"].includes(kind) && address === "literal-loopback")));
+          }, "literal loopback RTP in both directions");
           rtcEvidence.stage = "passed";
         } finally {
           await logRtcEvidence().catch(() => console.log(JSON.stringify({ installedRendererRtcIncomplete: true,
@@ -409,19 +414,31 @@ export async function prepareStockRenderer({
   }
 }
 
-async function verifySelectedLoopbackAudio(page, callee) {
-  const received = await Promise.all([page, callee].map((target) => target.evaluate(() => {
+async function readSelectedAudioStats(page, callee) {
+  return Promise.all([page, callee].map((target) => target.evaluate(async () => {
     const peer = window.ownedRendererMedia?.peers[0] ?? window.fixturePeer;
-    if (!peer) return false;
-    return peer.getStats().then((stats) => {
-      const rows = [...stats.values()];
-      const transport = rows.find((row) => row.type === "transport" && row.selectedCandidatePairId);
-      const pair = stats.get(transport?.selectedCandidatePairId);
-      const owned = (candidate) => ["host", "prflx"].includes(candidate?.candidateType) &&
-        ["127.0.0.1", "::1"].includes(candidate?.address);
-      return owned(stats.get(pair?.localCandidateId)) && owned(stats.get(pair?.remoteCandidateId)) &&
-        rows.some((row) => row.type === "inbound-rtp" && row.kind === "audio" && row.packetsReceived > 0);
+    if (!peer) return { inbound: [], outbound: [], transports: [], sending: [], receiving: [] };
+    const stats = await peer.getStats();
+    const rows = [...stats.values()];
+    const candidate = (row) => ({
+      kind: ["host", "prflx", "srflx", "relay"].includes(row?.candidateType) ? row.candidateType : "unseen",
+      address: ["127.0.0.1", "::1"].includes(row?.address) ? "literal-loopback"
+        : typeof row?.address !== "string" || !row.address ? "unseen"
+          : row.address.endsWith(".local") ? "masked-mdns" : "other",
     });
+    const counters = (number) => Number.isFinite(number) && number >= 0 ? Math.min(number, 1_000_000) : 0;
+    const pair = (transport) => {
+      const selected = stats.get(transport?.selectedCandidatePairId);
+      return { local: candidate(stats.get(selected?.localCandidateId)), remote: candidate(stats.get(selected?.remoteCandidateId)) };
+    };
+    const rtp = (kind, field) => rows.filter((row) => row.type === kind && row.kind === "audio").slice(0, 4)
+      .map((row) => ({ packets: counters(row[field]), ...pair(stats.get(row.transportId)) }));
+    const tracks = (entries) => entries.filter(({ track }) => track?.kind === "audio").slice(0, 4)
+      .map(({ track }) => ({ live: track.readyState === "live", enabled: track.enabled, muted: track.muted }));
+    return {
+      inbound: rtp("inbound-rtp", "packetsReceived"), outbound: rtp("outbound-rtp", "packetsSent"),
+      transports: rows.filter(({ type }) => type === "transport").slice(0, 4).map(pair),
+      sending: tracks(peer.getSenders()), receiving: tracks(peer.getReceivers()),
+    };
   })));
-  return received.every(Boolean);
 }

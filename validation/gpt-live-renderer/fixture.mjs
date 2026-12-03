@@ -251,7 +251,7 @@ const allowedBoundary = {
     "owned-broker-carrier-connected", "denied-broker-worker-association",
     "denied-broker-listener", "denied-unowned-listener", "denied-broker-client", "denied-broker-registration",
     "denied-broker-unregistered", "denied-other-pipe", "denied-tcp",
-    "denied-unknown-socket", "denied-dns", "denied-datagram", "denied-live-provider-tls-shape"],
+    "denied-unknown-socket", "denied-dns", "offline-catalog-refused", "denied-datagram", "denied-live-provider-tls-shape"],
   role: ["gateway-main", "node-main", "node-worker"],
   shape: ["none", "normalized", "options", "positional"],
   hostClass: ["fixture-ipv4", "other-loopback", "other", "none"],
@@ -315,7 +315,7 @@ function collectStartupLine(line) {
       output[field] = parsed[field];
     }
     if (parsed.dnsApi === "lookup" || parsed.dnsApi === "resolver") output.dnsApi = parsed.dnsApi;
-    if (parsed.category === "denied-dns" && parsed.dnsProof &&
+    if (["denied-dns", "offline-catalog-refused"].includes(parsed.category) && parsed.dnsProof &&
         ["official-catalog", "openai-provider", "xai-provider", "other"].includes(parsed.dnsProof.hostFamily) &&
         ["promises-all", "promises-other", "other"].includes(parsed.dnsProof.lookupKind)) {
       output.dnsProof = {
@@ -964,6 +964,9 @@ try {
   await waitFor(liveProvider.retired, "the exact provider sideband to close", 20_000);
   assert.equal(liveProvider.facts.refused, 0);
   assert.ok([0, 1].includes(liveProvider.facts.hangup));
+  assert.ok(boundaryRecords.filter(({ category }) => category === "offline-catalog-refused")
+    .every(({ role, dnsProof }) => role === "gateway-main" && dnsProof?.hostFamily === "official-catalog" &&
+      dnsProof.lookupKind === "promises-all" && dnsProof.attestedCatalogChain === true));
   assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")));
   assert.equal(captured.blockedMethod, 0);
   assert.equal(captured.received, 2);

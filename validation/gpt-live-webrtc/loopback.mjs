@@ -393,8 +393,14 @@ for (const owner of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Res
           reportBoundary("literal-loopback-lookup", { host, dnsApi: "lookup" });
           return Reflect.apply(original, this, [host, ...args]);
         }
-        reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver",
-          dnsProof: describeDeniedDns(host, args[0], name === "lookup" && owner === dns.promises) });
+        const dnsProof = describeDeniedDns(host, args[0], name === "lookup" && owner === dns.promises);
+        if (dnsProof.attestedCatalogChain) {
+          reportBoundary("offline-catalog-refused", { host, dnsApi: "lookup", dnsProof });
+          // A normal failure shape for exactly the verified optional catalog's lookup.
+          // No resolver or socket is called, and other lookups remain fatal to the test.
+          throw Object.assign(new Error("Optional catalog unavailable in the isolated fixture"), { code: "ENOTFOUND" });
+        }
+        reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver", dnsProof });
         throw new Error("Fixture rejected an unexpected Node DNS operation");
       };
     }
