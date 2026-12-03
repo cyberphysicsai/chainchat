@@ -205,8 +205,11 @@ def verify_catalog(native, scope, system, scratch, binary, release, node_env):
     facts = {"stderrScanCapped": False, "stderrReadError": False, "stderrCategories": [],
              "stderrAccessDenials": [], "stderrStartupContexts": []}
     messages = Queue(maxsize=65)
-    with native.program_firewall(system, firewall, binary, scope.preserve_cleanup_failure) as verify_firewall:
-        with scope.node_driver(node, args, scratch, node_env, verify_firewall) as (
+    with (
+        scope.JobObservations(node, binary, system) as observations,
+        native.program_firewall(system, firewall, binary, scope.preserve_cleanup_failure) as verify_firewall,
+    ):
+        with scope.node_driver(node, args, scratch, node_env, verify_firewall, observations) as (
             job, driver_handle, driver_pid, stdin, stdout, stderr,
         ):
             out = Thread(target=native.drain_stdout, args=(stdout, messages, facts), daemon=True)
@@ -218,7 +221,7 @@ def verify_catalog(native, scope, system, scratch, binary, release, node_env):
             try:
                 started = driver_frame(messages, "native-started", 30)
                 need(set(started) == {"type", "nativePid"}, "driver-unexpected-start-fields")
-                with scope.verify_native_child(job, driver_pid, started["nativePid"], binary) as native_handle:
+                with scope.verify_native_child(job, driver_pid, started["nativePid"], binary, observations) as native_handle:
                     verify_firewall()
                     stdin.write(b"catalog-go\n")
                     stdin.close()
@@ -232,6 +235,7 @@ def verify_catalog(native, scope, system, scratch, binary, release, node_env):
                     scope.wait_for_success(driver_handle)
                     accounting = scope.job_accounting(job)
                     need(accounting.active == 0 and accounting.total == 2, "exact-two-job-processes-retired")
+                    scope.job_process_ids(job, observations, "retired", exact=False)
                 for reader in (out, err):
                     reader.join(timeout=3)
                     need(not reader.is_alive(), "fixture-stdio-drain")
@@ -242,7 +246,7 @@ def verify_catalog(native, scope, system, scratch, binary, release, node_env):
                                        "stderrCategories": facts.get("stderrCategories", []),
                                        "stderrBytesScanned": facts.get("stderrBytesScanned", 0)}
                 raise
-    return complete
+    return complete, observations.checkpoints
 
 
 def main():
@@ -284,7 +288,7 @@ def main():
             "expected": [{"id": identifier, "path": str(rollout)} for identifier, rollout, _ in rollouts],
             "preview": native.PREVIEW,
         }), encoding="utf-8")
-        completed = verify_catalog(native, scope, system, scratch, binary, release, node_env)
+        completed, job_checkpoints = verify_catalog(native, scope, system, scratch, binary, release, node_env)
         need(all(plain_file(path).read_bytes() == original for _, path, original in rollouts), "rollout-bytes-changed")
         need(not (codex_home / "auth.json").exists() and not (codex_home / ".credentials.json").exists(),
              "unexpected-credential-file")
@@ -307,7 +311,8 @@ def main():
                       "exactNativeImageAndJobMembersBeforeInitialize": True, "jobProcesses": 2, "jobMemoryMiB": 768,
                       "remainingJobProcesses": 0, "syntheticRolloutsUnchanged": True, "nativeCatalogPages": 2,
                       "stockCatalogPreviewAndProjection": True, "nativeHomeReported": completed["identityHomeReported"],
-                      "directProgramFirewallRulesRemoved": 2, "scratchRemoved": True}), flush=True)
+                      "directProgramFirewallRulesRemoved": 2, "scratchRemoved": True,
+                      "jobCheckpoints": job_checkpoints}), flush=True)
 
 
 if __name__ == "__main__":
@@ -321,6 +326,7 @@ if __name__ == "__main__":
         print(json.dumps({"exactInstalledOpenClawCodexStdio": False, "failure": label,
                           "windowsError": getattr(error, "winerror", None) or getattr(error, "errno", None),
                           "jobMembership": membership,
+                          "jobCheckpoints": getattr(error, "job_checkpoints", None),
                           "driver": getattr(error, "driver_facts", None),
                           "stdio": getattr(error, "stdio_facts", None),
                           "firewall": getattr(error, "firewall_diagnostics", None),

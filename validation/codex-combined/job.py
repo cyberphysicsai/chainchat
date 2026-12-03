@@ -104,6 +104,7 @@ def read_token(token, information):
 
 
 JOB_FLAGS = 0x2000 | 0x0200 | 0x0008  # Kill on close, memory cap, active-process limit.
+JOB_BREAKAWAY_FLAGS = 0x0800 | 0x1000
 JOB_MEMORY = 768 * 1024 * 1024
 MAX_PROCESSES = 2
 
@@ -124,17 +125,94 @@ def verify_process(process, binary, job):
         close_handle(token)
 
 
-def job_process_ids(job):
+def classify_owned_image(job, pid, node, codex, system):
+    # Only diagnostic and only called for IDs returned by the private Job query.
+    handle = open_process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return "unclassified"
+    try:
+        code = w.DWORD()
+        member = w.BOOL()
+        if exit_code(handle, c.byref(code)) and code.value != 259:  # STILL_ACTIVE
+            return "exited"
+        if not in_job(handle, job, c.byref(member)) or not member.value:
+            return "unclassified"
+        size = w.DWORD(32768)
+        image = c.create_unicode_buffer(size.value)
+        if not process_image(handle, 0, image, c.byref(size)):
+            return "unclassified"
+        path = os.path.normcase(os.path.normpath(image.value))
+        if path == node:
+            return "catalog-node"
+        if path == codex:
+            return "catalog-codex"
+        if path == os.path.join(system, "system32", "conhost.exe"):
+            return "system32-conhost"
+        if path == os.path.join(system, "system32", "openconsole.exe"):
+            return "system32-openconsole"
+        if path.startswith(system + os.sep):
+            return "system-other"
+        return "unclassified"
+    finally:
+        close_handle(handle)
+
+
+class JobObservations:
+    def __init__(self, node, codex, system):
+        self.node, self.codex, self.system = (os.path.normcase(os.path.normpath(str(value)))
+                                              for value in (node, codex, system))
+        self.checkpoints = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _kind, failure, _traceback):
+        if failure is not None:
+            failure.job_checkpoints = self.checkpoints
+
+    def record(self, stage, job, members, returned, accounting):
+        limits = JobLimits()
+        have_limits = query_job(job, 9, c.byref(limits), c.sizeof(limits), None)
+        limit_facts = {"readback": bool(have_limits)}
+        if have_limits:
+            flags = limits.basic.flags
+            limit_facts.update({"activeProcessLimitEnabled": bool(flags & 0x0008),
+                                "killOnClose": bool(flags & 0x2000), "memoryLimitEnabled": bool(flags & 0x0200),
+                                "maxActive": limits.basic.process_count, "memoryBytes": limits.job_memory,
+                                "breakawayAllowed": bool(flags & JOB_BREAKAWAY_FLAGS)})
+        image_counts = {}
+        if (members.count <= len(members.pids) and
+                JobProcessIds.pids.offset + members.count * c.sizeof(SIZE) <= returned):
+            for pid in set(members.pids[:members.count]):
+                if 0 < pid < 2**32:
+                    kind = classify_owned_image(job, pid, self.node, self.codex, self.system)
+                    image_counts[kind] = image_counts.get(kind, 0) + 1
+        snapshot = {"stage": stage, "assigned": members.assigned, "listed": members.count,
+                    "active": accounting.active, "total": accounting.total,
+                    "terminatedByLimit": accounting.terminated, "readbackBytes": returned,
+                    "imageKinds": image_counts, "limits": limit_facts}
+        self.checkpoints.append(snapshot)
+        return snapshot
+
+
+def job_process_ids(job, observations, stage, *, exact=True):
     members = JobProcessIds()
     returned = w.DWORD()
-    require(query_job(job, 3, c.byref(members), c.sizeof(members), c.byref(returned)), "job-member-readback")
-    active = job_accounting(job).active
-    if not (members.assigned == members.count == active and 0 < active <= MAX_PROCESSES):
+    try:
+        require(query_job(job, 3, c.byref(members), c.sizeof(members), c.byref(returned)), "job-member-readback")
+        accounting = job_accounting(job)
+    except OSError:
+        if exact:
+            raise
+        observations.checkpoints.append({"stage": stage, "observationsAvailable": False})
+        return None
+    snapshot = observations.record(stage, job, members, returned.value, accounting)
+    if exact and not (members.assigned == members.count == accounting.active and
+                      0 < accounting.active <= MAX_PROCESSES):
         failure = RuntimeError("job-member-count")
-        failure.membership = {"assigned": members.assigned, "listed": members.count, "active": active,
-                              "readbackBytes": returned.value}
+        failure.membership = snapshot
         raise failure
-    return set(members.pids[:active])
+    return set(members.pids[:accounting.active]) if exact else None
 
 
 def job_accounting(job):
@@ -144,14 +222,16 @@ def job_accounting(job):
 
 
 @contextmanager
-def verify_native_child(job, driver_pid, child_pid, binary):
+def verify_native_child(job, driver_pid, child_pid, binary, observations):
     require(type(child_pid) is int and 0 < child_pid < 2**32 and child_pid != driver_pid, "native-pid")
-    require(job_process_ids(job) == {driver_pid, child_pid}, "native-job-ids")
+    require(job_process_ids(job, observations, "native-started") == {driver_pid, child_pid}, "native-job-ids")
     handle = open_process(0x100000 | 0x1000, False, child_pid)  # Synchronize and query-limited only.
     require(handle, "native-open-handle")
     try:
         verify_process(handle, binary, job)
-        require(wait(handle, 0) == 258 and job_process_ids(job) == {driver_pid, child_pid}, "native-alive-and-owned")
+        require(wait(handle, 0) == 258 and
+                job_process_ids(job, observations, "native-verified") == {driver_pid, child_pid},
+                "native-alive-and-owned")
         yield handle
     finally:
         close_handle(handle)
@@ -180,7 +260,7 @@ def reap_job(job, process):
 
 
 @contextmanager
-def node_driver(binary, arguments, cwd, environment, check_firewall):
+def node_driver(binary, arguments, cwd, environment, check_firewall, observations):
     """Resume only the pinned Node image, after its Job and firewall have been verified."""
     process = ProcessInfo()
     job = make_job(None, None)
@@ -213,6 +293,7 @@ def node_driver(binary, arguments, cwd, environment, check_firewall):
         limits.basic.process_count = MAX_PROCESSES
         limits.job_memory = JOB_MEMORY
         require(set_job(job, 9, c.byref(limits), c.sizeof(limits)), "job-limits")
+        job_process_ids(job, observations, "before-driver-create", exact=False)
 
         child_in, client_out = pipe()
         client_in, child_out = pipe()
@@ -247,7 +328,8 @@ def node_driver(binary, arguments, cwd, environment, check_firewall):
         require(query_job(job, 9, c.byref(limits), c.sizeof(limits), None), "job-readback")
         require(limits.basic.flags & JOB_FLAGS == JOB_FLAGS and limits.basic.process_count == MAX_PROCESSES and
                 limits.job_memory == JOB_MEMORY, "job-readback-limits")
-        require(job_process_ids(job) == {process.pid}, "suspended-node-only-job-member")
+        require(job_process_ids(job, observations, "driver-suspended") == {process.pid},
+                "suspended-node-only-job-member")
         for fd in child_fds:
             close_fd(fd)
         stdin = own_stream(client_out, "wb", 0)
@@ -255,6 +337,7 @@ def node_driver(binary, arguments, cwd, environment, check_firewall):
         stderr = own_stream(client_err, "rb", 0)
         check_firewall()
         require(resume(process.thread) == 1, "resume-node")
+        job_process_ids(job, observations, "after-driver-resume", exact=False)
         yield job, process.process, process.pid, stdin, stdout, stderr
     except BaseException as failure:
         primary = failure
