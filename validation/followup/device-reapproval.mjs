@@ -306,10 +306,9 @@ try {
 
   stage = "read-only scope keeps node review visible and sends no pairing decisions";
   const reader = await openScenario(wire.reader);
-  await page.getByRole("note").getByText(
-    "You can view devices, command approvals, and device bindings, but only admins can change them.",
-    { exact: true },
-  ).waitFor();
+  const readerNotice = "You can view devices, command approvals, and device bindings, but only admins can change them.";
+  await page.getByRole("note").and(page.getByText(readerNotice, { exact: true })).waitFor();
+  stage = "read-only pairing buttons are disabled without dispatching decisions";
   for (const decision of wire.decisions.filter(entry => entry.scope !== "initial-device")) {
     const row = pending(decision.name);
     await row.waitFor();
@@ -340,6 +339,8 @@ try {
     route: location.pathname === "/settings/devices", pending: document.querySelectorAll(".device-entry--pending").length,
     actionsMenus: document.querySelectorAll('[data-device-action="reapprovalActions"]').length,
     reads: window.openclawControlUiE2eGateway?.findRequests("node.list").length ?? 0,
+    pairingNotice: Array.from(document.querySelectorAll('[role="note"]')).some(element =>
+      element.textContent?.includes("You can view devices, command approvals, and device bindings")),
   })).catch(() => null);
   console.error(JSON.stringify({ canonicalCandidateDeviceReapproval: false, stage, facts,
     reason: String(error?.message ?? "").split("\n")[0].slice(0, 160),
