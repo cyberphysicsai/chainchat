@@ -1,0 +1,103 @@
+name: ChainChat Windows GPT-Live broker component qualification
+
+on:
+  push:
+    branches: [codex-validation-native-l31-gpt-live-broker-61e1e2f]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-gpt-live-broker:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-broker-61e1e2f'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Isolate the pinned browser cache
+        shell: pwsh
+        run: "Add-Content -LiteralPath $env:GITHUB_ENV -Value ('PLAYWRIGHT_BROWSERS_PATH=' + (Join-Path $env:RUNNER_TEMP 'cc-gpt-live-chromium'))"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: distribution
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct the locked browser toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          cd openclaw
+          test "$(git rev-parse HEAD)" = 61e1e2f259fd7c00ff0bb1c0f7040308303f6b52
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir ui exec playwright install --no-shell chromium
+      - name: Fetch the pinned qualification artifacts
+        shell: pwsh
+        working-directory: distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B validation/l135/artifact_inputs.py fetch (Join-Path $env:RUNNER_TEMP 'cc-gpt-live-inputs')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Attest and install the exact Windows artifact without launching
+        shell: pwsh
+        working-directory: distribution
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $temp = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-setup-temp'
+          New-Item -ItemType Directory -Path $temp | Out-Null
+          if ((Resolve-Path -LiteralPath $temp).Path.Length -gt 54) { throw 'Runner temporary path is too long for Setup.' }
+          $env:TEMP = $env:TMP = $env:TMPDIR = $temp
+          $inputs = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-inputs'
+          $zip = Join-Path $inputs 'canonical-installers.zip'
+          $fork = Join-Path $inputs 'runtime/openclaw-2026.11.13.tgz'
+          $cache = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-runtime-cache'
+          $root = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-install'
+          python -B validation/l135/prepare.py $zip --combined-fork $fork
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B validation/l135/artifact_inputs.py warm $zip $cache --install-root $root
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the installed GPT-Live broker with owned Chromium peers
+        id: broker
+        working-directory: openclaw/ui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lookup = @'
+          const path = require('node:path');
+          const { createRequire } = require('node:module');
+          const playwright = require.resolve('playwright/package.json');
+          console.log(path.join(path.dirname(createRequire(playwright).resolve('playwright-core/package.json')), 'index.mjs'));
+          '@
+          $entry = node -e $lookup
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $chrome = Join-Path $env:PLAYWRIGHT_BROWSERS_PATH 'chromium-1248/chrome-win64/chrome.exe'
+          $release = Join-Path $env:RUNNER_TEMP 'cc-gpt-live-install/releases/2.0.3'
+          & ../../distribution/validation/gpt-live-broker/run-hosted.ps1 -Release $release -PlaywrightEntry $entry -Chrome $chrome -JobMonitor '../../distribution/validation/monitor_windows_build.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && steps.broker.outputs.gpt_live_receipts != '' }}
+        with:
+          name: chainchat-61e1e2f-windows-gpt-live-broker-component-receipts
+          path: ${{ steps.broker.outputs.gpt_live_receipts }}
+          if-no-files-found: error
+          retention-days: 7
