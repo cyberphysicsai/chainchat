@@ -53,11 +53,14 @@ const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-w
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
 const watchedRuntimeModules = new Map([
-  ["attempt-DdvJUQYd.mjs", "embedded-attempt"],
-  ["chainchat-desktop-policy-DvL248v8.mjs", "desktop-policy"],
-  ["builtin-openclaw-CiMRXfJO.mjs", "builtin-harness"],
-  ["embedded-agent-CFcM_-x1.mjs", "embedded-agent"],
-  ["selection-CurCVqWq.mjs", "harness-selection"],
+  ["attempt-CHIWiz0B.mjs", "embedded-attempt"],
+  ["chainchat-desktop-policy-CCp7bK4v.mjs", "desktop-policy"],
+  ["builtin-openclaw-B8cONehH.mjs", "builtin-harness"],
+  ["builtin-openclaw-D3a2llGz.mjs", "builtin-harness"],
+  ["embedded-agent-ByWL5Fro.mjs", "embedded-agent"],
+  ["embedded-agent-hRHkuIDZ.mjs", "embedded-agent"],
+  ["selection-Cc-bmD21.mjs", "harness-selection"],
+  ["selection-Cf5OW3kV.mjs", "harness-selection"],
 ]);
 const loadedRuntimeModules = new Set();
 if (gatewayMain) registerHooks({
@@ -112,8 +115,11 @@ if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
       canonicalRoot: Boolean(actualPlugin && path.isAbsolute(actualPlugin) && path.relative(expectedPlugin, actualPlugin) === ""),
     };
     const stack = (new Error().stack ?? "").replaceAll("\\", "/");
-    const callers = ["attempt-DdvJUQYd", "runtime-plugins-CVoDCwMd", "prepared-model-runtime.facts-BYu9i4nc",
-      "agent-session-loop", "agent-harness", "openai-completions", "undici"].filter((kind) => stack.includes(kind));
+    const callers = [
+      "attempt-CHIWiz0B", "runtime-plugins-CRlL_bNm", "runtime-plugins-bughfPe7",
+      "prepared-model-runtime.facts-CBWUiDY_", "prepared-model-runtime.facts-LhVL3lY0", "agent-session-loop",
+      "agent-harness", "openai-completions", "undici",
+    ].filter((kind) => stack.includes(kind));
     process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective, desktopEnv, callers }) + "\n");
   } catch {
     // Diagnostic inspection must not change how the packaged runtime serves the model call.

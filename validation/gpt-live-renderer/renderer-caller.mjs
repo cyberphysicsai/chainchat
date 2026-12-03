@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { peerProgram, onlyLoopbackIce } from "../gpt-live-webrtc/media-loopback.mjs";
+
+const offerPath = "/plugins/openai/realtime/calls";
+const expectedEntry = "assets/index-C059lzSE.js";
+const expectedEntryHash = "adb5cf16af7c96b6c34ab8d78211cb64b234170c648729cf6a36986584212fca";
+const trackedMethods = new Set([
+  "talk.catalog", "talk.config", "talk.client.create", "talk.client.steer", "talk.client.close",
+  "talk.session.create", "talk.session.appendAudio", "chat.send", "agent",
+]);
+
+function hash(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+async function until(read, label, timeout = 24_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await read();
+    if (result) return result;
+    await delay(80);
+  }
+  throw new Error("Timed out at " + label);
+}
+
+// Read the original renderer before launch. The browser runs these exact files from the actual Gateway.
+async function attestRenderer(release, manifest, origin) {
+  const installedUi = path.join(release, "control-ui");
+  assert.equal(await fs.realpath(installedUi), installedUi);
+  const indexFile = path.join(installedUi, "index.html");
+  assert.equal(await fs.realpath(indexFile), indexFile);
+  const index = await fs.readFile(indexFile);
+  assert.equal(hash(index), manifest.files["control-ui/index.html"]);
+  const entry = /<script[^>]+src="\.*\/(assets\/[^"/]+\.js)"/u.exec(index.toString("utf8"))?.[1];
+  assert.equal(entry, expectedEntry);
+  const entryFile = path.join(installedUi, entry);
+  assert.equal(await fs.realpath(entryFile), entryFile);
+  const bytes = await fs.readFile(entryFile);
+  assert.equal(hash(bytes), expectedEntryHash);
+  assert.equal(manifest.files["control-ui/" + entry], expectedEntryHash);
+  const served = await fetch(origin + "/" + entry, { redirect: "error", signal: AbortSignal.timeout(4_000) });
+  assert.equal(served.status, 200);
+  assert.equal(hash(Buffer.from(await served.arrayBuffer())), hash(bytes));
+  return { entryUrl: origin + "/" + entry, entryHash: hash(bytes) };
+}
+
+export async function prepareStockRenderer({
+  playwright, chromium, gatewayOrigin, peerOrigin, gatewayToken, owner, session, seedTranscript, voiceModel, release, manifest,
+}) {
+  const render = await attestRenderer(release, manifest, gatewayOrigin);
+  const { chromium: engine } = await import(pathToFileURL(playwright).href);
+  const browserEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    /^(?:SystemRoot|WINDIR|COMSPEC|PATH|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|CI)$/iu.test(name)));
+  const browser = await engine.launch({ executablePath: chromium, headless: true, env: browserEnv, args: [
+    "--disable-background-networking", "--disable-component-update", "--disable-quic",
+    "--proxy-server=" + peerOrigin, "--no-first-run",
+    "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns", "--allow-loopback-in-peer-connection",
+    "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
+  ] });
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US", viewport: { width: 1440, height: 900 } });
+    let blocked = 0;
+    const endpoint = gatewayOrigin.replace(/^http/u, "ws");
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const allowed = (url.origin === gatewayOrigin &&
+        (request.method() === "GET" || (request.method() === "POST" && url.pathname === offerPath && !url.search))) ||
+        (url.origin === peerOrigin && request.method() === "GET" && ["/fixture-voice-peer", "/favicon.ico"].includes(url.pathname));
+      if (allowed) await route.continue();
+      else { blocked++; await route.abort(); }
+    });
+    await context.routeWebSocket((url) => url.origin !== endpoint, (socket) => {
+      blocked++;
+      return socket.close();
+    });
+    await Promise.all([
+      context.grantPermissions(["microphone"], { origin: gatewayOrigin }),
+      context.grantPermissions(["microphone"], { origin: peerOrigin }),
+    ]);
+    await context.addInitScript((expectedOrigin) => {
+      if (location.origin !== expectedOrigin) return;
+      const capture = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
+      if (!capture || !window.RTCPeerConnection) return;
+      const facts = window.ownedRendererMedia = { peers: [], tracks: [], trustedGestures: [] };
+      window.RTCPeerConnection = class extends window.RTCPeerConnection {
+        constructor(...args) {
+          super(...args);
+          facts.peers.push(this);
+        }
+      };
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        const stream = await capture(constraints);
+        facts.tracks.push(...stream.getAudioTracks());
+        return stream;
+      };
+      document.addEventListener("click", (event) => {
+        const name = event.target.closest?.("button")?.getAttribute("aria-label");
+        if (event.isTrusted && ["Start voice input", "Tap to talk", "Stop voice input"].includes(name)) {
+          facts.trustedGestures.push(name);
+        }
+      }, { capture: true });
+    }, gatewayOrigin);
+
+    const callee = await context.newPage();
+    const calleeDocument = await callee.goto(peerOrigin + "/fixture-voice-peer");
+    assert.equal(calleeDocument?.status(), 200);
+    assert.equal(await callee.evaluate(peerProgram, peerOrigin), true);
+    await callee.evaluate(() => {
+      window.ownedProviderData = { channel: undefined, messageCount: 0 };
+      window.fixturePeer.addEventListener("datachannel", ({ channel }) => {
+        const owned = window.ownedProviderData;
+        if (owned.channel || channel.label !== "oai-events") throw new Error("Unexpected provider data channel");
+        owned.channel = channel;
+        channel.addEventListener("message", () => {
+          if (++owned.messageCount > 40) channel.close();
+        });
+      });
+    });
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    let pageErrors = 0;
+    let servedExactRenderer = false;
+    let signedBrowser;
+    let offerRequest;
+    let offerCount = 0;
+    const calls = [];
+    page.on("pageerror", () => { pageErrors++; });
+    page.on("response", (response) => {
+      if (response.ok() && response.url() === render.entryUrl) {
+        void response.body().then((bytes) => { servedExactRenderer ||= hash(bytes) === render.entryHash; }, () => undefined);
+      }
+      if (response.url() !== gatewayOrigin + offerPath || response.request().method() !== "POST") return;
+      offerCount++;
+      if (response.status() !== 200 || offerRequest) return;
+      const request = response.request();
+      const sdp = request.postData();
+      void request.headerValue("authorization").then((authorization) => {
+        if (typeof sdp === "string" && authorization?.startsWith("Bearer ")) offerRequest = { sdp, authorization };
+      }, () => undefined);
+    });
+    page.on("websocket", (socket) => {
+      const awaiting = new Map();
+      const parse = (payload) => { try { return JSON.parse(String(payload)); } catch { return null; } };
+      socket.on("framesent", ({ payload }) => {
+        const frame = parse(payload);
+        if (frame?.type !== "req") return;
+        if (frame.method === "connect" && new URL(socket.url()).origin === endpoint) {
+          const input = frame.params;
+          const id = input?.device?.id;
+          const admitted = input?.client?.id === "openclaw-control-ui" && input.client.mode === "webchat" &&
+            typeof id === "string" && /^[a-f0-9]{64}$/u.test(id) && typeof input.device.signature === "string" &&
+            input.device.signature.length > 0;
+          awaiting.set(frame.id, { method: frame.method, admitted, id, tokenMatches: input?.auth?.token === gatewayToken });
+        } else if (trackedMethods.has(frame.method) && awaiting.size < 80) {
+          awaiting.set(frame.id, { method: frame.method, params: frame.params });
+        }
+      });
+      socket.on("framereceived", ({ payload }) => {
+        const frame = parse(payload);
+        if (frame?.type !== "res") return;
+        const call = awaiting.get(frame.id);
+        if (!call) return;
+        awaiting.delete(frame.id);
+        if (call.method === "connect") {
+          if (frame.ok && call.admitted && call.tokenMatches && frame.payload?.type === "hello-ok" &&
+              frame.payload.auth?.role === "operator" && frame.payload.auth.scopes?.includes("operator.read") &&
+              typeof frame.payload.auth.deviceToken === "string" && frame.payload.auth.deviceToken.length > 0) {
+            signedBrowser = call.id;
+          }
+          return;
+        }
+        if (calls.length < 160) calls.push({ ...call, ok: frame.ok, result: frame.payload });
+      });
+    });
+
+    const initialDevices = await owner("device.pair.list", {});
+    const browserEntry = new URL("/", gatewayOrigin);
+    browserEntry.hash = new URLSearchParams({ token: gatewayToken }).toString();
+    await page.goto(browserEntry.href);
+    await until(() => signedBrowser && servedExactRenderer, "signed installed browser bootstrap");
+    await page.waitForFunction(() => !new URLSearchParams(location.hash.slice(1)).has("token"));
+    const { paired, pending } = await owner("device.pair.list", {});
+    assert.deepEqual(pending, []);
+    assert.ok(!initialDevices.paired.some(({ deviceId }) => deviceId === signedBrowser));
+    const admitted = paired.find(({ deviceId }) => deviceId === signedBrowser);
+    assert.ok(admitted?.connected && admitted.clientId === "openclaw-control-ui" && admitted.clientMode === "webchat");
+    assert.match(session.key, /^agent:[a-z0-9-]+:dashboard:[a-z0-9-]+$/u);
+    const sidebarLink = page.locator(".sidebar-session-content")
+      .locator('[data-session-key="' + session.key + '"] .sidebar-recent-session__link');
+    const target = new URL(await sidebarLink.getAttribute("href"), gatewayOrigin);
+    assert.equal(target.origin, gatewayOrigin);
+    assert.ok(target.pathname.startsWith("/chat/"));
+    await sidebarLink.click();
+    await page.locator(".chat-thread-inner:visible").getByText(seedTranscript, { exact: true }).waitFor();
+
+    const waitCall = (method, matches = () => true) =>
+      until(() => calls.find((call) => call.method === method && call.ok && matches(call)), method);
+    const started = page.getByRole("button", { name: "Start voice input", exact: true });
+    const stopped = page.getByRole("button", { name: "Stop voice input", exact: true });
+    let voiceSessionId;
+    return {
+      async answer(sdp) {
+        const lines = sdp.split(/\r?\n/u);
+        const media = lines.filter((line) => line.startsWith("m="));
+        assert.equal(media.length, 2);
+        assert.match(media[0], /^m=audio /u);
+        assert.match(media[1], /^m=application .*webrtc-datachannel$/u);
+        for (const candidate of lines.filter((line) => line.startsWith("a=candidate:"))) {
+          assert.match(candidate, / (?:127\.0\.0\.1|::1) \d+ typ host(?: |$)/u);
+        }
+        for (const address of lines.filter((line) => /^c=|^a=rtcp:\d+\s/u.test(line))) {
+          assert.match(address.replace(/^c=/u, " "), / IN IP[46] (?:127\.0\.0\.1|::1|0\.0\.0\.0|::)$/u);
+        }
+        const answer = await callee.evaluate(async (offer) => {
+          const peer = window.fixturePeer;
+          await peer.setRemoteDescription({ type: "offer", sdp: offer });
+          await peer.setLocalDescription(await peer.createAnswer());
+          await window.fixtureAudio.resume();
+          return window.fixtureGather();
+        }, sdp);
+        onlyLoopbackIce(answer);
+        assert.match(answer, /^m=application [1-9]\d* .*webrtc-datachannel$/mu);
+        return answer;
+      },
+      async start() {
+        await started.waitFor();
+        await started.hover();
+        await waitCall("talk.catalog", ({ result }) => result?.realtime?.ready &&
+          result.realtime.activeProvider === "openai");
+        await page.keyboard.press("Escape");
+        await started.click();
+        const tap = page.getByRole("button", { name: "Tap to talk", exact: true });
+        if (await tap.isVisible() && await tap.isEnabled()) await tap.click();
+        const admittedVoice = await waitCall("talk.client.create", ({ params }) => params.sessionKey === session.key);
+        const { params, result } = admittedVoice;
+        assert.ok(params.capabilities?.includes("voice-transcript") && params.capabilities.includes("voice-selection"));
+        assert.ok(!params.capabilities.includes("gateway-control-v1"));
+        assert.equal(result.transport, "webrtc");
+        assert.equal(result.provider, "openai");
+        assert.equal(result.model, voiceModel);
+        assert.equal(result.offerUrl, offerPath);
+        assert.equal(result.clientControl, undefined);
+        assert.ok(result.voiceSessionId && result.clientSecret);
+        voiceSessionId = result.voiceSessionId;
+        await stopped.waitFor();
+        await until(() => callee.evaluate(() => window.ownedProviderData.channel?.readyState === "open"), "actual oai-events data channel");
+        assert.equal(offerCount, 1);
+        const browserOffer = await until(() => offerRequest, "original native offer receipt");
+        assert.equal(browserOffer.authorization, "Bearer " + result.clientSecret);
+        const replay = await page.evaluate(async ({ sdp, authorization, offerPath }) => {
+          const response = await fetch(offerPath, { method: "POST", redirect: "error", body: sdp,
+            headers: { "content-type": "application/sdp", authorization }, signal: AbortSignal.timeout(12_000) });
+          await response.body?.cancel();
+          return response.status;
+        }, { ...browserOffer, offerPath });
+        assert.equal(replay, 401);
+        assert.equal(offerCount, 2);
+        offerRequest = undefined;
+        await until(() => verifySelectedLoopbackAudio(page, callee), "literal loopback RTP in both directions");
+      },
+      async steer(text) {
+        await callee.evaluate((value) => {
+          const id = "owned-control-response";
+          const channel = window.ownedProviderData.channel;
+          if (channel?.readyState !== "open") throw new Error("The owned data channel is unavailable");
+          channel.send(JSON.stringify({ type: "response.created", response: { id, status: "in_progress" } }));
+          channel.send(JSON.stringify({ type: "response.done", response: { id, status: "completed", output: [
+            { id: "owned-control-item", type: "function_call", status: "completed", call_id: "owned-control-call",
+              name: "openclaw_agent_control", arguments: JSON.stringify({ text: value, mode: "steer" }) },
+          ] } }));
+        }, text);
+        return (await waitCall("talk.client.steer", ({ params }) => params.sessionKey === session.key &&
+          params.mode === "steer" && params.text === text)).result;
+      },
+      async stop() {
+        await stopped.click();
+        await waitCall("talk.client.close", ({ params }) => params.sessionKey === session.key && params.voiceSessionId === voiceSessionId);
+        await page.waitForFunction(() => {
+          const facts = window.ownedRendererMedia;
+          return facts?.tracks.length > 0 && facts.tracks.every((track) => track.readyState === "ended") &&
+            facts.peers.length === 1 && facts.peers[0].connectionState === "closed" &&
+            facts.trustedGestures.includes("Start voice input") && facts.trustedGestures.includes("Stop voice input");
+        });
+        assert.ok(!calls.some(({ method }) => ["talk.session.create", "talk.session.appendAudio", "chat.send", "agent"].includes(method)));
+        assert.equal(blocked + pageErrors, 0);
+      },
+      close: () => browser.close(),
+    };
+  } catch {
+    await browser.close();
+    throw new Error("Installed browser renderer did not establish guarded state");
+  }
+}
+
+async function verifySelectedLoopbackAudio(page, callee) {
+  const received = await Promise.all([page, callee].map((target) => target.evaluate(() => {
+    const peer = window.ownedRendererMedia?.peers[0] ?? window.fixturePeer;
+    if (!peer) return false;
+    return peer.getStats().then((stats) => {
+      const rows = [...stats.values()];
+      const transport = rows.find((row) => row.type === "transport" && row.selectedCandidatePairId);
+      const pair = stats.get(transport?.selectedCandidatePairId);
+      const owned = (candidate) => ["host", "prflx"].includes(candidate?.candidateType) &&
+        ["127.0.0.1", "::1"].includes(candidate?.address);
+      return owned(stats.get(pair?.localCandidateId)) && owned(stats.get(pair?.remoteCandidateId)) &&
+        rows.some((row) => row.type === "inbound-rtp" && row.kind === "audio" && row.packetsReceived > 0);
+    });
+  })));
+  return received.every(Boolean);
+}
