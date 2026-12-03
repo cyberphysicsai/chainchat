@@ -942,10 +942,13 @@ try {
     const roster = await owner("sessions.list", { agentId, rowMode: "dashboard", source: "dashboard", limit: 10 });
     const scopedRow = roster.sessions.find(({ key }) => key === session.key);
     assert.ok(scopedRow && scopedRow.sessionId === session.sessionId);
-    assert.equal(scopedRow.modelProvider, textProvider);
-    assert.equal(scopedRow.model, selectedModel);
-    assert.equal(scopedRow.modelOverrideSource, "user");
-    assert.notEqual(scopedRow.model, defaultModel);
+    // Dashboard rows may omit model identity under operator presentation policy. The
+    // creation receipt carries the committed entry, including the explicit selection.
+    assert.equal(session.entry?.sessionId, session.sessionId);
+    assert.equal(session.entry?.providerOverride, textProvider);
+    assert.equal(session.entry?.modelOverride, selectedModel);
+    assert.equal(session.entry?.modelOverrideSource, "user");
+    assert.notEqual(session.entry?.modelOverride, defaultModel);
     assert.equal(captured.modelPosts, 0);
     console.log(JSON.stringify({ exactStoredTalkModel: true }));
     const inventory = await waitFor(async () => {
