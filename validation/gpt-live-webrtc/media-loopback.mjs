@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 export function onlyLoopbackIce(description) {
   const lines = description.split(/\r?\n/u);
   const candidates = lines.filter((line) => line.startsWith("a=candidate:"));

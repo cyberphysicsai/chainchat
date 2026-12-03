@@ -884,7 +884,9 @@ try {
   mediaPeers = await launchMediaPeers({ playwright, chromium, gatewayOrigin,
     peerOrigin: "http://127.0.0.1:" + peerPort });
   liveProvider.bindPeer(mediaPeers.answer);
+  progress("owned-media-peers-mounted");
   await mediaPeers.connect(voice);
+  progress("native-webrtc-offer-answered-and-replay-refused");
   await waitFor(mediaPeers.inboundLoops, "owned audio packets in both directions", 15_000);
   assert.equal(liveProvider.facts.create, 1);
   assert.equal(liveProvider.facts.attach, 1);
