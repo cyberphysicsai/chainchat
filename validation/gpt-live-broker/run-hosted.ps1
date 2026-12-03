@@ -123,12 +123,16 @@ try {
     $records = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{"exactPackagedGptLiveBroker":' })
     if ($records.Count -ne 1) { throw 'The component did not produce one successful receipt.' }
     $receipt = $records[0] | ConvertFrom-Json
+    $deniedByProxy = $receipt.proxyDenials.startup.connect + $receipt.proxyDenials.startup.absoluteTarget +
+        $receipt.proxyDenials.active.connect + $receipt.proxyDenials.active.absoluteTarget
     if ($receipt.exactPackagedGptLiveBroker -ne $true -or $receipt.nativeControlBound -ne $true -or
         $receipt.scope -ne 'provider-component-no-gateway' -or $receipt.externalService -ne $false -or
         $receipt.actualBrowserLoopbackAudio -ne $true -or $receipt.offerCredentialReplayDenied -ne $true -or
         $receipt.replacementAbortedFirst -ne $true -or $receipt.oldResultSuppressed -ne $true -or
         $receipt.latestResultAppendedOnce -ne $true -or $receipt.stockCloseReleasedAllReservations -ne $true -or
-        $receipt.transportGuardDenials -ne 0 -or $receipt.sidebandSyntheticCalls -ne 2) {
+        $receipt.exactLoopbackSelectedIcePairs -ne $true -or $receipt.readyFakeMediaPeers -ne 2 -or
+        $receipt.unexpectedDocumentRequests -ne 0 -or $receipt.brokerTransportDenials -ne 0 -or
+        $receipt.transportGuardDenials -ne $deniedByProxy -or $receipt.sidebandSyntheticCalls -ne 2) {
         throw 'The component receipt did not prove the admitted workflow.'
     }
     Assert-Hash $pointer $pointerHash
