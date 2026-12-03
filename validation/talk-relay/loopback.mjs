@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
@@ -11,8 +15,29 @@ const ports = raw.split(",").map(Number);
 assert.ok(ports.every((port) => port >= 1024 && port <= 65535) && ports[0] !== ports[1]);
 
 const boundaryPrefix = "CC_TALK_STARTUP_BOUNDARY ";
-const gatewayMain = isMainThread && /(?:^|[\\/])openclaw\.mjs$/iu.test(process.argv[1] ?? "") &&
+const scratch = realpathSync(process.env.CC_TALK_FIXTURE_SCRATCH);
+assert.match(path.basename(scratch), /^cc-talk-delegation-[0-9a-f]{32}$/u);
+const broker = realpathSync(process.env.CC_TALK_FIXTURE_BROKER_ENTRY);
+const runtime = path.resolve(broker, "..", "..", "..", "..");
+assert.equal(broker, path.join(runtime, "dist", "process", "spawn-broker", "worker.js"));
+const nonce = process.env.CC_TALK_FIXTURE_BROKER_NONCE;
+assert.match(nonce, /^[0-9a-f]{32}$/u);
+const entry = process.argv[1] ? path.resolve(process.argv[1]).toLowerCase() : "";
+const isGateway = entry === path.join(runtime, "openclaw.mjs").toLowerCase() &&
   process.argv[2] === "gateway" && process.argv[3] === "run";
+const isBroker = entry === broker.toLowerCase();
+const gatewayMain = isMainThread && isGateway;
+const clientName = "resource-client-DY7p-12y.mjs";
+const lifecycleName = "worker-native-lifecycle-BGULPPz3.mjs";
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+for (const [file, expected] of [
+  [broker, "03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c"],
+  [path.join(runtime, "dist", clientName), "9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36"],
+  [path.join(runtime, "dist", lifecycleName), "a474aab7e0e120a41ee3ce650fcf19960437ef4520e39d7d3fbc583f0a11c03b"],
+]) {
+  assert.equal(realpathSync(file), file);
+  assert.equal(digest(readFileSync(file)), expected, "Stock broker member changed");
+}
 const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-worker";
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
@@ -33,7 +58,7 @@ function callerKinds() {
 }
 
 function reportBoundary(category, { shape = "none", host, port, dnsApi } = {}) {
-  if (seenCategories.has(category) || seenCategories.size >= 9) return;
+  if (seenCategories.has(category) || seenCategories.size >= 14) return;
   seenCategories.add(category);
   const hostClass = host === "127.0.0.1" ? "fixture-ipv4"
     : host === "::1" || host === "localhost" ? "other-loopback"
@@ -47,18 +72,112 @@ function reportBoundary(category, { shape = "none", host, port, dnsApi } = {}) {
 
 if (gatewayMain) reportBoundary("preload-ready");
 
+const ownerFile = (hash) => path.join(scratch, "talk-broker-" + hash + ".owner");
+let startingEndpoint;
+let connected = false;
+
+function brokerFrames() {
+  const frames = [];
+  for (const line of (new Error().stack ?? "").split("\n")) {
+    const match = /(file:\/\/\/[^()\r\n]+):(\d{1,7}):(\d{1,7})\)?$/u.exec(line);
+    if (!match) continue;
+    let file;
+    try { file = fileURLToPath(match[1]); } catch { continue; }
+    if (file.startsWith(path.join(runtime, "dist") + path.sep)) {
+      frames.push([file, Number(match[2]), Number(match[3])]);
+      if (frames.length === 3) break;
+    }
+  }
+  return frames;
+}
+
+function isStockStartupRetry(hash) {
+  const [start, attach, owner] = brokerFrames();
+  const isFrame = (frame, name, line, column) =>
+    frame?.[0] === path.join(runtime, "dist", name) && frame[1] === line && frame[2] === column;
+  if (!isGateway || !isFrame(start, clientName, 5, 1472)) return false;
+  if (startingEndpoint !== undefined) return hash === startingEndpoint;
+  if (!isFrame(attach, clientName, 5, 2250) || !isFrame(owner, lifecycleName, 11, 5539)) return false;
+  startingEndpoint = hash;
+  reportBoundary("owned-broker-wait");
+  return true;
+}
+
+function refuse(category) {
+  reportBoundary(category);
+  throw new Error("The Talk fixture rejected an unowned boundary operation");
+}
+
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+  const input = args[0];
+  const endpoint = typeof input === "object" ? input?.path : input;
+  if (typeof endpoint === "string" && stockPipe.test(endpoint)) {
+    if (!isBroker) return refuse("denied-broker-listener");
+    const hash = digest(endpoint);
+    const registration = ownerFile(hash);
+    const record = JSON.stringify({ nonce, hash, pid: process.pid });
+    this.prependOnceListener("listening", () => {
+      writeFileSync(registration, record, { flag: "wx", mode: 0o600 });
+      this.once("close", () => {
+        try {
+          if (readFileSync(registration, "utf8") === record) unlinkSync(registration);
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+      });
+    });
+  } else {
+    const port = typeof input === "object" ? input?.port : input;
+    const host = typeof input === "object" ? input?.host : args[1];
+    if (!isGateway || Number(port) !== ports[1] || !["127.0.0.1", "::1"].includes(host)) {
+      return refuse("denied-unowned-listener");
+    }
+  }
+  return Reflect.apply(listen, this, args);
+};
+
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function restrictedConnect(...incoming) {
   const args = Array.isArray(incoming[0]) ? incoming[0] : incoming;
   const [first, second] = args;
   const options = typeof first === "number" ? { port: first, host: second } : first;
+  const endpoint = typeof first === "string" ? first : options?.path;
+  if (typeof endpoint === "string" && stockPipe.test(endpoint)) {
+    if (!isGateway) return refuse("denied-broker-client");
+    const hash = digest(endpoint);
+    const registration = ownerFile(hash);
+    let record;
+    try {
+      const stat = lstatSync(registration);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256 || realpathSync(registration) !== registration) {
+        return refuse("denied-broker-registration");
+      }
+      record = JSON.parse(readFileSync(registration, "utf8"));
+    } catch (error) {
+      if (error.code !== "ENOENT") return refuse("denied-broker-registration");
+      if (!isStockStartupRetry(hash)) return refuse("denied-broker-unregistered");
+      // Stock startup retries without touching the endpoint until its owner binds.
+      process.nextTick(() => this.destroy(Object.assign(new Error("Owned broker is still starting"), { code: "ENOENT" })));
+      return this;
+    }
+    if (record?.nonce !== nonce || record.hash !== hash || !Number.isSafeInteger(record.pid) || record.pid <= 0 ||
+        (startingEndpoint !== undefined && startingEndpoint !== hash)) {
+      return refuse("denied-broker-registration");
+    }
+    if (!connected) this.once("connect", () => {
+      if (connected) return;
+      connected = true;
+      reportBoundary("owned-broker-connected");
+    });
+    return Reflect.apply(connect, this, incoming);
+  }
   if (
-    !options || typeof options !== "object" || options.path ||
+    !options || typeof options !== "object" || options.path !== undefined || options.socketPath !== undefined ||
     options.host !== "127.0.0.1" || !ports.includes(Number(options.port))
   ) {
-    const endpoint = typeof first === "string" ? first : options?.path;
     const pipe = typeof endpoint === "string" && /^\\\\\.\\pipe\\/u.test(endpoint);
-    const category = pipe ? stockPipe.test(endpoint) ? "denied-stock-pipe-shape" : "denied-other-pipe"
+    const category = pipe ? "denied-other-pipe"
       : typeof options?.host === "string" ? "denied-tcp" : "denied-unknown-socket";
     reportBoundary(category, {
       shape: Array.isArray(incoming[0]) ? "normalized"

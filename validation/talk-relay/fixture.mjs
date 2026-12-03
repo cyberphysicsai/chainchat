@@ -43,12 +43,28 @@ for (const [name, digest] of Object.entries(pins)) {
 }
 assert.equal((await fs.realpath(process.execPath)).toLowerCase(), path.join(release, "node", "node.exe").toLowerCase());
 const runtime = path.join(release, "node_modules", "openclaw");
+const broker = path.join(runtime, "dist", "process", "spawn-broker", "worker.js");
+const pluginRoot = path.join(release, "chainchat");
+const pythonPath = path.join(release, "python", "python.exe");
 const manifest = JSON.parse(await fs.readFile(path.join(release, "release-manifest.json"), "utf8"));
 const build = JSON.parse(await fs.readFile(path.join(runtime, "dist", "build-info.json"), "utf8"));
 assert.equal(manifest.version, "2.0.2");
 assert.equal(manifest.source, "5e770ac7461276369d7e21d907409c60f3382202");
 assert.equal(build.commit, manifest.source);
 assert.equal(build.version, "2026.11.13");
+for (const name of ["chainchat/openclaw.plugin.json", "chainchat/package.json", "chainchat/skill/provenance.json"]) {
+  const file = path.join(release, name);
+  assert.equal(await fs.realpath(file), file);
+  assert.match(manifest.files[name] ?? "", /^[a-f0-9]{64}$/u);
+  assert.equal(await hashFile(file), manifest.files[name]);
+}
+const declaration = JSON.parse(await fs.readFile(path.join(pluginRoot, "openclaw.plugin.json"), "utf8"));
+const extension = JSON.parse(await fs.readFile(path.join(pluginRoot, "package.json"), "utf8"));
+assert.equal(declaration.id, "chainchat");
+assert.equal(declaration.activation?.onStartup, true);
+assert.equal(declaration.enabledByDefault, true);
+assert.deepEqual(extension.openclaw?.extensions, ["./index.js"]);
+console.log(JSON.stringify({ stockTalkPluginDeclarationVerified: true }));
 const { WebSocketServer } = createRequire(path.join(runtime, "package.json"))("ws");
 
 const gatewayToken = randomUUID();
@@ -89,7 +105,9 @@ const boundaryRecords = [];
 const gatewayCategories = new Set();
 const readinessObserved = { socketError: false, nonReadyHttp: false };
 const allowedBoundary = {
-  category: ["preload-ready", "literal-loopback-lookup", "denied-stock-pipe-shape", "denied-other-pipe", "denied-tcp",
+  category: ["preload-ready", "literal-loopback-lookup", "owned-broker-wait", "owned-broker-connected",
+    "denied-broker-listener", "denied-unowned-listener", "denied-broker-client", "denied-broker-registration",
+    "denied-broker-unregistered", "denied-other-pipe", "denied-tcp",
     "denied-unknown-socket", "denied-dns", "denied-datagram"],
   role: ["gateway-main", "node-main", "node-worker"],
   shape: ["none", "normalized", "options", "positional"],
@@ -103,7 +121,7 @@ function collectStartupLine(line) {
   if (line.length > 2048) return;
   const prefix = "CC_TALK_STARTUP_BOUNDARY ";
   if (line.startsWith(prefix)) {
-    if (boundaryRecords.length >= 12) return;
+    if (boundaryRecords.length >= 16) return;
     let parsed;
     try { parsed = JSON.parse(line.slice(prefix.length)); } catch { return; }
     if (!parsed || typeof parsed !== "object") return;
@@ -126,6 +144,10 @@ function collectStartupLine(line) {
     ["gateway-bind-error", /EADDRINUSE|listen EACCES|failed to bind/iu],
     ["gateway-memory-error", /heap out of memory|allocation failed/iu],
     ["gateway-plugin-load-error", /failed to load plugin|plugin file .*could not be loaded/iu],
+    ["chainchat-entry-unavailable", /chainchat.*(?:not found|unavailable)|configured plugin load path .*chainchat/iu],
+    ["chainchat-import-error", /chainchat.*(?:ERR_MODULE_NOT_FOUND|failed to load|cannot find package|import failed)|(?:failed to load|import failed).*chainchat/iu],
+    ["chainchat-plugin-ownership-warning", /chainchat.*(?:owner mismatch|untrusted|permission denied|world-writable|blocked suspicious)/iu],
+    ["chainchat-disabled", /chainchat.*(?:disabled|not in allowlist|not selected)/iu],
     ["node-preload-error", /ERR_INVALID_URL|ERR_MODULE_NOT_FOUND|bad option|not allowed in NODE_OPTIONS/iu],
   ];
   for (const [category, pattern] of patterns) if (pattern.test(line)) gatewayCategories.add(category);
@@ -373,12 +395,18 @@ try {
   await new Promise((resolve, reject) => claimant.close((error) => error ? reject(error) : resolve()));
   const gatewayOrigin = "http://127.0.0.1:" + gatewayPort;
   const endpoint = "ws://127.0.0.1:" + gatewayPort;
-  process.env.CC_TALK_FIXTURE_PORTS = peerPort + "," + gatewayPort;
+  const guarded = {
+    CC_TALK_FIXTURE_PORTS: peerPort + "," + gatewayPort,
+    CC_TALK_FIXTURE_SCRATCH: scratch,
+    CC_TALK_FIXTURE_BROKER_ENTRY: broker,
+    CC_TALK_FIXTURE_BROKER_NONCE: randomUUID().replaceAll("-", ""),
+  };
+  Object.assign(process.env, guarded);
   await import("./loopback.mjs");
   const providerRef = (model) => textProvider + "/" + model;
   const fixtureConfig = {
     gateway: { mode: "local", bind: "loopback", port: gatewayPort, auth: { mode: "token", token: gatewayToken }, controlUi: { enabled: false } },
-    logging: { consoleLevel: "error", level: "silent" },
+    logging: { consoleLevel: "warn", level: "silent" },
     discovery: { mdns: { mode: "off" } },
     update: { checkOnStart: false },
     telemetry: { enabled: false },
@@ -392,9 +420,10 @@ try {
       exec: { security: "deny", ask: "always" }, fs: { workspaceOnly: true }, codeMode: false,
     },
     plugins: {
-      allow: ["chainchat", "openai"], slots: { memory: "none" }, load: { paths: [path.join(release, "chainchat")] },
+      enabled: true, allow: ["chainchat", "openai"], slots: { memory: "none" },
+      load: { paths: ["${CHAINCHAT_PLUGIN_DIR}"] },
       entries: {
-        chainchat: { enabled: true, hooks: { allowPromptModification: true, allowConversationAccess: true }, config: { pythonBin: path.join(release, "python", "python.exe") } },
+        chainchat: { enabled: true, hooks: { allowPromptModification: true, allowConversationAccess: true }, config: { pythonBin: "${CHAINCHAT_PYTHON}" } },
         openai: { enabled: true },
       },
     },
@@ -423,6 +452,8 @@ try {
   ));
   const stateEnv = {
     OPENCLAW_HOME: scratch, OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
+    OPENCLAW_PROFILE: "chainchat-native", CHAINCHAT_RELEASE: manifest.version,
+    CHAINCHAT_PLUGIN_DIR: pluginRoot, CHAINCHAT_PYTHON: pythonPath,
     OPENCLAW_NO_RESPAWN: "1", OPENCLAW_SKIP_CRON: "1", OPENCLAW_SKIP_CHANNELS: "1", OPENCLAW_NO_AUTO_UPDATE: "1",
   };
   const guardUrl = new URL("./loopback.mjs", import.meta.url).href;
@@ -430,7 +461,7 @@ try {
   gateway = spawn(process.execPath, [path.join(runtime, "openclaw.mjs"), "gateway", "run"], {
     cwd: scratch,
     env: {
-      ...isolatedEnv, ...stateEnv, CC_TALK_FIXTURE_PORTS: process.env.CC_TALK_FIXTURE_PORTS,
+      ...isolatedEnv, ...stateEnv, ...guarded,
       NODE_OPTIONS: "--import=" + guardUrl,
     },
     windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
@@ -464,10 +495,15 @@ try {
   try {
     const status = await owner("chainchat.status", {});
     assert.ok(status.skill === "proof-of-interaction" && status.activation === "native");
-    assert.ok(status.release === undefined || status.release === manifest.version);
+    assert.equal(status.release, manifest.version);
     poiFacts.status = true;
   } catch (error) {
-    console.log(JSON.stringify({ talkPoiStatusRefused: readinessFailureClass(error), nativeCategories: [...gatewayCategories] }));
+    console.log(JSON.stringify({
+      talkPoiStatusRefused: readinessFailureClass(error),
+      methodUnregistered: error?.message === "unknown method: chainchat.status",
+      brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
+      nativeCategories: [...gatewayCategories],
+    }));
     throw new Error("The installed fixture did not confirm ChainChat plugin registration");
   }
   try {
@@ -475,7 +511,7 @@ try {
     assert.ok(ready.ready === true && ready.skill === "proof-of-interaction");
     assert.equal(ready.pid, gateway.pid);
     assert.equal(ready.revision, "7fb41d7087aacc23e390441458e680d63c27d15a");
-    assert.ok(ready.release === undefined || ready.release === manifest.version);
+    assert.equal(ready.release, manifest.version);
     poiFacts.readiness = true;
   } catch (error) {
     console.log(JSON.stringify({ talkPoiReadinessRefused: readinessFailureClass(error), nativeCategories: [...gatewayCategories] }));
@@ -490,7 +526,10 @@ try {
   poiFacts.talkOnlyScopeDenied = true;
   assert.equal(captured.received, 0);
   assert.equal(socketCount, 0);
-  console.log(JSON.stringify({ talkPoiPreflight: { ...poiFacts } }));
+  console.log(JSON.stringify({
+    talkPoiPreflight: { ...poiFacts },
+    brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
+  }));
 
   progress("ordinary-poi-text-control");
   const control = await owner("sessions.create", {
@@ -591,6 +630,8 @@ try {
   await waitFor(() => socket.readyState === socket.CLOSED, "the realtime socket to close");
   assert.equal(unrelatedEvents.filter(({ event }) => event === "talk.event").length, 0);
   assert.equal(captured.blockedMethod, 0);
+  assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")),
+    "The isolated runtime attempted a disallowed network boundary");
   assert.equal(captured.received, 3);
   assert.equal(captured.startedRead, 1);
   assert.deepEqual(await fs.readdir(workspace), ["note.txt"]);
