@@ -315,6 +315,14 @@ function collectStartupLine(line) {
       output[field] = parsed[field];
     }
     if (parsed.dnsApi === "lookup" || parsed.dnsApi === "resolver") output.dnsApi = parsed.dnsApi;
+    if (parsed.category === "denied-dns" && parsed.dnsProof &&
+        ["official-catalog", "openai-provider", "xai-provider", "other"].includes(parsed.dnsProof.hostFamily) &&
+        ["promises-all", "promises-other", "other"].includes(parsed.dnsProof.lookupKind)) {
+      output.dnsProof = {
+        hostFamily: parsed.dnsProof.hostFamily, lookupKind: parsed.dnsProof.lookupKind,
+        attestedCatalogChain: parsed.dnsProof.attestedCatalogChain === true,
+      };
+    }
     if (parsed.workerProof && typeof parsed.workerProof === "object") {
       output.workerProof = Object.fromEntries([
         "exactCarrier", "exactCarrierData", "exactResourceStart", "exactResourceAttach", "exactCarrierAttach",

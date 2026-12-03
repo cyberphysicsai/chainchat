@@ -10,6 +10,8 @@ const offerPath = "/plugins/openai/realtime/calls";
 const expectedIndexHash = "300abf8f402e1ac70f2f6631b651ccecab241d11e5cb24dc1739a8533f4e230f";
 const expectedEntry = "assets/index-BzOFdHQ6.js";
 const expectedEntryHash = "6d6872c44674dc1b48e64ea3be687317b7b996e0767ae40ca287f17ab81ac29a";
+const observedConnectionPath = "/assets/control-ui-connection-CP6wkzWt.js";
+const observedConnectionHash = "73d921ef7390f51b6f1ffb2f5c352e4f0475781d6fdfece58c57b692a3376f4b";
 const trackedMethods = new Set([
   "talk.catalog", "talk.config", "talk.client.create", "talk.client.steer", "talk.client.close",
   "talk.session.create", "talk.session.appendAudio", "chat.send", "agent",
@@ -64,6 +66,17 @@ export async function prepareStockRenderer({
     "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns", "--allow-loopback-in-peer-connection",
     "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
   ] });
+  const bootstrapEvidence = {
+    exactEntryLoaded: false, signedBrowserHello: false, connectionModuleRequests: 0,
+    connectionModuleStatus: null, connectionModuleMime: "unseen", connectionModuleRequestFailed: false,
+    exactConnectionModuleLoaded: false,
+    browserModuleLoadError: false, browserModuleMimeError: false,
+  };
+  const rtcEvidence = {
+    stage: "before-start", offerStatus: null, offerType: "unseen", offerFailed: false,
+    acceptedVoiceCreate: false, stopVisible: false, remoteChannelOpen: false,
+    calleeAnswer: "unseen", offerIncludedCandidates: false,
+  };
   try {
     const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US", viewport: { width: 1440, height: 900 } });
     let blocked = 0;
@@ -89,11 +102,30 @@ export async function prepareStockRenderer({
       if (location.origin !== expectedOrigin) return;
       const capture = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
       if (!capture || !window.RTCPeerConnection) return;
-      const facts = window.ownedRendererMedia = { peers: [], tracks: [], trustedGestures: [] };
+      const facts = window.ownedRendererMedia = {
+        peers: [], tracks: [], trustedGestures: [], channel: null, applyAnswer: "unseen",
+      };
       window.RTCPeerConnection = class extends window.RTCPeerConnection {
         constructor(...args) {
           super(...args);
           facts.peers.push(this);
+        }
+        createDataChannel(...args) {
+          const channel = super.createDataChannel(...args);
+          if (args[0] === "oai-events") facts.channel = channel;
+          return channel;
+        }
+        async setRemoteDescription(...args) {
+          facts.applyAnswer = "called";
+          try {
+            const result = await super.setRemoteDescription(...args);
+            facts.applyAnswer = "resolved";
+            return result;
+          } catch (error) {
+            facts.applyAnswer = ["OperationError", "InvalidStateError", "TypeError"].includes(error?.name)
+              ? error.name : "rejected";
+            throw error;
+          }
         }
       };
       navigator.mediaDevices.getUserMedia = async (constraints) => {
@@ -128,18 +160,52 @@ export async function prepareStockRenderer({
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);
     let pageErrors = 0;
+    let calleeErrors = 0;
+    callee.on("pageerror", () => { calleeErrors++; });
     let servedExactRenderer = false;
     let signedBrowser;
     let offerRequest;
     let offerCount = 0;
     const calls = [];
     page.on("pageerror", () => { pageErrors++; });
+    const isObservedConnection = (target) => target === gatewayOrigin + observedConnectionPath;
+    page.on("request", (request) => {
+      if (isObservedConnection(request.url())) bootstrapEvidence.connectionModuleRequests++;
+    });
+    page.on("requestfailed", (request) => {
+      if (isObservedConnection(request.url())) bootstrapEvidence.connectionModuleRequestFailed = true;
+      if (request.url() === gatewayOrigin + offerPath && request.method() === "POST") rtcEvidence.offerFailed = true;
+    });
+    page.on("console", (message) => {
+      if (message.type() !== "error") return;
+      const detail = message.text();
+      bootstrapEvidence.browserModuleLoadError ||= /Failed to load module script|Error loading dynamically imported module/u.test(detail);
+      bootstrapEvidence.browserModuleMimeError ||= /MIME type|MIME checking/u.test(detail);
+    });
     page.on("response", (response) => {
       if (response.ok() && response.url() === render.entryUrl) {
-        void response.body().then((bytes) => { servedExactRenderer ||= hash(bytes) === render.entryHash; }, () => undefined);
+        void response.body().then((bytes) => {
+          servedExactRenderer ||= hash(bytes) === render.entryHash;
+          bootstrapEvidence.exactEntryLoaded ||= servedExactRenderer;
+        }, () => undefined);
+      }
+      if (isObservedConnection(response.url())) {
+        const type = response.headers()["content-type"]?.split(";", 1)[0];
+        bootstrapEvidence.connectionModuleStatus = response.status();
+        bootstrapEvidence.connectionModuleMime = type === "text/html" ? "html"
+          : ["text/javascript", "application/javascript"].includes(type) ? "javascript"
+            : type ? "other" : "absent";
+        if (response.ok()) void response.body().then((bytes) => {
+          bootstrapEvidence.exactConnectionModuleLoaded ||= hash(bytes) === observedConnectionHash;
+        }, () => undefined);
       }
       if (response.url() !== gatewayOrigin + offerPath || response.request().method() !== "POST") return;
       offerCount++;
+      if (offerCount === 1) {
+        rtcEvidence.offerStatus = response.status();
+        const type = response.headers()["content-type"]?.split(";", 1)[0];
+        rtcEvidence.offerType = type === "application/sdp" ? "sdp" : type ? "other" : "absent";
+      }
       if (response.status() !== 200 || offerRequest) return;
       const request = response.request();
       const sdp = request.postData();
@@ -175,6 +241,7 @@ export async function prepareStockRenderer({
               frame.payload.auth?.role === "operator" && frame.payload.auth.scopes?.includes("operator.read") &&
               typeof frame.payload.auth.deviceToken === "string" && frame.payload.auth.deviceToken.length > 0) {
             signedBrowser = call.id;
+            bootstrapEvidence.signedBrowserHello = true;
           }
           return;
         }
@@ -187,6 +254,7 @@ export async function prepareStockRenderer({
     browserEntry.hash = new URLSearchParams({ token: gatewayToken }).toString();
     await page.goto(browserEntry.href);
     await until(() => signedBrowser && servedExactRenderer, "signed installed browser bootstrap");
+    console.log(JSON.stringify({ installedRendererBootstrap: true, ...bootstrapEvidence }));
     await page.waitForFunction(() => !new URLSearchParams(location.hash.slice(1)).has("token"));
     const { paired, pending } = await owner("device.pair.list", {});
     assert.deepEqual(pending, []);
@@ -207,19 +275,41 @@ export async function prepareStockRenderer({
     const started = page.getByRole("button", { name: "Start voice input", exact: true });
     const stopped = page.getByRole("button", { name: "Stop voice input", exact: true });
     let voiceSessionId;
+    async function logRtcEvidence() {
+      const [caller, provider] = await Promise.allSettled([page, callee].map((target) => target.evaluate(() => {
+        const media = window.ownedRendererMedia;
+        const peer = media?.peers.at(-1) ?? window.fixturePeer;
+        const dataChannel = media?.channel ?? window.ownedProviderData?.channel;
+        return {
+          state: peer?.connectionState ?? "unseen", ice: peer?.iceConnectionState ?? "unseen",
+          gathering: peer?.iceGatheringState ?? "unseen", sctp: peer?.sctp?.state ?? "unseen",
+          signaling: peer?.signalingState ?? "unseen", dataChannel: dataChannel?.readyState ?? "unseen",
+          remoteAnswer: peer?.remoteDescription?.type === "answer", localAnswer: peer?.localDescription?.type === "answer",
+          applyAnswer: media?.applyAnswer ?? "unseen",
+        };
+      })));
+      const value = (result) => result.status === "fulfilled" ? result.value : { state: "unavailable" };
+      console.log(JSON.stringify({ installedRendererRtc: true, ...rtcEvidence,
+        offerCount, stopCurrentlyVisible: await stopped.isVisible().catch(() => false),
+        blocked, pageErrors, calleeErrors, caller: value(caller), provider: value(provider) }));
+    }
     return {
       async answer(sdp) {
+        rtcEvidence.calleeAnswer = "validating-offer";
         const lines = sdp.split(/\r?\n/u);
         const media = lines.filter((line) => line.startsWith("m="));
         assert.equal(media.length, 2);
         assert.match(media[0], /^m=audio /u);
         assert.match(media[1], /^m=application .*webrtc-datachannel$/u);
-        for (const candidate of lines.filter((line) => line.startsWith("a=candidate:"))) {
+        const offerCandidates = lines.filter((line) => line.startsWith("a=candidate:"));
+        rtcEvidence.offerIncludedCandidates = offerCandidates.length > 0;
+        for (const candidate of offerCandidates) {
           assert.match(candidate, / (?:127\.0\.0\.1|::1) \d+ typ host(?: |$)/u);
         }
         for (const address of lines.filter((line) => /^c=|^a=rtcp:\d+\s/u.test(line))) {
           assert.match(address.replace(/^c=/u, " "), / IN IP[46] (?:127\.0\.0\.1|::1|0\.0\.0\.0|::)$/u);
         }
+        rtcEvidence.calleeAnswer = "applying-offer-and-gathering";
         const answer = await callee.evaluate(async (offer) => {
           const peer = window.fixturePeer;
           await peer.setRemoteDescription({ type: "offer", sdp: offer });
@@ -227,45 +317,62 @@ export async function prepareStockRenderer({
           await window.fixtureAudio.resume();
           return window.fixtureGather();
         }, sdp);
+        rtcEvidence.calleeAnswer = "checking-loopback-answer";
         onlyLoopbackIce(answer);
         assert.match(answer, /^m=application [1-9]\d* .*webrtc-datachannel$/mu);
+        rtcEvidence.calleeAnswer = "validated";
         return answer;
       },
       async start() {
-        await started.waitFor();
-        await started.hover();
-        await waitCall("talk.catalog", ({ result }) => result?.realtime?.ready &&
-          result.realtime.activeProvider === "openai");
-        await page.keyboard.press("Escape");
-        await started.click();
-        const tap = page.getByRole("button", { name: "Tap to talk", exact: true });
-        if (await tap.isVisible() && await tap.isEnabled()) await tap.click();
-        const admittedVoice = await waitCall("talk.client.create", ({ params }) => params.sessionKey === session.key);
-        const { params, result } = admittedVoice;
-        assert.ok(params.capabilities?.includes("voice-transcript") && params.capabilities.includes("voice-selection"));
-        assert.ok(!params.capabilities.includes("gateway-control-v1"));
-        assert.equal(result.transport, "webrtc");
-        assert.equal(result.provider, "openai");
-        assert.equal(result.model, voiceModel);
-        assert.equal(result.offerUrl, offerPath);
-        assert.equal(result.clientControl, undefined);
-        assert.ok(result.voiceSessionId && result.clientSecret);
-        voiceSessionId = result.voiceSessionId;
-        await stopped.waitFor();
-        await until(() => callee.evaluate(() => window.ownedProviderData.channel?.readyState === "open"), "actual oai-events data channel");
-        assert.equal(offerCount, 1);
-        const browserOffer = await until(() => offerRequest, "original native offer receipt");
-        assert.equal(browserOffer.authorization, "Bearer " + result.clientSecret);
-        const replay = await page.evaluate(async ({ sdp, authorization, offerPath }) => {
-          const response = await fetch(offerPath, { method: "POST", redirect: "error", body: sdp,
-            headers: { "content-type": "application/sdp", authorization }, signal: AbortSignal.timeout(12_000) });
-          await response.body?.cancel();
-          return response.status;
-        }, { ...browserOffer, offerPath });
-        assert.equal(replay, 401);
-        assert.equal(offerCount, 2);
-        offerRequest = undefined;
-        await until(() => verifySelectedLoopbackAudio(page, callee), "literal loopback RTP in both directions");
+        try {
+          rtcEvidence.stage = "wait-for-catalog";
+          await started.waitFor();
+          await started.hover();
+          await waitCall("talk.catalog", ({ result }) => result?.realtime?.ready &&
+            result.realtime.activeProvider === "openai");
+          await page.keyboard.press("Escape");
+          rtcEvidence.stage = "request-voice";
+          await started.click();
+          const tap = page.getByRole("button", { name: "Tap to talk", exact: true });
+          if (await tap.isVisible() && await tap.isEnabled()) await tap.click();
+          const admittedVoice = await waitCall("talk.client.create", ({ params }) => params.sessionKey === session.key);
+          const { params, result } = admittedVoice;
+          assert.ok(params.capabilities?.includes("voice-transcript") && params.capabilities.includes("voice-selection"));
+          assert.ok(!params.capabilities.includes("gateway-control-v1"));
+          assert.equal(result.transport, "webrtc");
+          assert.equal(result.provider, "openai");
+          assert.equal(result.model, voiceModel);
+          assert.equal(result.offerUrl, offerPath);
+          assert.equal(result.clientControl, undefined);
+          assert.ok(result.voiceSessionId && result.clientSecret);
+          rtcEvidence.acceptedVoiceCreate = true;
+          voiceSessionId = result.voiceSessionId;
+          rtcEvidence.stage = "find-native-stop";
+          await stopped.waitFor();
+          rtcEvidence.stopVisible = true;
+          rtcEvidence.stage = "wait-for-peer-data-channel";
+          await until(() => callee.evaluate(() => window.ownedProviderData.channel?.readyState === "open"), "actual oai-events data channel");
+          rtcEvidence.remoteChannelOpen = true;
+          rtcEvidence.stage = "prove-original-offer-and-denied-replay";
+          assert.equal(offerCount, 1);
+          const browserOffer = await until(() => offerRequest, "original native offer receipt");
+          assert.equal(browserOffer.authorization, "Bearer " + result.clientSecret);
+          const replay = await page.evaluate(async ({ sdp, authorization, offerPath }) => {
+            const response = await fetch(offerPath, { method: "POST", redirect: "error", body: sdp,
+              headers: { "content-type": "application/sdp", authorization }, signal: AbortSignal.timeout(12_000) });
+            await response.body?.cancel();
+            return response.status;
+          }, { ...browserOffer, offerPath });
+          assert.equal(replay, 401);
+          assert.equal(offerCount, 2);
+          offerRequest = undefined;
+          rtcEvidence.stage = "verify-selected-loopback-rtp";
+          await until(() => verifySelectedLoopbackAudio(page, callee), "literal loopback RTP in both directions");
+          rtcEvidence.stage = "passed";
+        } finally {
+          await logRtcEvidence().catch(() => console.log(JSON.stringify({ installedRendererRtcIncomplete: true,
+            ...rtcEvidence })));
+        }
       },
       async steer(text) {
         await callee.evaluate((value) => {
@@ -291,11 +398,12 @@ export async function prepareStockRenderer({
             facts.trustedGestures.includes("Start voice input") && facts.trustedGestures.includes("Stop voice input");
         });
         assert.ok(!calls.some(({ method }) => ["talk.session.create", "talk.session.appendAudio", "chat.send", "agent"].includes(method)));
-        assert.equal(blocked + pageErrors, 0);
+        assert.equal(blocked + pageErrors + calleeErrors, 0);
       },
       close: () => browser.close(),
     };
   } catch {
+    console.log(JSON.stringify({ installedRendererBootstrap: false, ...bootstrapEvidence }));
     await browser.close();
     throw new Error("Installed browser renderer did not establish guarded state");
   }

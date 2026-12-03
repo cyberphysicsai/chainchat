@@ -9,11 +9,11 @@
   "playwrightSha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd",
   "chromeSha256": "7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9",
   "fixtureFiles": {
-    "gpt-live-renderer/fixture.mjs": "5c9f1808cdbc7282e9e0a17e4f2d2d16f1e21524a484d1978789f2bc1fb19418",
-    "gpt-live-renderer/renderer-caller.mjs": "a0d260aaa9df5bf61abe75014bcde1db8f93f2bc22835d9c6230f57cd89bf875",
+    "gpt-live-renderer/fixture.mjs": "76aeda0b939bc156469fbb65c27e431881484035abf203896dfb84a4512ba80e",
+    "gpt-live-renderer/renderer-caller.mjs": "026bcba4c9831bff1cf05c7150c4a91c827033d36649e7898b2c045a1db612a3",
     "gpt-live-renderer/renderer-provider.mjs": "1cf16a956f50b42a3e0cc69733fe586ffa50cbba2fc3f8017c5032771fb52e0a",
     "gpt-live-renderer/make-certificate.py": "3323dee84df42c604d8543d8c58ba6560d522ea4b37fa0630c8bed70449dc626",
-    "gpt-live-webrtc/loopback.mjs": "599f02c9b5f315d5b8d5ac79836c94ad77c228ded89c8d5ce89c3922a3be02b2",
+    "gpt-live-webrtc/loopback.mjs": "57ac248d9df1510d4e60c9fee504999b59539371633d1d53651f9cf5f241c53a",
     "gpt-live-webrtc/media-loopback.mjs": "135c23a086a8c25a15926a64cc8366d74c4039f957289b4f08161b7aff036e32"
   }
 }

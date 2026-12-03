@@ -142,7 +142,42 @@ function callerKinds() {
   return [...kinds];
 }
 
-function reportBoundary(category, { shape = "none", host, port, dnsApi, workerProof } = {}) {
+const catalogPins = new Map([
+  ["ssrf-BzkUH7oD.mjs", "a73e4048c58852ff52eb79d327a125d410e3551c20fe66e6e5c4f52ab410a2dd"],
+  ["fetch-guard-B_7-F5Lc.mjs", "b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbafa913e6ac920345a6"],
+  ["official-external-plugin-catalog-hosted-Htcb6Cxb.mjs", "f913a08ff2a19db398bfc682fd9321c24f4ba0961f703b9b141920fd6c86cbc7"],
+]);
+
+function describeDeniedDns(host, options, ownsPromisesLookup) {
+  const hostFamily = host === "clawhub.ai" ? "official-catalog"
+    : host === liveAuthority ? "openai-provider" : host === "api.x.ai" ? "xai-provider" : "other";
+  const all = options && typeof options === "object" && !Array.isArray(options) &&
+    Object.keys(options).length === 1 && Object.getOwnPropertyDescriptor(options, "all")?.value === true;
+  const lookupKind = ownsPromisesLookup ? all ? "promises-all" : "promises-other" : "other";
+  let attestedCatalogChain = false;
+  if (gatewayMain && hostFamily === "official-catalog" && lookupKind === "promises-all") {
+    // Classification only. Even the known optional catalog lookup remains denied.
+    const limit = Error.stackTraceLimit;
+    try {
+      Error.stackTraceLimit = 32;
+      const stack = (new Error().stack ?? "").replaceAll("\\", "/");
+      const [ssrf, fetchGuard, catalog] = [...catalogPins.keys()];
+      const pos = (file) => stack.indexOf("/node_modules/openclaw/dist/" + file + ":");
+      attestedCatalogChain = pos(ssrf) >= 0 && pos(ssrf) < pos(fetchGuard) && pos(fetchGuard) < pos(catalog) &&
+        [...catalogPins].every(([file, expected]) => {
+          const target = path.join(runtime, "dist", file);
+          return realpathSync(target) === target && digest(readFileSync(target)) === expected;
+        });
+    } catch {
+      attestedCatalogChain = false;
+    } finally {
+      Error.stackTraceLimit = limit;
+    }
+  }
+  return { hostFamily, lookupKind, attestedCatalogChain };
+}
+
+function reportBoundary(category, { shape = "none", host, port, dnsApi, workerProof, dnsProof } = {}) {
   if (seenCategories.has(category) || seenCategories.size >= 14) return;
   seenCategories.add(category);
   const hostClass = host === "127.0.0.1" ? "fixture-ipv4"
@@ -151,7 +186,7 @@ function reportBoundary(category, { shape = "none", host, port, dnsApi, workerPr
   const number = typeof port === "number" || typeof port === "string" ? Number(port) : undefined;
   const portClass = ports.includes(number) ? "fixture-port" : Number.isInteger(number) ? "other-port" : "none";
   process.stderr.write(boundaryPrefix + JSON.stringify({
-    category, role, shape, hostClass, portClass, dnsApi, kinds: callerKinds(), workerProof,
+    category, role, shape, hostClass, portClass, dnsApi, kinds: callerKinds(), workerProof, dnsProof,
   }) + "\n");
 }
 
@@ -358,7 +393,8 @@ for (const owner of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Res
           reportBoundary("literal-loopback-lookup", { host, dnsApi: "lookup" });
           return Reflect.apply(original, this, [host, ...args]);
         }
-        reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver" });
+        reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver",
+          dnsProof: describeDeniedDns(host, args[0], name === "lookup" && owner === dns.promises) });
         throw new Error("Fixture rejected an unexpected Node DNS operation");
       };
     }
