@@ -87,7 +87,15 @@ try {
   await waitAfter(inventoryMethod, catalogOffset, forced);
   await release(inventoryMethod, forced, wire.pending);
   stage = 'show the completed sign-in receipt while account discovery is pending';
-  await dialog.getByRole('status').filter({ hasText: 'Provider credentials saved.' }).waitFor();
+  await dialog.getByRole('status').getByRole('heading', {
+    name: `${wire.methodLabel} is ready`, exact: true,
+  }).waitFor();
+  stage = 'publish the saved-credentials notice in the Models workspace before dismissal';
+  const savedCredentials = `${wire.methodLabel}: Provider credentials saved.`;
+  const workspaceNotice = settings.locator('.callout.success[role="status"]').filter({ hasText: savedCredentials });
+  await workspaceNotice.waitFor({ state: 'attached' });
+  assert.equal((await workspaceNotice.textContent()).trim(), savedCredentials);
+  facts.signInDialogAndWorkspaceNoticeVerified = true;
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal((await reads(authMethod, forced)).length, authOffset + 1);
