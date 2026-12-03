@@ -21,9 +21,11 @@ const mime = {
   '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.webp': 'image/webp',
 };
 
-export async function deviceSecurityFixture() {
+export async function deviceSecurityFixture({ source: expectedSource = sourcePin, tree: expectedTree = treePin,
+  paths = documentPaths, scenario = 'device-security', assetMarker = 'pairedActions', clipboardFixture = true,
+} = {}) {
   assert.equal(process.argv.length, 5);
-  assert.equal(process.env.GIT_COMMIT, sourcePin);
+  assert.equal(process.env.GIT_COMMIT, expectedSource);
   const [source, manifestPath, scratch] = await Promise.all([
     process.argv[2], process.argv[3], process.cwd(),
   ].map(filename => fs.realpath(filename)));
@@ -38,8 +40,8 @@ export async function deviceSecurityFixture() {
   assert.match(process.argv[4], /^[a-f0-9]{64}$/u);
   assert.equal(manifestSha256, process.argv[4]);
   const manifest = JSON.parse(manifestBytes);
-  assert.equal(manifest.source, sourcePin);
-  assert.equal(manifest.tree, treePin);
+  assert.equal(manifest.source, expectedSource);
+  assert.equal(manifest.tree, expectedTree);
   async function verifiedAsset(name) {
     assert.match(name, /^[a-zA-Z0-9._/-]+$/u);
     assert.ok(!name.split('/').some(part => !part || part === '.' || part === '..'));
@@ -62,7 +64,7 @@ export async function deviceSecurityFixture() {
   const required = ['index.html', ...entry];
   for (const name of required) await verifiedAsset(name);
 
-  const generated = fileURLToPath(new URL('./device-security-wire.mjs', import.meta.url));
+  const generated = fileURLToPath(new URL(`./${scenario}-wire.mjs`, import.meta.url));
   const tsx = pathToFileURL(path.join(source, 'scripts', 'tsx.mjs')).href;
   const { stdout } = await promisify(execFile)(process.execPath,
     ['--max-old-space-size=192', '--import', tsx, generated, source, build.buildId],
@@ -90,7 +92,7 @@ export async function deviceSecurityFixture() {
         response.end(JSON.stringify(wire.bootstrap));
         return;
       }
-      const name = documentPaths.has(url.pathname) ? 'index.html' : candidate.slice(1);
+      const name = paths.has(url.pathname) ? 'index.html' : candidate.slice(1);
       if (!Object.hasOwn(manifest.files, 'control-ui/' + name)) {
         missingAssets.add(url.pathname);
         response.writeHead(404).end();
@@ -98,7 +100,7 @@ export async function deviceSecurityFixture() {
       }
       const bytes = await verifiedAsset(name);
       assets.add(name);
-      if (name.endsWith('.js') && bytes.includes('pairedActions')) deviceMenuAssets.add(name);
+      if (name.endsWith('.js') && bytes.includes(assetMarker)) deviceMenuAssets.add(name);
       response.writeHead(200, { 'Content-Type': mime[path.extname(name)] ?? 'application/octet-stream',
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       response.end(bytes);
@@ -141,7 +143,7 @@ export async function deviceSecurityFixture() {
         '--no-default-browser-check', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
     assert.equal(browser.version(), browserPin.browserVersion);
     async function openSettings(route, role) {
-      assert.ok(documentPaths.has(route));
+      assert.ok(paths.has(route));
       const initScript = wire.roles[role];
       assert.equal(typeof initScript, 'string');
       const context = await browser.newContext({ viewport: { width: 1260, height: 880 }, locale: 'en-US',
@@ -155,7 +157,7 @@ export async function deviceSecurityFixture() {
         blocked.push('unexpected browser network WebSocket');
         return socket.close({ code: 1008, reason: 'In-browser synthetic wire only' });
       });
-      await context.addInitScript(() => {
+      if (clipboardFixture) await context.addInitScript(() => {
         const copies = [];
         let fallback = 0;
         Object.defineProperty(navigator, 'clipboard', { value: {
@@ -181,7 +183,7 @@ export async function deviceSecurityFixture() {
       await page.waitForFunction(() => window.openclawControlUi?.snapshot().gatewayPhase === 'connected');
       return { page, close: () => context.close() };
     }
-    console.log(JSON.stringify({ scenario: 'device-security', source: manifest.source, manifestSha256, chromiumVersion: browser.version(),
+    console.log(JSON.stringify({ scenario, source: manifest.source, manifestSha256, chromiumVersion: browser.version(),
       chromiumRevision: browserPin.revision, chromiumRegistrySha256: sha(browserRegistry) }));
     return { openSettings, assets, deviceMenuAssets, blocked, missingAssets, errors, wire, manifest, manifestSha256, required, close };
   } catch (error) {

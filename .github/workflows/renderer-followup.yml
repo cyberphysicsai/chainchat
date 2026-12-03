@@ -1,15 +1,15 @@
-name: ChainChat assistant GitHub references qualification
+name: ChainChat Models and Labs browser qualification
 
 on:
   push:
-    branches: [codex-validation-native-github-checkout-83ee784]
+    branches: [codex-validation-native-model-labs-823e60f]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-github-checkout-83ee784'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-model-labs-823e60f'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     env:
@@ -47,11 +47,11 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 83ee78450b9022ecfa7f5a6c26f30d4d3cac18dc
+          test "$(git rev-parse HEAD)" = 823e60fcb418a5edbb139d0f3b54ae087a865ac4
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify scoped links in the bundled primary Chat
+      - name: Verify packaged Models spend and Labs controls
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \

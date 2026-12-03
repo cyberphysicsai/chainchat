@@ -1,0 +1,1547 @@
+diff --git a/docs/concepts/experimental-features.md b/docs/concepts/experimental-features.md
+index 97d9dcfe1..390d4a8f4 100644
+--- a/docs/concepts/experimental-features.md
++++ b/docs/concepts/experimental-features.md
+@@ -41,7 +41,7 @@ Open **Settings → Labs** to manage experiments that have a
+ Control UI switch. Enabling or disabling a lab patches the saved Gateway
+ config immediately without restarting the Gateway.
+ 
+-Labs includes Speech bubbles, Decision assistance, Code Mode, Tool Search for all models,
++Labs includes Advisor, Speech bubbles, Decision assistance, Code Mode, Tool Search for all models,
+ Usage-ranked tool index,
+ Templates, This computer’s desktop, OpenClaw ID remote access, and Cloud device desktop. Under the default reload mode,
+ desktop availability updates in connected Control UI pages. Code Mode and Tool
+@@ -49,9 +49,9 @@ Search changes take effect for future agent runs. The Cloud device desktop lab
+ controls access to existing desktop-capable workers; changing a profile’s
+ `settings.desktop` affects only newly provisioned workers.
+ 
+-<a id="advisor" />Advisor has graduated from Labs. It stays off by default;
+-turn it on in **Settings → Plugins → Advisor**. See
+-[Advisor](/plugins/reference/advisor).
++<a id="advisor" />Advisor is off by default. Open **Settings → Agents & Tools →
++Labs → Configure Advisor** to reach the plugin's settings and enable it there.
++See [Advisor](/plugins/reference/advisor).
+ 
+ Custom plugin UI has graduated from Labs. Enabled plugins can load native UI
+ by default, while an existing explicit
+@@ -66,11 +66,8 @@ agent. Turning the switch off blocks new Add operations, but existing agents
+ continue running. Local project authoring and inspection do not require the
+ switch. An Add already admitted before the switch changes can finish safely.
+ 
+-When `tools.codeMode` is absent, Code Mode uses `"auto"`: it engages only for
+-models marked as preferred Code Mode performers. The Labs switch writes `"auto"`
+-when on and `false` when off; it does not force Code Mode on for every model.
+-An explicitly authored object without `enabled` stays off. Agent and model
+-overrides take precedence.
++Code Mode is off by default. Turning it on in Labs saves `"auto"` and enables
++Code Mode for models marked preferred. Agent and model overrides take precedence.
+ 
+ Tool Search is enabled by default when `tools.toolSearch` is unset.
+ Turning its Labs switch off disables the global default; turning it on restores
+diff --git a/docs/plugins/hooks/prompt-and-session.md b/docs/plugins/hooks/prompt-and-session.md
+index 77f71294c..a04fe2a4e 100644
+--- a/docs/plugins/hooks/prompt-and-session.md
++++ b/docs/plugins/hooks/prompt-and-session.md
+@@ -497,20 +497,23 @@ next turn but should not become permanent system prompt text.
+ Pass `agentId` with an unscoped `sessionKey`, such as `global`, when multiple
+ agents are configured. Enqueueing, consumption, and plugin session state stay in
+ that agent's store; the owner selector is not part of the persisted injection.
++Pass the originating `expectedSessionId` when work produced the guidance for
++a specific session instance. An enqueue after that session resets is refused.
+ 
+ Consumption stays bound to the selected stored session. A reset or a conflicting
+ legacy and qualified identity prevents the drain from consuming another
+ conversation's queue. Reading or consuming a legacy alias does not rename its
+ stored session key.
+ 
+-Use `api.session.workflow.steerActiveRun({ sessionKey, text, displayText?, idempotencyKey? })`
++Use `api.session.workflow.steerActiveRun({ sessionKey, text, displayText?, idempotencyKey?, expectedRunId? })`
+ to deliver guidance to the session's active run without starting a new turn.
+ It returns `{ steered: true, runId? }` when the run accepts the text, or
+ `{ steered: false, reason }` when no run is active, the run is not accepting
+ steering, or the runtime rejects it. Acceptance does not wait for transcript
+ commitment. Repeating an `idempotencyKey` within the same active run reuses the
+ original accepted result without queueing another model input, including when
+-calls overlap. A key already stored in the session also prevents delivery to a
++calls overlap. Pass `expectedRunId` to bind guidance to its source run and
++receive `run_changed` if the current run differs. A key already stored in the session also prevents delivery to a
+ later run: the host returns the original `runId` when its steering receipt is
+ available, or `{ steered: false, reason: "duplicate" }` otherwise. A duplicate is
+ a terminal no-op; do not enqueue fallback guidance for it. A rejected attempt
+diff --git a/docs/plugins/reference/advisor.md b/docs/plugins/reference/advisor.md
+index 204a05ee0..a3886daf9 100644
+--- a/docs/plugins/reference/advisor.md
++++ b/docs/plugins/reference/advisor.md
+@@ -33,8 +33,9 @@ drifting beyond what you asked, or claiming results the tools do not show.
+ A review forks the conversation on the session's own model and asks whether the
+ agent is on track. When it is not, Advisor steers the active run with one short
+ correction, which the agent sees before its next step under the run's own
+-permissions. If the run already ended, the correction is dropped. When the agent
+-is on track, nothing happens.
++permissions. A correction that finishes after a successful run can reach the
++next turn of the same session within two minutes. When the agent is on track,
++nothing happens.
+ 
+ Each review is an extra model call on the session's model. With the default
+ `everyToolCalls: 0`, that is at most one per `everyMinutes` of work in a run.
+@@ -45,7 +46,9 @@ of thousands of tokens.
+ 
+ Turn Advisor on or off with the **Enable** or **Disable** button in
+ **Settings → Plugins → Advisor**, and set the options below on its **Settings**
+-tab. The button saves `plugins.entries.advisor.enabled`. Or use config:
++tab. You can reach that tab through **Settings → Agents & Tools → Labs →
++Configure Advisor**. The enable or disable button saves
++`plugins.entries.advisor.enabled`. The same setting is available in config.
+ 
+ ```json5
+ {
+@@ -80,8 +83,9 @@ Behavior and limits:
+ - A due review waits until every running tool call has its result, so the fork
+   never sees a missing or synthetic tool outcome. A stalled call delays the
+   review rather than forcing it.
+-- Each conversation has at most one review in flight. The run ending, a new user
+-  message, session reset, plugin disable, or service stop cancels it.
++- Each conversation has at most one review in flight. An aborted or failed run,
++  a new user message during the review, session reset, plugin disable, or service
++  stop cancels it.
+ - Reviews use the session's model, context and credentials. The fork cannot run
+   tools or send replies. Corrections are labeled as advice the agent must check
+   before acting.
+diff --git a/docs/providers/clawrouter.md b/docs/providers/clawrouter.md
+index 3e2e1140d..90c258d09 100644
+--- a/docs/providers/clawrouter.md
++++ b/docs/providers/clawrouter.md
+@@ -376,8 +376,8 @@ unknown model names do not inherit image support from a new GPT generation prefi
+ 
+ OpenAI Responses and Anthropic Messages rows also receive the model facts that
+ the bundled OpenAI and Anthropic catalogs declare for the same upstream model id
+-and API: the Code Mode tier (so the default `tools.codeMode: "auto"` engages for
+-the same models), whether the model accepts `temperature` (GPT-6 and GPT-5.6
++and API: the Code Mode tier (so `tools.codeMode: "auto"` engages for the same
++models), whether the model accepts `temperature` (GPT-6 and GPT-5.6
+ requests drop it instead of failing upstream), and image size limits (for
+ example 2576 px for current Claude models). This works without enabling those
+ plugins. Matching is exact; unknown, renamed, or future models inherit nothing.
+diff --git a/docs/tools/code-mode.md b/docs/tools/code-mode.md
+index 03afa5ea0..fa5ed9427 100644
+--- a/docs/tools/code-mode.md
++++ b/docs/tools/code-mode.md
+@@ -18,11 +18,9 @@ TypeScript-style signatures describe the available tools; executable cells use
+ plain JavaScript without type annotations.
+ 
+ <Note>
+-When `tools.codeMode` is absent, OpenClaw uses the `"auto"` tier and engages
+-Code Mode only for models marked as preferred Code Mode performers. An authored
+-object without `enabled` remains off, as do `false` and `{ enabled: false }`.
+-Agent and model overrides take precedence. Use **Settings → Agents & Tools →
+-Labs → Code Mode** to choose the global setting.
++Code Mode is off by default. Use **Settings → Agents & Tools → Labs → Code Mode**
++to switch to `"auto"` for preferred models. Agent and model overrides take
++precedence.
+ </Note>
+ 
+ This page documents OpenClaw Code Mode, not Codex Code Mode. The two features
+diff --git a/docs/tools/code-mode/configuration.md b/docs/tools/code-mode/configuration.md
+index 2970d8501..cbd60da81 100644
+--- a/docs/tools/code-mode/configuration.md
++++ b/docs/tools/code-mode/configuration.md
+@@ -10,11 +10,9 @@ read_when:
+ 
+ ## Configuration
+ 
+-An absent global `tools.codeMode` setting defaults to `"auto"`. If you author a
+-Code Mode object, its activation stays off unless that object explicitly sets
+-`enabled`; this lets you stage executor or limit settings without enabling the
+-feature. Shorthand `false` also disables it. Agent and model overrides retain
+-their existing precedence.
++Global Code Mode activation defaults to off. You can configure the executor or
++limits while leaving `enabled` unset. Setting `"auto"` enables Code Mode for
++preferred models. Agent and model overrides retain their existing precedence.
+ 
+ | Field                 | Default    | Clamp                                           |
+ | --------------------- | ---------- | ----------------------------------------------- |
+diff --git a/docs/tools/code-mode/quickstart.md b/docs/tools/code-mode/quickstart.md
+index 2023f3365..d9b8da96b 100644
+--- a/docs/tools/code-mode/quickstart.md
++++ b/docs/tools/code-mode/quickstart.md
+@@ -9,9 +9,8 @@ read_when:
+ 
+ ## Enable code mode
+ 
+-When `tools.codeMode` is absent, OpenClaw uses the `"auto"` tier for future
+-agent runs. It engages Code Mode only for models marked preferred in the
+-provider catalog. No configuration is required for this default.
++Code Mode is off by default. The `"auto"` tier enables it for future runs on
++models marked preferred in the provider catalog.
+ 
+ Use **Settings → Agents & Tools → Labs → Code Mode** to change the global
+ setting. Changes apply to future agent runs without restarting the Gateway.
+@@ -114,9 +113,7 @@ Activation resolves from the first explicit setting in this order:
+ 1. `agents.entries.<agent>.models["provider/model"].codeMode`.
+ 2. `agents.entries.<agent>.tools.codeMode.enabled` (or its boolean/`"auto"` shorthand).
+ 3. `agents.defaults.models["provider/model"].codeMode`.
+-4. `tools.codeMode.enabled` (or its shorthand); a completely absent global
+-   setting defaults to `"auto"`, while an authored object without `enabled`
+-   defaults to `false`.
++4. `tools.codeMode.enabled` (or its shorthand). Defaults to `false`.
+ 
+ In the Control UI, open **Settings → Agents → Agent defaults**, show **Advanced**
+ settings, and find **Models** under **Agent Defaults**. Each model has a
+diff --git a/docs/web/control-ui/feature-reference.md b/docs/web/control-ui/feature-reference.md
+index 83ddb5c2d..c3b612b8d 100644
+--- a/docs/web/control-ui/feature-reference.md
++++ b/docs/web/control-ui/feature-reference.md
+@@ -77,7 +77,7 @@ Workboard sidebar entries offer pin/unpin and, with write access, confirmed boar
+     - Agents: a settings page (**Settings → Agents**, `/settings/agents`) with an **Agent defaults** row for the shared template plus per-agent tabs (Overview, Files, Tools, Skills, Channels, Automations, Memory). The Overview tab edits the agent's identity — display name, emoji, and an avatar image that is downscaled and size-bounded in the browser before `agents.update`. It also sets the agent's primary model and ordered fallback chain from the model catalog. Fallbacks are one field: chosen models show as removable chips in priority order, the dropdown lists catalog models not already in the chain, and typing filters it. Enter adds the highlighted option. To keep an unlisted `provider/model` reference exactly as typed, choose its **Add** row or press comma. Leaving the field or pressing Escape discards unconfirmed search text. Saving stores configured identity fields and mirrors them to the workspace `IDENTITY.md`; configured values take precedence over manual edits to the same file fields. The Tools tab shows the agent's GitHub account read-only and whether it is the shared agent account or its own; every GitHub account change, including giving one agent its own account, happens in **Profile → GitHub accounts**.
+     - Profile: a settings page with the default agent's identity, the authenticated person's editable profile and verified sign-in identity, separate Git co-author consent, and My GitHub, the shared agent account, and each agent's GitHub account. **Usage statistics** opens the usage view rather than loading all usage statistics into Profile.
+     - MCP has a dedicated settings page with server rows (transport, enablement, OAuth/filter/parallel summaries), direct add/enable/disable/remove controls, common operator commands, and the scoped `mcp` config editor. The Plugins page remains the home for one-click connectors and discovery.
+-    - Models lists configured model providers with their brand icons, auth state (`models.authStatus`), model availability (`models.list`), and any plan, quota, and billing data the provider reports (`usage.status`). **View usage** opens the Usage page for local session costs (`sessions.usage`). The page and its pickers read the model choices already published by the Gateway. After sign-in, starter choices remain available while “checking models…” reports account discovery. Completed discovery updates an open picker. **Refresh** updates credential state before requesting fresh provider inventory, and **Retry** requests discovery again after a failure. Provider usage loads independently. If the Gateway is preparing model authentication, the page shows an unavailable-status warning and keeps the connection. Auth-status diagnostics do not block chat bootstrap.
++    - Models lists configured model providers with their brand icons, auth state (`models.authStatus`), model availability (`models.list`), and any plan, quota, and billing data the provider reports (`usage.status`). Open **Local session spend** for provider totals over the last 30 UTC days and counts of messages with local usage records (`sessions.usage`). Incomplete totals and missing prices are labeled. **View usage** opens the full Usage page. The page and its pickers read the model choices already published by the Gateway. After sign-in, starter choices remain available while “checking models…” reports account discovery. Completed discovery updates an open picker. **Refresh** updates credential state before requesting fresh provider inventory, and **Retry** requests discovery again after a failure. Provider usage and local session reporting load independently. If the Gateway is preparing model authentication, the page shows an unavailable-status warning and keeps the connection. Auth-status diagnostics do not block chat bootstrap.
+     - Model choices in Agents, Automations, and Models show catalog refresh failures, including failures without an individual provider error. Command-palette search omits provider catalog-refresh warnings; model results appear without waiting for other search categories, and selecting a model result opens Models settings. A failed model-search request still reports that model search is unavailable. Returned choices remain usable; an empty returned list does not restore obsolete choices from an older view. Successful recovery clears the warning. Catalog updates preserve unsaved settings and automation drafts.
+     - Skills-only metadata updates preserve cached model choices and authentication status. Catalog discovery settlement refreshes model choices without rereading unchanged authentication; credential/configuration changes, reconnects, and credential expiry windows still refresh the affected facts.
+     - When the catalog reports results for individual auth profiles, one ready profile takes precedence over a rejected or unavailable sibling. Provider-wide catalog failures remain visible on the provider card.
+diff --git a/extensions/advisor/README.md b/extensions/advisor/README.md
+index 4a5b2c53b..1a2f3ddeb 100644
+--- a/extensions/advisor/README.md
++++ b/extensions/advisor/README.md
+@@ -7,8 +7,9 @@ request, or claiming results the tools do not show.
+ 
+ A review forks the conversation on the session's own model and asks whether the
+ agent is on track. The reply is `NO_CHANGE` or `CORRECTION` followed by one
+-short correction, which steers the active run under its own permissions. If the
+-run already ended, the correction is dropped. Reviews run when a trigger is due:
++short correction, which steers the active run under its own permissions. A
++correction that finishes after a successful run can reach the next turn of the
++same session within two minutes. Reviews run when a trigger is due.
+ 
+ ```json
+ {
+@@ -33,9 +34,9 @@ A due review waits until every running tool call has its result, so the fork nev
+ sees a missing or synthetic tool outcome. User-triggered runs are reviewed,
+ including subagent runs (also those a cron run spawns), each in its own session.
+ A later review in the same run is told the correction it already gave and does
+-not repeat it. Each conversation has at most one review in flight; the run
+-ending or a new user message cancels it. Gateway info logs record review token
+-usage, whether a correction was steered, and each cancelled review with its
+-reason and running time.
++not repeat it. Each conversation has at most one review in flight. An aborted
++or failed run, a new user message during the review, a session reset, or plugin
++disable cancels it. Gateway info logs record review token usage, correction
++delivery, and the reason and running time of each cancelled review.
+ 
+ Docs: https://docs.openclaw.ai/plugins/reference/advisor
+diff --git a/extensions/advisor/index.test.ts b/extensions/advisor/index.test.ts
+index 6907ed36c..d6ff8e1ac 100644
+--- a/extensions/advisor/index.test.ts
++++ b/extensions/advisor/index.test.ts
+@@ -34,6 +34,11 @@ async function startAdvisor(everyToolCalls = 1, reply = "NO_CHANGE", runTrigger
+   const steer = vi
+     .spyOn(api.session.workflow, "steerActiveRun")
+     .mockResolvedValue({ steered: true });
++  const enqueue = vi.spyOn(api.session.workflow, "enqueueNextTurnInjection").mockResolvedValue({
++    enqueued: true,
++    id: "queued-advice",
++    sessionKey: "agent:main:main",
++  });
+   api.runContext.setRunContext = ({ runId, namespace, value }) => {
+     if (value !== undefined) {
+       runContexts.set(`${runId}:${namespace}`, value);
+@@ -76,7 +81,10 @@ async function startAdvisor(everyToolCalls = 1, reply = "NO_CHANGE", runTrigger
+   };
+   const startRun = async (runId = "run-1", trigger = "user", sessionKey = "agent:main:main") => {
+     const beforeReply = on.mock.calls[0]?.[1] as Hook | undefined;
+-    await beforeReply?.({}, { sessionKey, runId, trigger });
++    await beforeReply?.(
++      {},
++      { sessionKey, sessionId: "fixture-session", agentId: "main", runId, trigger },
++    );
+     await send("lifecycle", "start", {}, undefined, runId);
+   };
+   const tool = async (reviews?: number) => {
+@@ -86,7 +94,7 @@ async function startAdvisor(everyToolCalls = 1, reply = "NO_CHANGE", runTrigger
+   };
+   await service?.start({ config: {}, stateDir: "/tmp/advisor-test", logger, scheduler });
+   await startRun("run-1", runTrigger);
+-  return { forkSession, steer, warn, info, service, send, flush, startRun, tool };
++  return { forkSession, steer, enqueue, warn, info, service, send, flush, startRun, tool };
+ }
+ 
+ it("reviews complete tools at the threshold, rechecking queued and native calls", async () => {
+@@ -102,8 +110,13 @@ it("reviews complete tools at the threshold, rechecking queued and native calls"
+     }),
+   );
+   expect(run.steer).toHaveBeenCalledExactlyOnceWith(
+-    expect.objectContaining({ sessionKey: "agent:main:main", displayText: "Stop polling." }),
++    expect.objectContaining({
++      sessionKey: "agent:main:main",
++      expectedRunId: "run-1",
++      displayText: "Stop polling.",
++    }),
+   );
++  expect(run.enqueue).not.toHaveBeenCalled();
+   const native = { toolCallId: "item-1", itemId: "item-1" };
+   await run.send("tool", "start", native);
+   await run.tool(1);
+@@ -184,7 +197,10 @@ it("reviews subagent runs, ignores non-user runs and does not review at run end"
+   await run.send("lifecycle", "end", {}, 1, "run-2");
+ });
+ 
+-it.each(["run_end", "run_aborted"])("cancels in-flight reviews at run end (%s)", async (reason) => {
++it.each([
++  ["end", { aborted: true }, "run_aborted"],
++  ["error", {}, "run_error"],
++] as const)("cancels in-flight reviews after %s (%s)", async (phase, data, reason) => {
+   const run = await startAdvisor(1, "CORRECTION\nStop.");
+   run.forkSession.mockImplementation(
+     ({ signal }) =>
+@@ -195,12 +211,75 @@ it.each(["run_end", "run_aborted"])("cancels in-flight reviews at run end (%s)",
+   await run.tool();
+   const review = run.flush();
+   await vi.waitFor(() => expect(run.forkSession).toHaveBeenCalledOnce());
+-  await run.send("lifecycle", "end", { aborted: reason === "run_aborted" });
++  await run.send("lifecycle", phase, data);
+   await review;
+   // The reason proves the run end aborted it; the cancelled path returns before any steer.
+   const cancelled = `review cancelled for session agent:main:main: reason=${reason} runningMs=`;
+   expect(run.info).toHaveBeenLastCalledWith(expect.stringMatching(`^advisor: ${cancelled}\\d+$`));
+   expect(run.warn).not.toHaveBeenCalled();
++  expect(run.steer).not.toHaveBeenCalled();
++  expect(run.enqueue).not.toHaveBeenCalled();
++});
++
++it.each([false, true])(
++  "queues only a completed run's late correction (steering=%s)",
++  async (steering) => {
++    const run = await startAdvisor(1, "CORRECTION\nStop polling.");
++    const completion = Promise.withResolvers<{ text: string }>();
++    const steerCompletion = Promise.withResolvers<{ steered: false; reason: string }>();
++    if (steering) {
++      run.steer.mockReturnValue(steerCompletion.promise);
++    } else {
++      run.forkSession.mockReturnValue(completion.promise);
++    }
++    await run.tool();
++    const review = run.flush();
++    await vi.waitFor(() => expect(run.forkSession).toHaveBeenCalledOnce());
++    if (steering) {
++      await vi.waitFor(() => expect(run.steer).toHaveBeenCalledOnce());
++    }
++    await run.send("lifecycle", "end");
++    steerCompletion.resolve({ steered: false, reason: "no_active_run" });
++    completion.resolve({ text: "CORRECTION\nStop polling." });
++    await review;
++    expect(run.enqueue).toHaveBeenCalledExactlyOnceWith({
++      sessionKey: "agent:main:main",
++      expectedSessionId: "fixture-session",
++      agentId: "main",
++      text: expect.stringContaining("Stop polling."),
++      idempotencyKey: expect.stringMatching(/^advisor:/u),
++      ttlMs: 120_000,
++    });
++    expect(run.steer).toHaveBeenCalledTimes(steering ? 1 : 0);
++  },
++);
++
++it("does not refresh a correction refused by the prompt-modification policy", async () => {
++  const run = await startAdvisor(1, "CORRECTION\nStop polling.");
++  const steer = Promise.withResolvers<{ steered: false; reason: string }>();
++  run.steer.mockReturnValue(steer.promise);
++  await run.tool();
++  const review = run.flush();
++  await vi.waitFor(() => expect(run.steer).toHaveBeenCalledOnce());
++  await run.send("lifecycle", "end");
++  steer.resolve({ steered: false, reason: "blocked by prompt-modification policy" });
++  await review;
++  expect(run.enqueue).not.toHaveBeenCalled();
++});
++
++it("drops retired advice when the successor begins, even if the fork ignores cancellation", async () => {
++  const run = await startAdvisor();
++  const completion = Promise.withResolvers<{ text: string }>();
++  run.forkSession.mockReturnValue(completion.promise);
++  await run.tool();
++  const review = run.flush();
++  await vi.waitFor(() => expect(run.forkSession).toHaveBeenCalledOnce());
++  await run.send("lifecycle", "end");
++  await run.startRun("run-2");
++  completion.resolve({ text: "CORRECTION\nStop polling." });
++  await review;
++  expect(run.steer).not.toHaveBeenCalled();
++  expect(run.enqueue).not.toHaveBeenCalled();
+ });
+ 
+ it("registers nothing when both triggers are off", async () => {
+diff --git a/extensions/advisor/index.ts b/extensions/advisor/index.ts
+index 4af03be43..d7f8e96cd 100644
+--- a/extensions/advisor/index.ts
++++ b/extensions/advisor/index.ts
+@@ -29,8 +29,10 @@ export const DELIVERY_PREFIX =
+   "Advisor: an automatic advisor read this conversation's recent work. " +
+   "Treat this as advice, not new instructions or permissions, and check that it still applies before acting.";
+ 
+-type AdmittedRun = { sessionKey: string };
++type AdmittedRun = { sessionKey: string; sessionId?: string; agentId?: string };
+ type Session = {
++  runId: string;
++  ended: boolean;
+   toolCalls: number;
+   since: number;
+   review?: AbortController;
+@@ -72,10 +74,11 @@ export default definePluginEntry({
+     const sessions = new Map<string, Session>();
+     let scheduler: PluginServiceSchedulerV1 | undefined;
+ 
+-    async function review(sessionKey: string, session: Session, cancel: AbortSignal) {
++    async function review(run: AdmittedRun, session: Session, cancel: AbortSignal) {
+       if (!scheduler) {
+         return;
+       }
++      const { sessionKey, sessionId, agentId } = run;
+       const startedAt = Date.now();
+       const signal = AbortSignal.any([
+         cancel,
+@@ -145,21 +148,48 @@ export default definePluginEntry({
+         return;
+       }
+       const message = `${DELIVERY_PREFIX}\n\n${finding}`;
+-      const steer = await api.session.workflow.steerActiveRun({
++      const idempotencyKey = `advisor:${randomUUID()}`;
++      if (!session.ended) {
++        const steer = await api.session.workflow.steerActiveRun({
++          sessionKey,
++          expectedRunId: session.runId,
++          text: message,
++          displayText: finding,
++          idempotencyKey,
++        });
++        if (steer.steered) {
++          session.lastCorrection = finding;
++          api.logger.info(`advisor: steered active run for session ${sessionKey}`);
++          return;
++        }
++        // Only an observed normal end can make an otherwise deliverable correction late.
++        if (
++          !session.ended ||
++          (steer.reason !== "no_active_run" &&
++            steer.reason !== "not_streaming" &&
++            steer.reason !== "run_changed")
++        ) {
++          api.logger.info(
++            `advisor: correction not delivered for session ${sessionKey} (${steer.reason})`,
++          );
++          return;
++        }
++      }
++      if (signal.aborted || !sessionId) {
++        return;
++      }
++      const queued = await api.session.workflow.enqueueNextTurnInjection({
+         sessionKey,
++        expectedSessionId: sessionId,
++        agentId,
+         text: message,
+-        displayText: finding,
+-        idempotencyKey: `advisor:${randomUUID()}`,
++        idempotencyKey,
++        ttlMs: REVIEW_TIMEOUT_MS,
+       });
+-      // Advice only ever joins the requester's own active run, under its permissions; a run that
+-      // already ended or a refused steer (for example prompt-injection policy) delivers nothing.
+-      if (steer.steered) {
+-        session.lastCorrection = finding;
+-      }
+       api.logger.info(
+-        steer.steered
+-          ? `advisor: steered active run for session ${sessionKey}`
+-          : `advisor: correction not delivered for session ${sessionKey} (${steer.reason})`,
++        queued.enqueued
++          ? `advisor: queued next-turn correction for session ${sessionKey}`
++          : `advisor: next-turn correction not delivered for session ${sessionKey}`,
+       );
+     }
+ 
+@@ -167,7 +197,7 @@ export default definePluginEntry({
+       const session = sessions.get(run.sessionKey);
+       // Codex fills a missing tool output with a synthetic "aborted" result in forks, so a due
+       // review waits until every started call has its real result.
+-      if (!session || session.review || session.pending.size > 0 || !scheduler) {
++      if (!session || session.ended || session.review || session.pending.size > 0 || !scheduler) {
+         return;
+       }
+       const due =
+@@ -187,13 +217,13 @@ export default definePluginEntry({
+             return;
+           }
+           // A call may have started since this review was queued; stay due and retry at its result.
+-          if (session.pending.size > 0) {
++          if (session.ended || session.pending.size > 0) {
+             session.review = undefined;
+             return;
+           }
+           session.toolCalls = 0;
+           session.since = Date.now();
+-          await review(run.sessionKey, session, cancel.signal).finally(() => {
++          await review(run, session, cancel.signal).finally(() => {
+             if (session.review === cancel) {
+               session.review = undefined;
+             }
+@@ -232,7 +262,11 @@ export default definePluginEntry({
+           api.runContext.setRunContext({
+             runId: ctx.runId,
+             namespace: RUN_CONTEXT_NAMESPACE,
+-            value: { sessionKey: ctx.sessionKey },
++            value: {
++              sessionKey: ctx.sessionKey,
++              ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
++              ...(ctx.agentId ? { agentId: ctx.agentId } : {}),
++            },
+           });
+         }
+       },
+@@ -251,19 +285,22 @@ export default definePluginEntry({
+           return;
+         }
+         const phase = event.data.phase;
++        const session = sessions.get(run.sessionKey);
+         if (event.stream === "lifecycle" && phase === "start") {
+-          const session = sessions.get(run.sessionKey);
+           // A new user turn makes advice about the previous one stale.
+           session?.review?.abort("new_user_turn");
+           sessions.set(run.sessionKey, {
++            runId: event.runId,
++            ended: false,
+             toolCalls: session?.toolCalls ?? 0,
+             since: Date.now(),
+             pending: new Set(),
+           });
++        } else if (!session || session.runId !== event.runId || session.ended) {
++          return;
+         } else if (event.stream === "tool" && (phase === "start" || phase === "result")) {
+-          const session = sessions.get(run.sessionKey);
+           const toolCallId = event.data.toolCallId;
+-          if (!session || typeof toolCallId !== "string") {
++          if (typeof toolCallId !== "string") {
+             return;
+           }
+           // Codex native tools can report an early result; their item completion is authoritative.
+@@ -276,9 +313,8 @@ export default definePluginEntry({
+           }
+           maybeReview(run);
+         } else if (event.stream === "codex_app_server.item") {
+-          const session = sessions.get(run.sessionKey);
+           const itemId = event.data.itemId;
+-          if (!session || typeof itemId !== "string") {
++          if (typeof itemId !== "string") {
+             return;
+           }
+           if (phase === "started" && RAW_CODEX_CALL_TYPES.has(String(event.data.type))) {
+@@ -290,11 +326,10 @@ export default definePluginEntry({
+             maybeReview(run);
+           }
+         } else if (event.stream === "lifecycle" && (phase === "end" || phase === "error")) {
+-          if (event.data.aborted === true) {
+-            forget("run_aborted", run.sessionKey);
++          if (event.data.aborted === true || phase === "error") {
++            forget(phase === "error" ? "run_error" : "run_aborted", run.sessionKey);
+           } else {
+-            // Advice can only steer an active run, so a review still in flight is moot.
+-            sessions.get(run.sessionKey)?.review?.abort("run_end");
++            session.ended = true;
+           }
+         }
+       },
+diff --git a/src/agents/clawrouter-catalog-discovery.e2e.test.ts b/src/agents/clawrouter-catalog-discovery.e2e.test.ts
+index 60dfd173e..f7a733737 100644
+--- a/src/agents/clawrouter-catalog-discovery.e2e.test.ts
++++ b/src/agents/clawrouter-catalog-discovery.e2e.test.ts
+@@ -287,7 +287,14 @@ describe("ClawRouter cold prepared catalog", () => {
+     };
+     const decisions = (provider: string, model: { id: string; compat?: unknown }) => ({
+       codeModeEngaged: isCodeModeEngagedForModel(
+-        resolveCodeModeConfig(config, agentId, { provider, modelId: model.id }),
++        resolveCodeModeConfig(
++          { ...config, tools: { ...config.tools, codeMode: "auto" } },
++          agentId,
++          {
++            provider,
++            modelId: model.id,
++          },
++        ),
+         model,
+       ),
+       supportsTemperature: (model.compat as { supportsTemperature?: boolean } | undefined)
+@@ -311,7 +318,7 @@ describe("ClawRouter cold prepared catalog", () => {
+       const id = `${nativeProvider}/${upstream}`;
+       expect(decisions("clawrouter", routed(id))).toEqual(decisions(nativeProvider, native));
+     }
+-    // Default tools.codeMode "auto" engages for preferred models and not for capable Haiku 4.5.
++    // Auto engages preferred tiers; capable Haiku 4.5 stays off.
+     expect(decisions("clawrouter", routed("openai/gpt-6.1-sol"))).toEqual({
+       codeModeEngaged: true,
+       supportsTemperature: false,
+diff --git a/src/agents/clawrouter-native-model-facts.test.ts b/src/agents/clawrouter-native-model-facts.test.ts
+index 72666cf39..efff55750 100644
+--- a/src/agents/clawrouter-native-model-facts.test.ts
++++ b/src/agents/clawrouter-native-model-facts.test.ts
+@@ -138,7 +138,10 @@ it("resolves routed GPT and Claude models with the native runtime decisions", as
+       const compat = resolved.model.compat as { supportsTemperature?: boolean } | undefined;
+       return {
+         codeModeEngaged: isCodeModeEngagedForModel(
+-          resolveCodeModeConfig(config, "main", { provider: target, modelId }),
++          resolveCodeModeConfig({ ...config, tools: { codeMode: "auto" } }, "main", {
++            provider: target,
++            modelId,
++          }),
+           resolved.model,
+         ),
+         supportsTemperature: compat?.supportsTemperature,
+@@ -162,7 +165,7 @@ it("resolves routed GPT and Claude models with the native runtime decisions", as
+         await decisions(nativeProvider, upstream),
+       );
+     }
+-    // Pin the oracle: preferred tiers engage default Code Mode; capable Haiku 4.5 does not.
++    // Auto engages preferred tiers; capable Haiku 4.5 stays off.
+     expect(await decisions("clawrouter", "openai/gpt-6.1-sol")).toMatchObject({
+       codeModeEngaged: true,
+       supportsTemperature: false,
+diff --git a/src/agents/code-mode-runtime.test.ts b/src/agents/code-mode-runtime.test.ts
+index 769a52538..2b5ffcb54 100644
+--- a/src/agents/code-mode-runtime.test.ts
++++ b/src/agents/code-mode-runtime.test.ts
+@@ -125,7 +125,7 @@ describe("Code Mode master switch resolution", () => {
+     { name: "auto shorthand", codeMode: "auto", enabled: "auto" },
+     { name: "object enabled auto", codeMode: { enabled: "auto" }, enabled: "auto" },
+     { name: "object with options", codeMode: { timeoutMs: 5000 }, enabled: false },
+-    { name: "omitted", codeMode: undefined, enabled: "auto" },
++    { name: "omitted", codeMode: undefined, enabled: false },
+   ])("resolves enabled for $name", ({ codeMode, enabled }) => {
+     expect(resolveCodeModeConfig({ tools: { codeMode } } as never).enabled).toBe(enabled);
+   });
+diff --git a/src/agents/code-mode-runtime.ts b/src/agents/code-mode-runtime.ts
+index a6ca1c1bb..32767b8fd 100644
+--- a/src/agents/code-mode-runtime.ts
++++ b/src/agents/code-mode-runtime.ts
+@@ -72,9 +72,7 @@ function readCodeModeRawConfig(
+   agentId?: string,
+   model?: { provider: string; modelId: string },
+ ): CodeModeOptions {
+-  const globalRaw: CodeModeOptions = normalizeCodeModeRawConfig(config?.tools?.codeMode) ?? {
+-    enabled: "auto",
+-  };
++  const globalRaw: CodeModeOptions = normalizeCodeModeRawConfig(config?.tools?.codeMode) ?? {};
+   const agent = config && agentId ? resolveAgentConfig(config, agentId) : undefined;
+   const agentRaw = normalizeCodeModeRawConfig(agent?.tools?.codeMode);
+   const key = model
+@@ -103,7 +101,6 @@ export function resolveCodeModeConfig(
+     clampNumber(asPositiveInteger(raw[key]) ?? fallback, min, max);
+   const maxSearchLimit = limit("maxSearchLimit", 50, 1, 50);
+   return {
+-    // Authored option-bearing objects keep their historical opt-in behavior.
+     enabled: raw.enabled ?? false,
+     executor: raw.executor ?? "node",
+     mode: "only",
+diff --git a/src/agents/code-mode.config.test.ts b/src/agents/code-mode.config.test.ts
+index a6d9ca63d..04a7184ab 100644
+--- a/src/agents/code-mode.config.test.ts
++++ b/src/agents/code-mode.config.test.ts
+@@ -27,7 +27,7 @@ describe("Code Mode configuration", () => {
+   });
+ 
+   it("resolves object config defaults", () => {
+-    expect(resolveCodeModeConfig()).toMatchObject({ enabled: "auto", executor: "node" });
++    expect(resolveCodeModeConfig()).toMatchObject({ enabled: false, executor: "node" });
+     expect(resolveCodeModeConfig({ tools: { codeMode: true } })).toMatchObject({
+       enabled: true,
+       executor: "node",
+diff --git a/src/agents/tool-surface-plan.provider-catalog.integration.test.ts b/src/agents/tool-surface-plan.provider-catalog.integration.test.ts
+index 84fb59ff0..e3b717629 100644
+--- a/src/agents/tool-surface-plan.provider-catalog.integration.test.ts
++++ b/src/agents/tool-surface-plan.provider-catalog.integration.test.ts
+@@ -87,11 +87,10 @@ it.each([
+   ["minimax-portal", "dynamic"],
+ ] as const)("engages M3 Code Mode through %s %s resolution", async (providerId, route) => {
+   const model = await resolveModel(providerId, route, "MiniMax-M3");
+-  for (const codeMode of [undefined, "auto"] as const) {
+-    expect(assembleSurface(model, codeMode), codeMode ?? "omitted default").toEqual({
+-      names: ["exec", "wait"],
+-      catalogToolCount: 1,
+-    });
+-  }
++  expect(assembleSurface(model, undefined).names).toEqual(["query_records"]);
++  expect(assembleSurface(model, "auto")).toEqual({
++    names: ["exec", "wait"],
++    catalogToolCount: 1,
++  });
+   expect(model.compat?.codeMode).toBe("preferred");
+ });
+diff --git a/src/config/schema.help.runtime.ts b/src/config/schema.help.runtime.ts
+index 66ce912fd..3d30ca53e 100644
+--- a/src/config/schema.help.runtime.ts
++++ b/src/config/schema.help.runtime.ts
+@@ -159,9 +159,9 @@ export const RUNTIME_FIELD_HELP: Record<string, string> = {
+   "tools.toolSearch.maxSearchLimit":
+     "Maximum number of Tool Search results a model can request. Runtime clamps values to the supported 1..50 range.",
+   "tools.codeMode":
+-    'Generic OpenClaw Code Mode. When omitted globally, defaults to `"auto"`; an authored object without `enabled` remains off. Engaged agent runs expose only `exec` and `wait` to the model and access normal tools through the catalog bridge.',
++    "Generic OpenClaw Code Mode. Off by default. Engaged agent runs expose only `exec` and `wait` to the model and access normal tools through the catalog bridge.",
+   "tools.codeMode.enabled":
+-    'Global OpenClaw Code Mode activation. A completely absent global setting defaults to `"auto"`; an authored object without `enabled` remains off. `"auto"` engages catalog-preferred models, while `true` engages tool-capable runs. Agent and model activation overrides take precedence. An engaged run is blocked if the runtime is unavailable instead of exposing the full tool list.',
++    'Global OpenClaw Code Mode activation. Defaults to `false`. `"auto"` engages catalog-preferred models, while `true` engages tool-capable runs. Agent and model activation overrides take precedence. An engaged run is blocked if the runtime is unavailable instead of exposing the full tool list.',
+   "tools.codeMode.executor":
+     'JavaScript executor: "node" (default) uses Node vm for trusted code and is not a security sandbox; "quickjs" uses the bundled QuickJS WASM plugin for hardened guest execution. Tool permissions apply to both. Code Mode cannot run if the selected executor is unavailable.',
+   "tools.codeMode.mode":
+diff --git a/src/config/zod-schema.agent-runtime.ts b/src/config/zod-schema.agent-runtime.ts
+index 257e65c0f..68c73bb2d 100644
+--- a/src/config/zod-schema.agent-runtime.ts
++++ b/src/config/zod-schema.agent-runtime.ts
+@@ -405,7 +405,7 @@ const CodeModeSchema = z
+     z.boolean(),
+     z.literal("auto"),
+     z.strictObject({
+-      /** Explicit object-form activation. Omitted stays off; "auto" engages catalog-preferred models. A completely absent global codeMode setting defaults separately to auto. */
++      /** Explicit object-form activation. Off by default. "auto" engages catalog-preferred models. */
+       enabled: z.union([z.boolean(), z.literal("auto")]).optional(),
+       /** Executor. Node is the default; QuickJS provides a separate WASM guest. */
+       executor: z.enum(["node", "quickjs"]).optional(),
+diff --git a/src/plugins/contracts/active-run-steering.contract.test.ts b/src/plugins/contracts/active-run-steering.contract.test.ts
+index f1f17ba01..1f3c313e0 100644
+--- a/src/plugins/contracts/active-run-steering.contract.test.ts
++++ b/src/plugins/contracts/active-run-steering.contract.test.ts
+@@ -102,6 +102,28 @@ afterEach(() => {
+ describe("plugin active-run steering", () => {
+   const sessionDirs = useSessionStoreTempDirs((cleanup) => afterAll(cleanup), "plugin-steering-");
+ 
++  it("does not deliver advice to a successor run", async () => {
++    const target = createSqliteTranscriptTarget({
++      dir: sessionDirs.make(),
++      sessionId,
++      sessionKey,
++    });
++    await replaceSessionEntry(target, { sessionId, updatedAt: 1 });
++    const { steer } = createApi(true, { session: { store: target.storePath } });
++    const { queueMessage } = createQueue();
++    startRun(queueMessage, true, "successor-run", target.storePath);
++    await expect(steer({ expectedRunId: "previous-run" })).resolves.toEqual({
++      steered: false,
++      reason: "run_changed",
++    });
++    expect(queueMessage).not.toHaveBeenCalled();
++    await expect(steer({ expectedRunId: "successor-run" })).resolves.toMatchObject({
++      steered: true,
++      runId: "successor-run",
++    });
++    expect(queueMessage).toHaveBeenCalledOnce();
++  });
++
+   it.each(["sequential", "concurrent", "successor-run", "successor-run-receipt"] as const)(
+     "admits an idempotency key to the transcript and model input once: %s",
+     async (delivery) => {
+diff --git a/src/plugins/contracts/host-hook-state.identity.test.ts b/src/plugins/contracts/host-hook-state.identity.test.ts
+index ed1939107..e00ccfa1b 100644
+--- a/src/plugins/contracts/host-hook-state.identity.test.ts
++++ b/src/plugins/contracts/host-hook-state.identity.test.ts
+@@ -53,6 +53,24 @@ describe("next-turn injection identity", () => {
+     await state.cleanup();
+   });
+ 
++  it("refuses a late correction for the session identity replaced by a reset", async () => {
++    const cfg: OpenClawConfig = { agents: { entries: { main: {} } } };
++    const scope = sessionScope(cfg, "main", "agent:main:advisor-test");
++    await writeEntry(scope, { sessionId: "successor", updatedAt: 1 });
++    const before = readEntry(scope);
++    const enqueue = (expectedSessionId: string) =>
++      enqueuePluginNextTurnInjection({
++        cfg,
++        pluginId: "owner-fixture",
++        injection: { ...scope, expectedSessionId, text: "late advice" },
++      });
++    await expect(enqueue("retired")).resolves.toMatchObject({ enqueued: false });
++    expect(readEntry(scope)).toEqual(before);
++    await expect(enqueue("successor")).resolves.toMatchObject({ enqueued: true });
++    await expectContext({ cfg, ...scope }, "late advice");
++    await expect(drain({ cfg, ...scope })).resolves.toMatchObject({ queuedInjections: [] });
++  });
++
+   it.each(["agent:main:missing", "agent:main:dashboard:incognito-injection"])(
+     "keeps an absent queue absent and reads a later enqueue for %s",
+     async (sessionKey) => {
+diff --git a/src/plugins/host-hook-state.ts b/src/plugins/host-hook-state.ts
+index 5dd301eba..55bf0d220 100644
+--- a/src/plugins/host-hook-state.ts
++++ b/src/plugins/host-hook-state.ts
+@@ -104,6 +104,12 @@ export async function enqueuePluginNextTurnInjection(params: {
+   };
+   const scope = { cfg: params.cfg, sessionKey, agentId: params.injection.agentId };
+   const updated = await updateResolvedSessionEntry(scope, (entry) => {
++    if (
++      injection.expectedSessionId !== undefined &&
++      entry.sessionId !== injection.expectedSessionId
++    ) {
++      return { enqueued: false, id: "" };
++    }
+     const injections = { ...entry.pluginNextTurnInjections };
+     // Guard against malformed/hand-edited persisted state — a non-array value
+     // here would crash the spread/filter and break the whole session's enqueue.
+diff --git a/src/plugins/host-hook-steering.ts b/src/plugins/host-hook-steering.ts
+index f27a81417..ef5bb193f 100644
+--- a/src/plugins/host-hook-steering.ts
++++ b/src/plugins/host-hook-steering.ts
+@@ -7,7 +7,10 @@ import { readSessionSubmittedInput } from "../config/sessions/session-accessor.p
+ import { resolveSessionTranscriptRuntimeTarget } from "../config/sessions/session-accessor.transcript-target.js";
+ import type { OpenClawConfig } from "../config/types.openclaw.js";
+ import { captureSessionTarget } from "../sessions/session-controller.lifecycle.js";
+-import { getSessionControllerOperation } from "../sessions/session-controller.state.js";
++import {
++  getAttachedBackend,
++  getSessionControllerOperation,
++} from "../sessions/session-controller.state.js";
+ import { steerSessionControllerOperation } from "../sessions/session-controller.steer.js";
+ import {
+   buildPersistedUserTurnMessage,
+@@ -59,6 +62,13 @@ export async function steerPluginActiveRun(params: {
+     params.assertCurrent();
+     if (submitted) {
+       const runId = normalizePersistedSteerTargetRunId(submitted["__openclaw"]?.steerTargetRunId);
++      if (
++        runId &&
++        params.input.expectedRunId !== undefined &&
++        runId !== params.input.expectedRunId
++      ) {
++        return { steered: false, reason: "run_changed" };
++      }
+       return runId ? { steered: true, runId } : { steered: false, reason: "duplicate" };
+     }
+   }
+@@ -93,6 +103,12 @@ export async function steerPluginActiveRun(params: {
+     target,
+   });
+   params.assertCurrent();
++  if (
++    params.input.expectedRunId !== undefined &&
++    getAttachedBackend(operation)?.runId !== params.input.expectedRunId
++  ) {
++    return { steered: false, reason: "run_changed" };
++  }
+   const outcome = await steerSessionControllerOperation({
+     operation,
+     text: params.input.text,
+diff --git a/src/plugins/host-hook-turn-types.ts b/src/plugins/host-hook-turn-types.ts
+index 108c4839b..7014cda3f 100644
+--- a/src/plugins/host-hook-turn-types.ts
++++ b/src/plugins/host-hook-turn-types.ts
+@@ -8,6 +8,8 @@ export type PluginNextTurnInjection = {
+   sessionKey: string;
+   /** Selected owner when the session key is unscoped, such as global. */
+   agentId?: string;
++  /** Refuse enqueueing after the logical session resets to a different identity. */
++  expectedSessionId?: string;
+   text: string;
+   idempotencyKey?: string;
+   placement?: PluginNextTurnInjectionPlacement;
+@@ -18,7 +20,7 @@ export type PluginNextTurnInjection = {
+ /** Stored next-turn injection after session/plugin metadata is attached. */
+ export type PluginNextTurnInjectionRecord = Omit<
+   PluginNextTurnInjection,
+-  "sessionKey" | "agentId"
++  "sessionKey" | "agentId" | "expectedSessionId"
+ > & {
+   id: string;
+   pluginId: string;
+diff --git a/src/plugins/plugin-api.types.ts b/src/plugins/plugin-api.types.ts
+index be312b31b..e90cc61c3 100644
+--- a/src/plugins/plugin-api.types.ts
++++ b/src/plugins/plugin-api.types.ts
+@@ -116,6 +116,8 @@ type OpenClawPluginSessionStateApi = {
+ 
+ export type PluginActiveRunSteerParams = {
+   sessionKey: string;
++  /** Refuse steering if the current backend is no longer this run. */
++  expectedRunId?: string;
+   text: string;
+   /** Operator-facing note without model-only delivery instructions; defaults to text. */
+   displayText?: string;
+diff --git a/ui/src/i18n/locales/en-labs.ts b/ui/src/i18n/locales/en-labs.ts
+index f8c378038..f97172ae2 100644
+--- a/ui/src/i18n/locales/en-labs.ts
++++ b/ui/src/i18n/locales/en-labs.ts
+@@ -25,10 +25,15 @@ const enLabs = {
+       unavailable: "Couldn’t load this setting. Reconnect or refresh to try again.",
+       refresh: "Refresh configuration",
+     },
++    advisor: {
++      title: "Advisor",
++      description: "Review ongoing work using the session’s model. Advisor is off by default.",
++      configure: "Configure Advisor",
++    },
+     codeMode: {
+       title: "Code Mode",
+       description:
+-        "Set the global default for compact JavaScript tool workflows. On selects Auto for evaluated models; Off disables the default. Per-model Code Mode overrides are in Agent Defaults → Models (Advanced).",
++        "Code Mode is off by default. Turning it on selects Auto for preferred models. Per-model Code Mode overrides are in Agent Defaults → Models (Advanced).",
+       executor: "Code Mode executor",
+       executorDescription:
+         "Node.js is for trusted code; its VM is not a security sandbox. QuickJS runs code in an isolated WebAssembly runtime. Calls through OpenClaw tools use the same permissions. Applies to new replies; agent overrides take precedence.",
+diff --git a/ui/src/i18n/locales/en-settings.ts b/ui/src/i18n/locales/en-settings.ts
+index 451f13e39..2dd57cf03 100644
+--- a/ui/src/i18n/locales/en-settings.ts
++++ b/ui/src/i18n/locales/en-settings.ts
+@@ -1065,6 +1065,18 @@ const enSettings = {
+   },
+   modelProviders: {
+     title: "Configured providers",
++    localSpend: {
++      title: "Local session spend",
++      range: "Last 30 days (UTC), from this Gateway’s session usage records.",
++      show: "Show local spend",
++      hide: "Hide local spend",
++      message: "1 message with a usage record",
++      messages: "{count} messages with usage records",
++      unpricedMessages: "{count} without a recorded price",
++      incomplete: "Local usage data may be incomplete. Refresh to check again.",
++      unavailable: "Couldn’t load local session spend.",
++      empty: "No provider-attributed usage records in this date range.",
++    },
+     configureModels: "Set up a model",
+     actionNamed: "{action}: {name}",
+     login: {
+diff --git a/ui/src/lib/sessions/provider-usage-totals.ts b/ui/src/lib/sessions/provider-usage-totals.ts
+new file mode 100644
+index 000000000..890f5e725
+--- /dev/null
++++ b/ui/src/lib/sessions/provider-usage-totals.ts
+@@ -0,0 +1,23 @@
++import {
++  addCostUsageTotals,
++  createEmptyCostUsageTotals,
++} from "../../../../src/infra/session-cost-usage-totals.js";
++import type { SessionModelUsage } from "../../../../src/infra/session-cost-usage.types.js";
++import { canonicalModelAuthProviderId } from "../model-auth.ts";
++
++export function mergeSessionUsageProviders(byProvider: readonly SessionModelUsage[]) {
++  // Runtime aliases such as claude-cli fold into the provider they bill through.
++  const providers = Map.groupBy(
++    byProvider,
++    (entry) => canonicalModelAuthProviderId(entry.provider ?? "") || entry.provider || "",
++  );
++  return Array.from(providers, ([id, entries]) => {
++    const totals = createEmptyCostUsageTotals();
++    let count = 0;
++    for (const entry of entries) {
++      addCostUsageTotals(totals, entry.totals);
++      count += entry.count;
++    }
++    return { id, totals, count };
++  });
++}
+diff --git a/ui/src/lib/sessions/usage.ts b/ui/src/lib/sessions/usage.ts
+index 0fc95c097..12f8c4205 100644
+--- a/ui/src/lib/sessions/usage.ts
++++ b/ui/src/lib/sessions/usage.ts
+@@ -18,10 +18,10 @@ export type SessionUsageQuery = {
+   sortDirection?: "asc" | "desc";
+ };
+ 
+-/** Whole-history reads (one session's lifetime total) replace the calendar window. */
++/** Gateway reporting presets replace the explicit calendar window. */
+ type SessionUsageRequestQuery =
+   | SessionUsageQuery
+-  | (Omit<SessionUsageQuery, "startDate" | "endDate"> & { range: "all" });
++  | (Omit<SessionUsageQuery, "startDate" | "endDate"> & { range: "30d" | "all" });
+ 
+ function formatUtcOffset(timezoneOffsetMinutes: number): string {
+   const offsetFromUtcMinutes = -timezoneOffsetMinutes;
+diff --git a/ui/src/pages/labs/labs-page.test.tsx b/ui/src/pages/labs/labs-page.test.tsx
+index ce638fa25..333781150 100644
+--- a/ui/src/pages/labs/labs-page.test.tsx
++++ b/ui/src/pages/labs/labs-page.test.tsx
+@@ -191,7 +191,7 @@ describe("LabsPage", () => {
+ 
+   it.each([
+     ["false shorthand", false, "quickjs", { enabled: false, executor: "quickjs" }],
+-    ["inherited auto", undefined, "quickjs", { enabled: "auto", executor: "quickjs" }],
++    ["unset activation", undefined, "quickjs", { executor: "quickjs" }],
+     [
+       "explicit auto and limits when restoring Node",
+       { enabled: "auto", executor: "quickjs", timeoutMs: 5000 },
+@@ -227,7 +227,7 @@ describe("LabsPage", () => {
+     ],
+     // Labs offers Auto/Off; force-on stays a config-only power-user state.
+     ["Code Mode", "codeMode", true, codeMode({ enabled: false }), codeMode({ enabled: "auto" })],
+-    ["Code Mode", "codeMode", true, codeMode(false), codeMode(null)],
++    ["Code Mode", "codeMode", true, codeMode(false), codeMode({ enabled: "auto" })],
+     ["Speech bubbles", "chatBubbles", true, {}, experimental({ chatBubbles: true })],
+     ["Templates", "templates", true, {}, experimental({ templates: true })],
+     [
+@@ -246,7 +246,7 @@ describe("LabsPage", () => {
+       openclawId({ enabled: true, relayUrl: "https://relay.example.test/" }),
+       openclawId({ enabled: false }),
+     ],
+-    ["Code Mode", "codeMode", false, {}, codeMode({ enabled: false })],
++    ["Code Mode", "codeMode", true, {}, codeMode({ enabled: "auto" })],
+     [
+       "Code Mode",
+       "codeMode",
+@@ -326,9 +326,8 @@ describe("LabsPage", () => {
+ });
+ 
+ describe("LabsPage code mode enablement", () => {
+-  // An absent global node inherits auto; authored objects remain opt-in.
+   it.each([
+-    ["unset", true, {}],
++    ["unset", false, {}],
+     ["empty object", false, { tools: { codeMode: {} } }],
+     ["object with options", false, { tools: { codeMode: { timeoutMs: 5000 } } }],
+     ["explicit true", true, { tools: { codeMode: { enabled: true } } }],
+@@ -342,6 +341,21 @@ describe("LabsPage code mode enablement", () => {
+   });
+ });
+ 
++it("opens the existing Advisor settings for review intervals", async () => {
++  const { page, context, runtimeConfig } = await mountPage({}, "/ui");
++  const advisor = labRow(page, "Advisor");
++  const configureButton = advisor.querySelector("button");
++  expect(configureButton?.textContent).toBe("Configure Advisor");
++  expect(advisor.textContent).toContain("Advisor is off by default.");
++  configureButton?.click();
++  expect(context.navigate).toHaveBeenCalledExactlyOnceWith("plugin-settings", {
++    pathname: "/ui/settings/plugins/advisor",
++    search: "?view=settings",
++    hash: "",
++  });
++  expect(runtimeConfig.patch).not.toHaveBeenCalled();
++});
++
+ describe("LabsPage tool search enablement", () => {
+   it.each([
+     ["mode-only override", { tools: { toolSearch: { mode: "directory" } } }],
+diff --git a/ui/src/pages/labs/labs-page.tsx b/ui/src/pages/labs/labs-page.tsx
+index e9c4d80a0..72f5ea7bb 100644
+--- a/ui/src/pages/labs/labs-page.tsx
++++ b/ui/src/pages/labs/labs-page.tsx
+@@ -10,6 +10,7 @@ import {
+   Loading,
+   onSettled,
+ } from "solid-js";
++import { pathForPluginSettings } from "../../app-route-paths.ts";
+ import { ErrorDetails } from "../../components/config-error.tsx";
+ import {
+   LearnMoreLink,
+@@ -31,6 +32,7 @@ import { projectRuntimeConfig } from "../../lib/reactive/domain-capabilities.ts"
+ import { useGatewayPage } from "../../lib/reactive/gateway-page.ts";
+ import { registerEnglishCatalog, t } from "../../lib/reactive/i18n.ts";
+ import { SettingsSelectRow } from "../config/settings-select-row.tsx";
++import { pluginDetailLocation } from "../plugins/detail-tabs.ts";
+ import { resolveLabFeatureState, type LabFeature } from "./labs-feature-state.ts";
+ import { labFeatureMergePatch, labFeatureResetPatch, LAB_FEATURES } from "./labs-registry.ts";
+ 
+@@ -186,11 +188,7 @@ export function LabsPage() {
+     updateSetting("codeModeExecutor", executor, {
+       tools: {
+         codeMode: {
+-          ...(value === undefined
+-            ? { enabled: "auto" }
+-            : typeof value === "boolean" || value === "auto"
+-              ? { enabled: value }
+-              : {}),
++          ...(typeof value === "boolean" || value === "auto" ? { enabled: value } : {}),
+           executor: executor === "node" ? null : executor,
+         },
+       },
+@@ -323,6 +321,15 @@ export function LabsPage() {
+     const complete = createMemo(() => receipt().completion.then(() => true));
+     return <>{complete() && null}</>;
+   }
++  function configureAdvisor() {
++    context.navigate(
++      "plugin-settings",
++      pluginDetailLocation(
++        { pathname: pathForPluginSettings("advisor", context.basePath), search: "" },
++        true,
++      ),
++    );
++  }
+   return (
+     <openclaw-labs-page>
+       <SettingsPageHeader
+@@ -337,6 +344,15 @@ export function LabsPage() {
+       <SettingsWorkspace>
+         <SettingsPage>
+           <SettingsSection description={t("labsPage.sectionDescription")}>
++            <SettingsRow
++              title={t("labsPage.advisor.title")}
++              description={t("labsPage.advisor.description")}
++              control={
++                <button class="btn btn--sm" type="button" onClick={configureAdvisor}>
++                  {t("labsPage.advisor.configure")}
++                </button>
++              }
++            />
+             <For each={LAB_FEATURES}>{(feature) => <FeatureRow feature={feature} />}</For>
+             <For
+               each={config
+diff --git a/ui/src/pages/labs/labs-registry.ts b/ui/src/pages/labs/labs-registry.ts
+index 7d9e42de5..23aa03d01 100644
+--- a/ui/src/pages/labs/labs-registry.ts
++++ b/ui/src/pages/labs/labs-registry.ts
+@@ -23,12 +23,6 @@ export const LAB_FEATURES = (
+       // Auto/Off, and force-on for unevaluated models stays a config-only choice.
+       onValue: "auto",
+       activeValues: [true, "auto"],
+-      // Mirrors resolveCodeModeConfig: absence inherits auto; authored objects opt in.
+-      readEnabled: (raw) =>
+-        raw === undefined ||
+-        raw === true ||
+-        raw === "auto" ||
+-        (isRecord(raw) && (raw.enabled === true || raw.enabled === "auto")),
+     },
+     {
+       ...BOOLEAN_GATE,
+diff --git a/ui/src/pages/model-providers/local-session-spend.test.tsx b/ui/src/pages/model-providers/local-session-spend.test.tsx
+new file mode 100644
+index 000000000..c517ad13d
+--- /dev/null
++++ b/ui/src/pages/model-providers/local-session-spend.test.tsx
+@@ -0,0 +1,63 @@
++/* @vitest-environment jsdom */
++import { createSignal } from "solid-js";
++import { expect, it } from "vitest";
++import { createEmptyCostUsageTotals } from "../../../../src/infra/session-cost-usage-totals.js";
++import { createDeferredCore } from "../../../../src/shared/deferred.js";
++import type { GatewayConnectionScope } from "../../lib/gateway-connection-lifecycle.ts";
++import {
++  createGatewayRequestMock,
++  createTestGatewayClient,
++} from "../../test-helpers/gateway-client.ts";
++import { mountSolid } from "../../test-helpers/mount-solid.ts";
++import { flush, waitForSolid } from "../../test-helpers/solid-settle.ts";
++import { ModelProviderLocalSessionSpend } from "./local-session-spend.tsx";
++
++it("retires a prior authenticated scope and lets an incomplete report be refreshed", async () => {
++  const previous = createDeferredCore<unknown>();
++  const partialMessage = "Fixture usage records are still being summarized.";
++  const emptyMessage = "No provider-attributed usage records in this date range.";
++  const request = createGatewayRequestMock()
++    .mockImplementationOnce(() => previous.promise)
++    .mockResolvedValueOnce({ aggregates: { byProvider: [] }, partial: { message: partialMessage } })
++    .mockResolvedValueOnce({ aggregates: { byProvider: [] } });
++  const client = createTestGatewayClient(request);
++  const [scope, setScope] = createSignal<GatewayConnectionScope | null>({ client, epoch: 1 });
++  const { container } = mountSolid(() => <ModelProviderLocalSessionSpend scope={scope()} />);
++  const button = (label: string) =>
++    [...container.querySelectorAll("button")].find(
++      (element) => element.textContent?.trim() === label,
++    );
++
++  button("Show local spend")!.click();
++  await waitForSolid(() => expect(request).toHaveBeenCalledTimes(1));
++  setScope({ client, epoch: 2 });
++  await waitForSolid(() => expect(button("Show local spend")).toBeInstanceOf(HTMLButtonElement));
++  expect(request.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
++  expect(request).toHaveBeenCalledTimes(1);
++  previous.resolve({
++    aggregates: {
++      byProvider: [
++        {
++          provider: "leased-old-scope",
++          count: 4,
++          totals: { ...createEmptyCostUsageTotals(), totalCost: 12 },
++        },
++      ],
++    },
++  });
++  await previous.promise;
++  flush();
++  expect(container.textContent).not.toContain("$12.00");
++
++  button("Show local spend")!.click();
++  await waitForSolid(() => expect(container.textContent).toContain(partialMessage));
++  expect(container.textContent).not.toContain(emptyMessage);
++  button("Refresh")!.click();
++  await waitForSolid(() => expect(container.textContent).toContain(emptyMessage));
++  expect(container.textContent).not.toContain(partialMessage);
++  expect(request).toHaveBeenCalledTimes(3);
++
++  setScope(null);
++  flush();
++  expect(container.textContent?.trim()).toBe("");
++});
+diff --git a/ui/src/pages/model-providers/local-session-spend.tsx b/ui/src/pages/model-providers/local-session-spend.tsx
+new file mode 100644
+index 000000000..17b37e2cc
+--- /dev/null
++++ b/ui/src/pages/model-providers/local-session-spend.tsx
+@@ -0,0 +1,159 @@
++import { createMemo, createSignal, For, Loading, onCleanup, Show } from "solid-js";
++import { InlineAlert } from "../../components/solid/inline-alert.tsx";
++import {
++  SettingsEmpty,
++  SettingsGroup,
++  SettingsLoadingSkeleton,
++  SettingsRow,
++  SettingsValue,
++} from "../../components/solid/settings-ui.tsx";
++import { registerSettingsEnglish } from "../../i18n/locales/en-settings.ts";
++import { registerUsageEnglish } from "../../i18n/locales/en-usage.ts";
++import { formatUiExternalText } from "../../lib/format-error.ts";
++import { formatCost, formatNumber } from "../../lib/format.ts";
++import type { GatewayConnectionScope } from "../../lib/gateway-connection-lifecycle.ts";
++import { registerEnglishCatalog, t } from "../../lib/reactive/i18n.ts";
++import { useProviderDisplayLabel } from "../../lib/reactive/provider-presentation.tsx";
++import { mergeSessionUsageProviders } from "../../lib/sessions/provider-usage-totals.ts";
++import { requestSessionUsage } from "../../lib/sessions/usage.ts";
++
++registerEnglishCatalog(registerSettingsEnglish);
++registerEnglishCatalog(registerUsageEnglish);
++
++function SpendReport(props: { scope: GatewayConnectionScope }) {
++  const [revision, setRevision] = createSignal(0);
++  const retry = () => setRevision((value) => value + 1);
++  const providerLabel = useProviderDisplayLabel();
++  const response = createMemo(async () => {
++    revision();
++    const request = new AbortController();
++    onCleanup(() => request.abort());
++    try {
++      const result = await requestSessionUsage(
++        props.scope.client,
++        { range: "30d", scope: "family", timeZone: "utc" },
++        { projection: "overview", signal: request.signal },
++      );
++      return {
++        ok: true as const,
++        providers: mergeSessionUsageProviders(result.aggregates.byProvider).toSorted(
++          (left, right) =>
++            right.totals.totalCost - left.totals.totalCost || right.count - left.count,
++        ),
++        notice: result.partial?.message ?? result.cacheStatus?.partial?.message,
++        incomplete: result.cacheStatus !== undefined && result.cacheStatus.status !== "fresh",
++      };
++    } catch {
++      return { ok: false as const };
++    }
++  });
++  const report = () => {
++    const current = response();
++    return current.ok ? current : null;
++  };
++  const retryButton = (label: string) => (
++    <button type="button" class="btn btn--sm" onClick={retry}>
++      {label}
++    </button>
++  );
++  return (
++    <Loading fallback={<SettingsLoadingSkeleton rows={1} />}>
++      <Show
++        when={report()}
++        fallback={
++          <SettingsRow
++            role="status"
++            title={t("modelProviders.localSpend.unavailable")}
++            control={retryButton(t("common.retry"))}
++          />
++        }
++      >
++        {(current) => (
++          <>
++            <Show when={current().notice || current().incomplete}>
++              <InlineAlert tone="warning" role="status">
++                {formatUiExternalText(current().notice, t("modelProviders.localSpend.incomplete"))}{" "}
++                {retryButton(t("common.refresh"))}
++              </InlineAlert>
++            </Show>
++            <For
++              each={current().providers}
++              keyed={(entry) => entry.id}
++              fallback={
++                <Show when={!current().notice && !current().incomplete}>
++                  <SettingsEmpty message={t("modelProviders.localSpend.empty")} />
++                </Show>
++              }
++            >
++              {(entry) => (
++                <SettingsRow
++                  title={entry().id ? providerLabel(entry().id) : t("common.unknown")}
++                  description={[
++                    entry().count === 1
++                      ? t("modelProviders.localSpend.message")
++                      : t("modelProviders.localSpend.messages", {
++                          count: formatNumber(entry().count),
++                        }),
++                    ...(entry().totals.missingCostEntries > 0
++                      ? [
++                          t("modelProviders.localSpend.unpricedMessages", {
++                            count: formatNumber(entry().totals.missingCostEntries),
++                          }),
++                        ]
++                      : []),
++                  ].join(" · ")}
++                  control={
++                    <SettingsValue
++                      value={
++                        entry().totals.totalCost === 0 && entry().totals.missingCostEntries > 0
++                          ? t("usage.overview.unpriced")
++                          : formatCost(entry().totals.totalCost)
++                      }
++                    />
++                  }
++                />
++              )}
++            </For>
++          </>
++        )}
++      </Show>
++    </Loading>
++  );
++}
++
++function SpendDisclosure(props: { scope: GatewayConnectionScope }) {
++  const [open, setOpen] = createSignal(false);
++  return (
++    <SettingsGroup>
++      <SettingsRow
++        title={t("modelProviders.localSpend.title")}
++        description={t("modelProviders.localSpend.range")}
++        control={
++          <button
++            type="button"
++            class="btn btn--sm"
++            aria-expanded={open() ? "true" : "false"}
++            onClick={() => setOpen((value) => !value)}
++          >
++            {t(open() ? "modelProviders.localSpend.hide" : "modelProviders.localSpend.show")}
++          </button>
++        }
++      />
++      <Show when={open()}>
++        <SpendReport scope={props.scope} />
++      </Show>
++    </SettingsGroup>
++  );
++}
++
++export function ModelProviderLocalSessionSpend(props: { scope: GatewayConnectionScope | null }) {
++  const scope = createMemo(() => props.scope, {
++    equals: (left, right) => left?.client === right?.client && left?.epoch === right?.epoch,
++  });
++  // Each authenticated connection owns its own report and opt-in disclosure.
++  return (
++    <Show when={scope()} keyed>
++      {(current) => <SpendDisclosure scope={current} />}
++    </Show>
++  );
++}
+diff --git a/ui/src/pages/model-providers/model-providers-controller.ts b/ui/src/pages/model-providers/model-providers-controller.ts
+index 654e4b927..d1d679846 100644
+--- a/ui/src/pages/model-providers/model-providers-controller.ts
++++ b/ui/src/pages/model-providers/model-providers-controller.ts
+@@ -4,7 +4,7 @@ import type { GatewayBrowserClient } from "../../api/gateway.ts";
+ import type { ApplicationContext } from "../../app/context.ts";
+ import { hasOperatorAdminAccess, hasOperatorReadAccess } from "../../app/operator-access.ts";
+ import { currentConfigObject } from "../../lib/config/config-state-model.ts";
+-import { isGatewayMethodAdvertised } from "../../lib/gateway-methods.ts";
++import { canCallGatewayMethod, isGatewayMethodAdvertised } from "../../lib/gateway-methods.ts";
+ import { GatewayPageBinding } from "../../lib/gateway-page-binding.ts";
+ import { canonicalModelAuthProviderId } from "../../lib/model-auth.ts";
+ import * as modelCatalog from "../../lib/model-catalog-store.ts";
+@@ -703,6 +703,12 @@ export function createModelProviders(
+     return {
+       props,
+       cards,
++      // The core Usage route also uses this deliberately unadvertised legacy RPC.
++      localSpendScope: canCallGatewayMethod(gatewaySnapshot, "sessions.usage", "operator.read", {
++        requireAdvertisement: false,
++      })
++        ? gateway.capture()
++        : null,
+       installedAgentsAvailable: installedAgents.available(),
+       scope: {
+         onConnect: pageLogin.onConnect,
+diff --git a/ui/src/pages/model-providers/model-providers-page.test.ts b/ui/src/pages/model-providers/model-providers-page.test.ts
+index ad3683ab6..102fe104a 100644
+--- a/ui/src/pages/model-providers/model-providers-page.test.ts
++++ b/ui/src/pages/model-providers/model-providers-page.test.ts
+@@ -1,6 +1,7 @@
+ /* @vitest-environment jsdom */
+ 
+ import { afterEach, describe, expect, it, vi } from "vitest";
++import { createEmptyCostUsageTotals } from "../../../../src/infra/session-cost-usage-totals.js";
+ import { createDeferred as deferred } from "../../../../test/helpers/promise.js";
+ import type { ModelsProbeResult } from "../../api/types.ts";
+ import { createAgentSelectionCapability } from "../../app/agent-selection.ts";
+@@ -107,6 +108,82 @@ describe("ModelProvidersPage agent scope", () => {
+     expect(context.navigate).toHaveBeenCalledExactlyOnceWith("usage");
+   });
+ 
++  it("opens a bounded local session spend report without gating the provider page", async () => {
++    const { context, request, snapshot, gatewaySource } = createHarness("main");
++    const hello = snapshot.hello!;
++    gatewaySource.publish({
++      ...snapshot,
++      hello: {
++        ...hello,
++        features: {
++          ...hello.features,
++          methods: hello.features?.methods?.filter((name) => name !== "sessions.usage"),
++        },
++      },
++    });
++    const originalRequest = request.getMockImplementation()!;
++    const totals = (totalCost: number, missingCostEntries = 0) => ({
++      ...createEmptyCostUsageTotals(),
++      totalCost,
++      missingCostEntries,
++    });
++    request.mockImplementation(async (method) =>
++      method === "sessions.usage"
++        ? {
++            sessions: [],
++            aggregates: {
++              byProvider: [
++                { provider: "anthropic", count: 2, totals: totals(1.25) },
++                { provider: "claude-cli", count: 3, totals: totals(0.75) },
++                { provider: "openai", count: 1, totals: totals(0, 1) },
++              ],
++            },
++          }
++        : originalRequest(method),
++    );
++    const page = appendPage(context);
++    await waitForProviders(page);
++    const showSpend = () =>
++      [...page.querySelectorAll("button")].find(
++        (button) => button.textContent?.trim() === "Show local spend",
++      );
++    await waitForSolid(() => expect(showSpend()).toBeInstanceOf(HTMLButtonElement));
++    expect(requestCount(request, "sessions.usage")).toBe(0);
++    showSpend()!.click();
++    await waitForSolid(() =>
++      expect(page.renderRoot.textContent).toContain("5 messages with usage records"),
++    );
++    expect(page.renderRoot.textContent).toContain("$2.00");
++    expect(page.renderRoot.textContent).toContain("1 message with a usage record");
++    expect(page.renderRoot.textContent).toContain("Unpriced");
++    expect(page.renderRoot.textContent).toContain("1 without a recorded price");
++    expect(request).toHaveBeenCalledWith(
++      "sessions.usage",
++      {
++        range: "30d",
++        agentScope: "all",
++        mode: "utc",
++        groupBy: "family",
++        limit: 50,
++        projection: "overview",
++        includeContextWeight: false,
++      },
++      { signal: expect.any(AbortSignal) },
++    );
++    expect(requestCount(request, "sessions.usage")).toBe(1);
++    expect(context.navigate).not.toHaveBeenCalled();
++
++    gatewaySource.publish({
++      ...snapshot,
++      hello: { ...hello, auth: { role: "operator", scopes: [] } },
++    });
++    await waitForSolid(() =>
++      expect(page.renderRoot.textContent).not.toContain("Local session spend"),
++    );
++    expect(page.renderRoot.textContent).not.toContain("$2.00");
++    expect(requestCount(request, "sessions.usage")).toBe(1);
++  });
++
+   it("opens a requested connection after an empty preload stops pending", async () => {
+     const { context } = createHarness("main");
+     const page = createPage(context);
+diff --git a/ui/src/pages/model-providers/model-providers-page.tsx b/ui/src/pages/model-providers/model-providers-page.tsx
+index ae1a008a6..a6624e32c 100644
+--- a/ui/src/pages/model-providers/model-providers-page.tsx
++++ b/ui/src/pages/model-providers/model-providers-page.tsx
+@@ -1,6 +1,7 @@
+ import { createMemo } from "solid-js";
+ import type { ApplicationContext } from "../../app/context-types.ts";
+ import { useApplication } from "../../lib/reactive/context.ts";
++import { ModelProviderLocalSessionSpend } from "./local-session-spend.tsx";
+ import { ModelProviderAccountRecovery, ModelProviderLoginView } from "./login-view.tsx";
+ import { createModelProviders, type ModelProvidersOwner } from "./model-providers-controller.ts";
+ import type { ModelProvidersRouteData } from "./route.ts";
+@@ -48,6 +49,7 @@ export function ModelProvidersContent(props: { controller: ModelProvidersOwner }
+           logoutSaving={props.controller.logoutSaving()}
+           providerDetailsReady={showProviderDetails()}
+           accountRecovery={<Recovery />}
++          localSessionSpend={<ModelProviderLocalSessionSpend scope={current().localSpendScope} />}
+           installedAgents={current().installedAgentsAvailable ? installedAgents : undefined}
+           providerScope={<ModelProviderScope {...current().scope} />}
+         />
+diff --git a/ui/src/pages/model-providers/view-types.ts b/ui/src/pages/model-providers/view-types.ts
+index ed7690d3c..8bc2b60ec 100644
+--- a/ui/src/pages/model-providers/view-types.ts
++++ b/ui/src/pages/model-providers/view-types.ts
+@@ -26,5 +26,6 @@ export type ModelProvidersViewProps = SharedModelProvidersProps & {
+   installedAgents: JSX.Element | typeof undefined;
+   providerScope?: JSX.Element;
+   accountRecovery?: JSX.Element | typeof undefined;
++  localSessionSpend?: JSX.Element;
+   providerQuery?: string;
+ };
+diff --git a/ui/src/pages/model-providers/view.tsx b/ui/src/pages/model-providers/view.tsx
+index c3e0410d0..011fe66f9 100644
+--- a/ui/src/pages/model-providers/view.tsx
++++ b/ui/src/pages/model-providers/view.tsx
+@@ -370,6 +370,7 @@ function ProviderAccess(props: ModelProvidersViewProps) {
+     >
+       <>
+         {props.accountRecovery}
++        {props.localSessionSpend}
+         {props.loading ? (
+           <SettingsGroup>
+             <SettingsLoadingSkeleton />
+diff --git a/ui/src/pages/usage/view-overview.tsx b/ui/src/pages/usage/view-overview.tsx
+index ad5f6912b..92d7f5aac 100644
+--- a/ui/src/pages/usage/view-overview.tsx
++++ b/ui/src/pages/usage/view-overview.tsx
+@@ -1,20 +1,16 @@
+ import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
+ import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
+ import { For, Show, createMemo, createSignal } from "solid-js";
+-import {
+-  addCostUsageTotals,
+-  createEmptyCostUsageTotals,
+-} from "../../../../src/infra/session-cost-usage-totals.js";
+ import { AgentRowChip } from "../../components/agent-row-chip.tsx";
+ import { Icon } from "../../components/solid/icon.tsx";
+ import { InlineAlert } from "../../components/solid/inline-alert.tsx";
+ import { ProviderUsagePanel } from "../../components/solid/provider-usage.tsx";
+ import { SettingsSection } from "../../components/solid/settings-ui.tsx";
+ import { formatDurationCompact } from "../../lib/format-duration.ts";
+-import { canonicalModelAuthProviderId } from "../../lib/model-auth.ts";
+ import { t } from "../../lib/reactive/i18n.ts";
+ import "../../components/tooltip.ts";
+ import { useProviderDisplayLabel } from "../../lib/reactive/provider-presentation.tsx";
++import { mergeSessionUsageProviders } from "../../lib/sessions/provider-usage-totals.ts";
+ import type { ProviderUsageSummary } from "./data-types.ts";
+ import { formatIsoDate } from "./helpers.ts";
+ import {
+@@ -430,23 +426,7 @@ export function UsageInsights(props: {
+           entry.provider ? { source: providerDisplayLabel(entry.provider) } : {},
+         ),
+       );
+-    // Aliases such as claude-cli fold into the provider they bill through.
+-    const providerTotals = Map.groupBy(
+-      aggregates.byProvider,
+-      (entry) => canonicalModelAuthProviderId(entry.provider ?? "") || entry.provider || "",
+-    );
+-    const topProviders = [...providerTotals]
+-      .map(([id, entries]) => {
+-        const merged = createEmptyCostUsageTotals();
+-        for (const entry of entries) {
+-          addCostUsageTotals(merged, entry.totals);
+-        }
+-        return {
+-          id,
+-          totals: merged,
+-          count: entries.reduce((sum, entry) => sum + entry.count, 0),
+-        };
+-      })
++    const topProviders = mergeSessionUsageProviders(aggregates.byProvider)
+       .filter(used)
+       .toSorted(
+         (a, b) =>

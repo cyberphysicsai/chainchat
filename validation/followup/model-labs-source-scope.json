@@ -1,0 +1,171 @@
+{
+  "base": "83ee78450b9022ecfa7f5a6c26f30d4d3cac18dc",
+  "baseTree": "52fb8f8a8549c592d245d4e6a963fa242a9ede47",
+  "candidate": "823e60fcb418a5edbb139d0f3b54ae087a865ac4",
+  "tree": "a2c96ada950c17413e00288c92b99230e95a2362",
+  "parent": "bb7c40a229a191c1679fe85f06f35282c7a575ad",
+  "bundleSha256": "be37c3287e897eda19b8e254dd38ab5c31caa44c6270b7bed4fba801159e1248",
+  "patchSha256": "bc00e2af682550083ec3171564f16db1d497b0a0bbfddfb0f946c18b4cb91c5b",
+  "files": {
+    "docs/concepts/experimental-features.md": {
+      "blob": "390d4a8f43bab113ba356f53437fca39d99d84e7",
+      "sha256": "175872f529cb716a9944b397678cd16a902e4f0bdc2e5779b6c3551f8f77f12f"
+    },
+    "docs/plugins/hooks/prompt-and-session.md": {
+      "blob": "a04fe2a4e068baa197de3574f1b3ec262946f69b",
+      "sha256": "fcc73905bbdddd0144943ff729fdb705e04d4df98e1eeb89088b991011eb3762"
+    },
+    "docs/plugins/reference/advisor.md": {
+      "blob": "a3886daf9b182c003592c77b2d85513866d1199c",
+      "sha256": "b4f74d49e6f2b130cafbb01ec5d56484c3181ee927d0bc85aafa077ff8dfcb10"
+    },
+    "docs/providers/clawrouter.md": {
+      "blob": "90c258d09e4e1b534b38be70eb39271971840a9d",
+      "sha256": "522a89e0c62389546825c87af4930ce802e4157f87c0432a226b9980bd219574"
+    },
+    "docs/tools/code-mode.md": {
+      "blob": "fa5ed942708ad8e13ce05d18c12501b65c33c772",
+      "sha256": "2c26552fe5916cc124361376fbf09ab59d3fce321bbfcd8e7e0087a590d757e3"
+    },
+    "docs/tools/code-mode/configuration.md": {
+      "blob": "cbd60da81a3f54895db2b3f731815a2ee2960365",
+      "sha256": "db54cd4cc25b39d5c26198da84699732190d42248cde4d5ac2693874d5c45360"
+    },
+    "docs/tools/code-mode/quickstart.md": {
+      "blob": "d9b8da96b859bafc4b9327bcbf9e67775a3ac791",
+      "sha256": "4bfee1649346c9a155a6d12e228ac635df9f23fdfbe8ce3bc3458fa005c2beaf"
+    },
+    "docs/web/control-ui/feature-reference.md": {
+      "blob": "c3b612b8d9fa968f6681d076a9589acfe1e20f1f",
+      "sha256": "8ddeb60c36799e272946a822b1ed2dc93626c7d8a1d3ec3e55931790884582be"
+    },
+    "extensions/advisor/README.md": {
+      "blob": "1a2f3ddeb531b3052b1c24725b0912cc56df67ed",
+      "sha256": "79b2b91d69474ea3a8e075a98c594a175a0ac5e58fda0478d1813755fd425f93"
+    },
+    "extensions/advisor/index.test.ts": {
+      "blob": "d6ff8e1ac834837e277aeb178280209278106e55",
+      "sha256": "196425109c5dcf2ed4daca051a569a935fd1a966a1ada547dd5a3653fec746ff"
+    },
+    "extensions/advisor/index.ts": {
+      "blob": "d7f8e96cd9b353cd6bde2817add61e5d37e67619",
+      "sha256": "bc69492b9608c2ab43d2d05338d844f95c151b54445ad8a77601b8aa585fcbf7"
+    },
+    "src/agents/clawrouter-catalog-discovery.e2e.test.ts": {
+      "blob": "f7a733737dff4e361839c32286231e34da69a9ef",
+      "sha256": "a6a520660b5e1acb561c51cd9c4bc19a158ca72b6d1ccd75b37434c3984c3ab7"
+    },
+    "src/agents/clawrouter-native-model-facts.test.ts": {
+      "blob": "efff5575047fd3386886c430a88bae585b06366a",
+      "sha256": "7eca2b3e79a70f257834c32d770c0d0f6ecd64c0b52fc88dc8208a8938f400a0"
+    },
+    "src/agents/code-mode-runtime.test.ts": {
+      "blob": "2b5ffcb5432f652334e2b0dda1a6120522a11730",
+      "sha256": "38464a901cf1e223424bd08c87ab7aa6b5578fabebe5cdf2e94aea3175e8d738"
+    },
+    "src/agents/code-mode-runtime.ts": {
+      "blob": "32767b8fd38048893374c9bba9adf7b7e456c92a",
+      "sha256": "93417f9f60352845fb5c5092113361163304cca529cbfde70810ff05b28bbc03"
+    },
+    "src/agents/code-mode.config.test.ts": {
+      "blob": "04a7184abc6a62a62d7be5c776b7fac33ecfdc9f",
+      "sha256": "d2fe3d59b0c6785e3c4a8d2ecb67162c44d1c217531bee9e280406aaf7e82bee"
+    },
+    "src/agents/tool-surface-plan.provider-catalog.integration.test.ts": {
+      "blob": "e3b71762935579a68b2fe083ea173cc0630451cd",
+      "sha256": "222008570eccba131e9a59629dfacbfedcb3ad4794092060acf20ea95b80c769"
+    },
+    "src/config/schema.help.runtime.ts": {
+      "blob": "3d30ca53ebb42cec59174de0e50bbb30a6660e51",
+      "sha256": "bcd6ed844ec5f436372e62ac05cbba03d2c6f8c5f7530ef74f369b993dc60dc8"
+    },
+    "src/config/zod-schema.agent-runtime.ts": {
+      "blob": "68c73bb2d7ba7b9eec8af1d7d491bbc0af42cbbf",
+      "sha256": "0a7fe008dd68ac024ca15d1fc83ee9a83dfd99f4b49f1239aa7f5883dc8056d6"
+    },
+    "src/plugins/contracts/active-run-steering.contract.test.ts": {
+      "blob": "1f3c313e0efa5377f3c2d1bc8ee56d856ac1e536",
+      "sha256": "62e42212881ca3c31e1bc3ada335bbfd9734d5f8cc3701e2ab4c797d8e3fbb61"
+    },
+    "src/plugins/contracts/host-hook-state.identity.test.ts": {
+      "blob": "e00ccfa1bc079f50e435f341c07547c583727d71",
+      "sha256": "37372aa3fd5677a98af6b59b0919cae8ecb5e12779525752bb2bb6ff9c6630f2"
+    },
+    "src/plugins/host-hook-state.ts": {
+      "blob": "55bf0d220e5bacaaa11d13ff6188230f0ae4b83a",
+      "sha256": "60313f839b85eeb59f4c8909729e563dfd7546ded73e008dfff2dddcb8e558a5"
+    },
+    "src/plugins/host-hook-steering.ts": {
+      "blob": "ef5bb193f310ed09640faae0b17ab87b349af02f",
+      "sha256": "c42360742389822a17b1ebbc7223b0c17348e493e4f941e7a326b8d1b5fe6fc7"
+    },
+    "src/plugins/host-hook-turn-types.ts": {
+      "blob": "7014cda3fc2d2bf61a79a30dffc8f8a00a01ba8b",
+      "sha256": "045124b157f71c2c6268a2dac1978b191be78263e67d22965a19eee8b93f8e22"
+    },
+    "src/plugins/plugin-api.types.ts": {
+      "blob": "e90cc61c3e04e6f0ff839d16db89a2640aae98f9",
+      "sha256": "27aba984c86b16d9aa07f50816418b9a18b7075069e1361697f65f924af63081"
+    },
+    "ui/src/i18n/locales/en-labs.ts": {
+      "blob": "f97172ae2238e464aa31acf0ecd197ccd5ce6bb7",
+      "sha256": "f52d5c090d13fb110d2f5716f7500b6ed4b061f9695dcc5a6799075548621fc5"
+    },
+    "ui/src/i18n/locales/en-settings.ts": {
+      "blob": "2dd57cf0326ca9c20530fded6f35fa07a1c97b58",
+      "sha256": "0226931df4eec2a678c806de37489f3c1f45c3f75af32a42b7b958ba81ffbfbd"
+    },
+    "ui/src/lib/sessions/provider-usage-totals.ts": {
+      "blob": "890f5e725fe1382340af8c72ec08c3a01d67b4dc",
+      "sha256": "df72389874f9ea8f1d2afae0e832974f01c43b826bc0afe3f163f0f03a759e10"
+    },
+    "ui/src/lib/sessions/usage.ts": {
+      "blob": "12f8c4205c3608257f51dc1730c634e3f29fad58",
+      "sha256": "cbff2a7438b1ab9d3617d3255393b5f733acd230a5b6c4dfb7072b405c17d12a"
+    },
+    "ui/src/pages/labs/labs-page.test.tsx": {
+      "blob": "333781150994c65b2c16497e204cd73a95b32287",
+      "sha256": "b0ed1c9fa2869b53f9dfc4825cd6ab4ec1f8c6424c6ee22d1c3f359c5d506e69"
+    },
+    "ui/src/pages/labs/labs-page.tsx": {
+      "blob": "72f5ea7bb46254e5a9e697995c8ab54b74051953",
+      "sha256": "8be509f9b1d7d30cede9f920dc636a61107456071745c40c02f500d686f824db"
+    },
+    "ui/src/pages/labs/labs-registry.ts": {
+      "blob": "23aa03d013f09497a3e43a08e7652bd4ec4f776d",
+      "sha256": "6b670c49ff69cf33b22b2f1a7166c4d20084290277e76b99a884ef1524d69c2e"
+    },
+    "ui/src/pages/model-providers/local-session-spend.test.tsx": {
+      "blob": "c517ad13d20dd9ccc00b77aab1cc88a0c6267894",
+      "sha256": "f8dd1bb58dd1e457d6591d028b645bbe61a0d35ac720e533b9fa90e2f8e40fe6"
+    },
+    "ui/src/pages/model-providers/local-session-spend.tsx": {
+      "blob": "17b37e2cc59714f53faa46fbe5b321c18de01476",
+      "sha256": "51be4a718a24ade6cbf75d8d2f9e4b37e9a90e7a72c3dcbca1061cd2ac5218d3"
+    },
+    "ui/src/pages/model-providers/model-providers-controller.ts": {
+      "blob": "d1d679846a6483c6fd3c609d5e59ec01eef2beff",
+      "sha256": "40e1bb1eb48b4521e1c1b2189aa370e83a4d0eb7f961a38f8ef66568da191a35"
+    },
+    "ui/src/pages/model-providers/model-providers-page.test.ts": {
+      "blob": "102fe104a8d0f4a9648359d5da78047e060a37e6",
+      "sha256": "1a9fd37decdec03e9b8794f545a5e8b694426e0c8d08cd9b23b1cd9ffbd2eb79"
+    },
+    "ui/src/pages/model-providers/model-providers-page.tsx": {
+      "blob": "a6624e32c8cfb349a953165e809984c8e07ac73c",
+      "sha256": "d229eebfaad7ed61bdf095f5a801f4f4780baba514cc22bf0abfd42ae2bb75f6"
+    },
+    "ui/src/pages/model-providers/view-types.ts": {
+      "blob": "8bc2b60ec4daf5c718d122887eddf3d45605a5d0",
+      "sha256": "413a593d64ec9b5f0fe5e09793bb81d121ecd4fd815e52d39f6ebb4355d5b772"
+    },
+    "ui/src/pages/model-providers/view.tsx": {
+      "blob": "011fe66f940d877e3f2107173fc1c5b2b10a3c68",
+      "sha256": "b7b191e938fe183e47b2534ffa77bf6be1d25522a90fdd2fc6641465d4164468"
+    },
+    "ui/src/pages/usage/view-overview.tsx": {
+      "blob": "92d7f5aac646a39c5e91e0e2e36c0dac880d0fa6",
+      "sha256": "20c38c1984ca2b5011db1bd0507797993fb82afa639c17a55a0318d71efe4b4c"
+    }
+  }
+}
