@@ -168,6 +168,29 @@ try {
   stage = 'Security mobile overlay opens without a code and requests a limited setup only after selection';
   const mobile = await openSettings(securityRoute, 'admin');
   const mobilePage = mobile.page;
+  stage = 'all curated Security rows render above policy and forwarding groups';
+  const securityPanel = mobilePage.locator('.security-page');
+  await securityPanel.getByRole('button', { name: /^Gateway authentication/u })
+    .getByText('Token', { exact: true }).waitFor();
+  await securityPanel.getByRole('button', { name: /^Gateway command defaults/u })
+    .getByText('Deny', { exact: true }).waitFor();
+  const browserTools = securityPanel.locator('.settings-row').filter({
+    has: mobilePage.getByText('Browser tools', { exact: true }),
+  }).locator('input');
+  assert.equal(await browserTools.isChecked(), false);
+  assert.equal(await securityPanel.locator('select[aria-label="Available tools"]').inputValue(), 'coding');
+  await securityPanel.getByText('Approval forwarding', { exact: true }).waitFor();
+  await securityPanel.getByText('Policies', { exact: true }).waitFor();
+  assert.equal(await securityPanel.evaluate((panel) => {
+    const headings = [...panel.querySelectorAll('h2, h3, legend, .settings-section__title')];
+    const later = headings.filter((element) => ['Approval forwarding', 'Policies'].includes(element.textContent.trim()));
+    const row = panel.querySelector('button[aria-label="Pair mobile device"]') ??
+      [...panel.querySelectorAll('button')].find(element => element.textContent.trim() === 'Pair mobile device');
+    return Boolean(row) && later.length >= 2 && later.every(element =>
+      Boolean(row.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING));
+  }), true);
+
+  stage = 'Security mobile overlay opens without a code and requests a limited setup only after selection';
   const pair = pairMobile(mobilePage);
   const overlay = setupOverlay(mobilePage);
   await pair.click();
@@ -225,6 +248,7 @@ try {
   console.log(JSON.stringify({ canonicalDeviceSecurityPass: true, source: manifest.source, manifestSha256,
     verifiedAssets: assets.size, pairedMenuCopyAndAlias: true, exactBrowserAndNodeRemoval: true,
     removalsCancelledWithoutDispatch: 2, managedRemovalProtected: true, deviceAuthNavigates: true,
+    curatedSecurityRowsAndOrder: true,
     securityMobileOverlay: true, exactInertSetupRequests: 1, deniedMobileByRoleAndMethod: true,
     readOnlyCopyWithoutWrites: true, actualPairings: 0, actualGatewayWrites: 0 }));
 } catch (error) {
