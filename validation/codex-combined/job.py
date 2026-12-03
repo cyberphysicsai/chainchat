@@ -56,7 +56,9 @@ class JobAccounting(c.Structure):
 
 
 class JobProcessIds(c.Structure):
-    _fields_ = [("assigned", w.DWORD), ("count", w.DWORD), ("pids", SIZE * 2)]
+    # Give the variable-length readback room to report extra processes. The Job
+    # limit and the exact membership checks still require only the two expected PIDs.
+    _fields_ = [("assigned", w.DWORD), ("count", w.DWORD), ("pids", SIZE * 16)]
 
 
 open_process = bind(kernel, "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
@@ -124,7 +126,8 @@ def verify_process(process, binary, job):
 
 def job_process_ids(job):
     members = JobProcessIds()
-    require(query_job(job, 3, c.byref(members), c.sizeof(members), None), "job-member-readback")
+    returned = w.DWORD()
+    require(query_job(job, 3, c.byref(members), c.sizeof(members), c.byref(returned)), "job-member-readback")
     require(members.assigned == members.count and members.count <= MAX_PROCESSES, "job-member-count")
     return set(members.pids[:members.count])
 
