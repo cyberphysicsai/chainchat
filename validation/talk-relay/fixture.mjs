@@ -947,7 +947,7 @@ try {
         return false;
       }
     }, "the installed GPT-Live voice catalog", 25_000);
-    const configuredVoice = inventory.providers.find((provider) => provider.id === "openai");
+    const configuredVoice = inventory.realtime.providers.find((provider) => provider.id === "openai");
     assert.ok(configuredVoice?.configured && configuredVoice.models?.includes(voiceModel) &&
       configuredVoice.transports?.includes("gateway-relay"));
     await verifyDiscoveredSkill(agentId, session);
