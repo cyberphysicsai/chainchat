@@ -79,6 +79,63 @@ const clients = [];
 const modelRequests = new Map();
 let socket, gateway, fault, stage = "initialize";
 let relayId;
+let gatewayClosed = false;
+const boundaryRecords = [];
+const gatewayCategories = new Set();
+const readinessObserved = { socketError: false, nonReadyHttp: false };
+const allowedBoundary = {
+  category: ["preload-ready", "denied-stock-pipe-shape", "denied-other-pipe", "denied-tcp",
+    "denied-unknown-socket", "denied-dns", "denied-datagram"],
+  role: ["gateway-main", "node-main", "node-worker"],
+  shape: ["none", "normalized", "options", "positional"],
+  hostClass: ["fixture-ipv4", "other-loopback", "other", "none"],
+  portClass: ["fixture-port", "other-port", "none"],
+};
+const knownCallers = ["stock-resource-client", "stock-worker-lifecycle", "stock-broker-worker",
+  "openclaw", "node-net", "node-dns", "undici"];
+
+function collectStartupLine(line) {
+  if (line.length > 2048) return;
+  const prefix = "CC_TALK_STARTUP_BOUNDARY ";
+  if (line.startsWith(prefix)) {
+    if (boundaryRecords.length >= 12) return;
+    let parsed;
+    try { parsed = JSON.parse(line.slice(prefix.length)); } catch { return; }
+    if (!parsed || typeof parsed !== "object") return;
+    const output = {};
+    for (const [field, allowed] of Object.entries(allowedBoundary)) {
+      if (!allowed.includes(parsed[field])) return;
+      output[field] = parsed[field];
+    }
+    if (parsed.dnsApi === "lookup" || parsed.dnsApi === "resolver") output.dnsApi = parsed.dnsApi;
+    output.kinds = knownCallers.filter((kind) => Array.isArray(parsed.kinds) && parsed.kinds.includes(kind));
+    if (boundaryRecords.some((entry) => JSON.stringify(entry) === JSON.stringify(output))) return;
+    boundaryRecords.push(output);
+    console.log(JSON.stringify({ talkBoundary: output }));
+    return;
+  }
+  const patterns = [
+    ["broker-readiness-deadline", /spawn broker readiness deadline exceeded/iu],
+    ["broker-attachment-error", /native resource (?:attachment|transport|response identity)/iu],
+    ["gateway-refused-config", /invalid config|configuration is invalid|unknown configuration|ZodError/iu],
+    ["gateway-bind-error", /EADDRINUSE|listen EACCES|failed to bind/iu],
+    ["gateway-memory-error", /heap out of memory|allocation failed/iu],
+    ["gateway-plugin-load-error", /failed to load plugin|plugin file .*could not be loaded/iu],
+    ["node-preload-error", /ERR_INVALID_URL|ERR_MODULE_NOT_FOUND|bad option|not allowed in NODE_OPTIONS/iu],
+  ];
+  for (const [category, pattern] of patterns) if (pattern.test(line)) gatewayCategories.add(category);
+}
+
+function observeStartup(stream) {
+  let pending = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    const lines = (pending + chunk).split(/\r?\n/u);
+    pending = lines.pop().slice(-2048);
+    for (const line of lines) collectStartupLine(line);
+  });
+  stream.on("end", () => collectStartupLine(pending));
+}
 function progress(value) {
   stage = value;
   console.log(JSON.stringify({ talkDelegationStage: value }));
@@ -301,7 +358,7 @@ try {
   const providerRef = (model) => textProvider + "/" + model;
   const fixtureConfig = {
     gateway: { mode: "local", bind: "loopback", port: gatewayPort, auth: { mode: "token", token: gatewayToken }, controlUi: { enabled: false } },
-    logging: { consoleLevel: "silent", level: "silent" },
+    logging: { consoleLevel: "error", level: "silent" },
     discovery: { mdns: { mode: "off" } },
     update: { checkOnStart: false },
     telemetry: { enabled: false },
@@ -359,13 +416,21 @@ try {
     windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   gateway.on("error", (error) => { fault ??= error; });
-  // Do not retain private runtime log text or credential-bearing argv/env.
-  for (const stream of [gateway.stdout, gateway.stderr]) stream.resume();
+  gateway.once("close", () => { gatewayClosed = true; });
+  // Only validated marker fields and fixed native error classes survive the callback.
+  for (const stream of [gateway.stdout, gateway.stderr]) observeStartup(stream);
   await waitFor(
-    () => fetch(gatewayOrigin + "/readyz", { redirect: "error", signal: AbortSignal.timeout(600) }).then((response) => response.ok, () => false),
+    () => fetch(gatewayOrigin + "/readyz", { redirect: "error", signal: AbortSignal.timeout(600) }).then((response) => {
+      readinessObserved.nonReadyHttp ||= !response.ok;
+      return response.ok;
+    }, () => {
+      readinessObserved.socketError = true;
+      return false;
+    }),
     "stock packaged Gateway readiness",
     125_000,
   );
+  progress("gateway-authenticate");
   Object.assign(process.env, stateEnv);
   const { GatewayClient } = await import(pathToFileURL(path.join(runtime, "dist", "plugin-sdk", "gateway-runtime.js")).href);
   const owner = await connect(GatewayClient, endpoint, ["operator.read", "operator.write", "operator.admin", "operator.talk"], events);
@@ -463,7 +528,20 @@ try {
     nativeProviderToolResult: true, completedConsults: captured.completed, syntheticTextRequests: captured.received,
   }));
 } catch (error) {
-  console.error("Bounded Talk fixture failed at " + stage + "\n" + redact(error.stack ?? error));
+  if (stage === "gateway-start" || stage === "gateway-authenticate") {
+    if (gateway && !gatewayClosed && (gateway.exitCode !== null || gateway.signalCode !== null)) {
+      await Promise.race([once(gateway, "close"), delay(500)]).catch(() => {});
+    }
+    const exit = !gateway ? "never-spawned" : gateway.signalCode ? "signaled"
+      : gateway.exitCode === null ? "live" : gateway.exitCode === 0 ? "normal" : "nonzero";
+    console.error(JSON.stringify({
+      talkStartupStopped: true, stage, exit, readinessObserved,
+      failureKind: error?.code === "ERR_ASSERTION" ? "assertion" : error?.name === "AbortError" ? "abort" : "runtime",
+      nativeCategories: [...gatewayCategories], boundaryCategories: boundaryRecords,
+    }));
+  } else {
+    console.error("Bounded Talk fixture failed at " + stage + "\n" + redact(error.stack ?? error));
+  }
   process.exitCode = 1;
 } finally {
   for (const { response } of modelRequests.values()) {
