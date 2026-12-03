@@ -241,7 +241,8 @@ try {
     const offset = (await traces()).length;
     assertPreview(await preview('main'), 'service');
     const fetches = (await traces()).slice(offset);
-    assert.deepEqual(fetches.map(entry => entry.operation).toSorted(), ['public-issue', 'public-repository']);
+    // A credentialed preview verifies both the requested repository and the returned issue's repository.
+    assert.deepEqual(fetches.map(entry => entry.operation), ['public-repository', 'public-issue', 'public-repository']);
     assert.ok(fetches.every(entry => entry.role === 'service'));
   }
 
