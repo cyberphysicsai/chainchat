@@ -13,6 +13,7 @@ import tempfile
 import time
 
 from fixture_https import release_fixture
+from https_probe import VERIFY_CATEGORIES
 from prepare import (CURRENT, MANIFEST, NODE, PYTHON, PYTHON_ARCHIVE_NAME, PYTHON_ARCHIVE_SHA256,
                      SETUP_TEMPLATE, SOURCE, SUCCESSOR,
                      canonical_assets, canonical_payload, digest, prepare_fixture_successor)
@@ -59,6 +60,33 @@ def checked(command, cwd, env, timeout):
     return subprocess.run(list(map(str, command)), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                           check=True, timeout=timeout).stdout
+
+
+def verify_fixture_https(python, cwd, environment):
+    probe = Path(__file__).with_name("https_probe.py")
+    response = subprocess.run([str(python), "-I", "-B", str(probe)], cwd=cwd, env=environment,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=15)
+    try:
+        raw = json.loads(response.stdout) if len(response.stdout) <= 2048 else {}
+    except (ValueError, RecursionError):
+        raw = {}
+    record = {"phase": "fixture-https-preflight", "exitCode": response.returncode}
+    if isinstance(raw, dict):
+        for name in ("strictX509", "certificateRequired", "hostnameChecked", "fixtureCaLoaded"):
+            record[name] = raw.get(name) is True
+        outcome = raw.get("outcome")
+        known_outcomes = ("verified", "unexpected-metadata", "http-rejected", "certificate-verification-failed",
+                          "tls-handshake-failed", "transport-failed")
+        record["outcome"] = outcome if outcome in known_outcomes else "unreported"
+        code = raw.get("verifyCode")
+        if type(code) is int and code in VERIFY_CATEGORIES:
+            record.update(verifyCode=code, verifyCategory=VERIFY_CATEGORIES[code])
+    print(json.dumps(record), flush=True)
+    if response.returncode or record.get("outcome") != "verified" or not all(
+        record.get(flag) is True for flag in ("strictX509", "certificateRequired", "hostnameChecked", "fixtureCaLoaded")
+    ):
+        raise StageQualificationError("The fixture HTTPS preflight did not verify.")
 
 
 def await_owner(root, supervisor):
@@ -198,8 +226,9 @@ def run_case(args, scratch):
         before_chain, before_seed, config_hash = fingerprint(chain), fingerprint(seed), sha_file(config)
         assert before_chain["chain/rings.jsonl"] == before_seed["chain/rings.jsonl"]
 
-        print("Stage the compatible successor through the installed update launcher.", flush=True)
         environment, _ = native(prior)
+        verify_fixture_https(python, scratch, environment)
+        print("Stage the compatible successor through the installed update launcher.", flush=True)
         staged = stage_command(
             [python, "-I", "-B", prior / "launcher.py", "--root", root, "--stage-update", SUCCESSOR],
             root, environment, traffic, SETUP_TEMPLATE.format(SUCCESSOR), 1_100,
@@ -230,7 +259,7 @@ def run_case(args, scratch):
                 assert (fingerprint(chain), fingerprint(seed), sha_file(config)) == (before_chain, before_seed, config_hash)
                 assert all(traffic[name] == 1 for name in (SETUP_TEMPLATE.format(SUCCESSOR),
                            SETUP_TEMPLATE.format(SUCCESSOR) + ".sha256", "installers-manifest.json"))
-                assert traffic["metadata"] > 0 and traffic["denied"] == 0
+                assert traffic["metadata"] >= 2 and traffic["denied"] == 0
                 assert retire(root, supervisor, native)
                 print(json.dumps({"exactIntegratedL135": True, "stage": "native launcher", "oneApply": True,
                                   "serialProcessHandoff": True, "reconnectStatus": True, "poiReady": True,

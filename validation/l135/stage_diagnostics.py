@@ -82,6 +82,7 @@ def stage_command(command, root, env, traffic, setup, timeout):
     """Run the exact launcher and expose only pre-defined categories and counts."""
     log = root / "install.log"
     before = log.stat().st_size if log.is_file() else 0
+    before_proxy = stage_traffic(traffic, setup)
     report = {"phase": "native-stage-update", "exitCode": None, "outcome": "failed"}
     with tempfile.TemporaryFile(dir=root) as stdout, tempfile.TemporaryFile(dir=root) as stderr:
         try:
@@ -96,7 +97,7 @@ def stage_command(command, root, env, traffic, setup, timeout):
         error = stderr.read(MAX_DIAGNOSTIC_BYTES)
         report["nativeCategories"] = classify(error, NATIVE_MESSAGES)
         report["nativeStderrPresent"] = bool(error)
-        report["proxy"] = stage_traffic(traffic, setup)
+        report["proxy"] = {key: count - before_proxy[key] for key, count in stage_traffic(traffic, setup).items()}
         report["installLog"] = owned_log(root, before)
         release = root / "releases" / SUCCESSOR
         report["successorManifestPresent"] = (release / "release-manifest.json").is_file()

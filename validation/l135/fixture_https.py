@@ -44,21 +44,43 @@ def new_certificate(scratch, env):
     openssl = Path("C:/Program Files/Git/usr/bin/openssl.exe")
     assert openssl.is_file()
     ca = scratch / "fixture-ca.pem"
+    ca_key = scratch / "fixture-ca.key"
     key = scratch / "fixture-tls.key"
     cert = scratch / "fixture-tls.pem"
     csr = scratch / "fixture.csr"
-    ext = scratch / "fixture.cnf"
-    ext.write_text("subjectAltName=DNS:api.github.com,DNS:github.com\nextendedKeyUsage=serverAuth\n", encoding="ascii")
+    ca_config = scratch / "fixture-ca.cnf"
+    ca_config.write_text(
+        "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=fixture_ca\n"
+        "[dn]\nCN=ChainChat qualification fixture CA\n"
+        "[fixture_ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\n"
+        "keyUsage=critical,keyCertSign,cRLSign\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n",
+        encoding="ascii",
+    )
+    leaf_config = scratch / "fixture-leaf.cnf"
+    leaf_config.write_text(
+        "[req]\nprompt=no\ndistinguished_name=dn\n"
+        "[dn]\nCN=github.com\n"
+        "[fixture_server]\nbasicConstraints=critical,CA:FALSE\n"
+        "keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer\n"
+        "subjectAltName=DNS:api.github.com,DNS:github.com\n",
+        encoding="ascii",
+    )
 
     def command(*args):
         subprocess.run([str(openssl), *map(str, args)], cwd=scratch, env=env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=30)
 
     command("req", "-x509", "-nodes", "-newkey", "rsa:2048", "-sha256", "-days", "1",
-            "-subj", "/CN=ChainChat qualification fixture CA", "-keyout", scratch / "fixture-ca.key", "-out", ca)
-    command("req", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=github.com", "-keyout", key, "-out", csr)
-    command("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", scratch / "fixture-ca.key",
-            "-set_serial", "1", "-days", "1", "-sha256", "-extfile", ext, "-out", cert)
+            "-config", ca_config, "-keyout", ca_key, "-out", ca)
+    command("req", "-nodes", "-newkey", "rsa:2048", "-config", leaf_config,
+            "-keyout", key, "-out", csr)
+    command("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key,
+            "-set_serial", "1", "-days", "1", "-sha256", "-extfile", leaf_config,
+            "-extensions", "fixture_server", "-out", cert)
+    for host in sorted(HOSTS):
+        command("verify", "-x509_strict", "-purpose", "sslserver", "-verify_hostname", host, "-CAfile", ca, cert)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
