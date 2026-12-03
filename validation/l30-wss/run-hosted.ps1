@@ -125,7 +125,7 @@ try {
     $certificateFixture = Join-Path $PSScriptRoot 'make-certificate.py'
     Invoke-Bounded 'tls' $profile $python $environment 384 110 @($python, '-I', '-B', $certificateFixture)
     $fixture = Join-Path $PSScriptRoot 'fixture.mjs'
-    Invoke-Bounded 'browser' $profile $python $environment 2432 320 @($node, '--max-old-space-size=384', $fixture, $release, $PlaywrightEntry, $Chrome)
+    Invoke-Bounded 'browser' $profile $python $environment 3072 320 @($node, '--max-old-space-size=384', $fixture, $release, $PlaywrightEntry, $Chrome)
     $accepted = @(Select-String -LiteralPath (Join-Path $receipts 'browser.log') -SimpleMatch '"event":"exactInstalledRemoteBrowserGithubPreview"')
     if ($accepted.Count -ne 1) { throw 'The hosted fixture had no exact packaged remote-browser receipt.' }
     Write-Output $accepted[0].Line

@@ -153,7 +153,7 @@ export async function verifyBrowser({
     await cdp.send('Network.enable');
     const wire = observeRemoteWebSocket(page, cdp, endpoint, origin);
 
-    stage('bootstrap the exact installed browser on a distinct TLS origin');
+    stage('read the owned pairing queue before navigating Chromium');
     assert.equal((await admin.request('device.pair.list')).pending.length, 0);
     const routeFor = reference => {
       const url = new URL(reference.pathname, origin);
@@ -161,13 +161,16 @@ export async function verifyBrowser({
       return url;
     };
     const first = routeFor(references[0]);
+    stage('navigate to the exact installed browser on its distinct TLS origin');
     const navigation = await page.goto(first.href, { waitUntil: 'domcontentloaded', timeout: 35_000 });
     const tls = await navigation?.securityDetails();
     assert.ok(tls?.protocol?.startsWith('TLS'));
     const dialog = page.getByRole('dialog', { name: 'Switch to a different Gateway?' });
     const switchButton = dialog.getByRole('button', { name: 'Switch to ' + gatewayHost + ':' + port, exact: true });
+    stage('show the native Gateway switch confirmation before any remote handshake');
     await dialog.getByText(endpoint, { exact: true }).waitFor();
     assert.ok(![...wire.handshakes.values()].some(socket => socket.remote));
+    stage('activate the native Gateway switch and clear the URL token');
     await switchButton.click();
     await page.waitForFunction(() => !location.hash.includes('token=') && !location.search.includes('token='));
 
