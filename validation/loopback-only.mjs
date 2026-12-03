@@ -170,7 +170,7 @@ if (isGatewayRun && isMainThread) {
   try {
     for (const [name, digest] of [
       [catalogFeed, 'f913a08ff2a19db398bfc682fd9321c24f4ba0961f703b9b141920fd6c86cbc7'],
-      [guardedFetch, 'b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbaafeeb4e6ac920345a6'],
+      [guardedFetch, 'b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbafa913e6ac920345a6'],
       [ssrf, 'a73e4048c58852ff52eb79d327a125d410e3551c20fe66e6e5c4f52ab410a2dd'],
     ]) {
       const filename = path.join(packageRoot, 'dist', name);
