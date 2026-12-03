@@ -314,11 +314,13 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        label = str(error) if isinstance(error, FixtureFailure) else getattr(error, "strerror", None)
+        membership = getattr(error, "membership", None)
+        label = str(error) if isinstance(error, FixtureFailure) or membership else getattr(error, "strerror", None)
         if not isinstance(label, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,80}", label):
             label = "fixture-failure"
         print(json.dumps({"exactInstalledOpenClawCodexStdio": False, "failure": label,
                           "windowsError": getattr(error, "winerror", None) or getattr(error, "errno", None),
+                          "jobMembership": membership,
                           "driver": getattr(error, "driver_facts", None),
                           "stdio": getattr(error, "stdio_facts", None),
                           "firewall": getattr(error, "firewall_diagnostics", None),

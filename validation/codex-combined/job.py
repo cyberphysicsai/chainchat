@@ -128,8 +128,13 @@ def job_process_ids(job):
     members = JobProcessIds()
     returned = w.DWORD()
     require(query_job(job, 3, c.byref(members), c.sizeof(members), c.byref(returned)), "job-member-readback")
-    require(members.assigned == members.count and members.count <= MAX_PROCESSES, "job-member-count")
-    return set(members.pids[:members.count])
+    active = job_accounting(job).active
+    if not (members.assigned == members.count == active and 0 < active <= MAX_PROCESSES):
+        failure = RuntimeError("job-member-count")
+        failure.membership = {"assigned": members.assigned, "listed": members.count, "active": active,
+                              "readbackBytes": returned.value}
+        raise failure
+    return set(members.pids[:active])
 
 
 def job_accounting(job):
