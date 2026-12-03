@@ -1,0 +1,37 @@
+name: ChainChat 2.0.2 Windows GitHub preview RPC qualification
+
+on:
+  push:
+    branches: [codex-validation-native-l30-202]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chainchat-windows-l30-preview-202
+  cancel-in-progress: false
+
+jobs:
+  preview-rpc:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l30-202'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: distribution
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install the verified public package and qualify its preview RPC
+        shell: pwsh
+        run: ./distribution/validation/l30/run-hosted.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chainchat-202-windows-l30-preview-rpc-receipts
+          path: ${{ runner.temp }}/cc-l30-preview-receipts
+          if-no-files-found: warn
+          retention-days: 7
