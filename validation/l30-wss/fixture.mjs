@@ -88,12 +88,14 @@ let childError = false;
 let spawnStatus = 'not-started';
 let brokerWaited = false;
 let brokerConnected = false;
+let officialCatalogOffline = false;
 let readinessAttempts = 0;
 let lastReadiness = 'not-attempted';
 const networkDenials = new Set();
 const knownNetworkDenials = new Set([
   'unexpected-pipe-server', 'unexpected-listener', 'unregistered-pipe', 'unexpected-tcp-connection',
   'unexpected-pipe-client', 'invalid-broker-registration', 'different-broker-endpoint',
+  'unexpected-dns-lookup',
   'github-transport-target', 'github-transport-credential', 'github-transport-verification-subject',
   'github-transport-private-item',
 ]);
@@ -245,6 +247,7 @@ try {
       for (const line of lines) {
         if (line === 'CHAINCHAT_WSS_BROKER_WAIT') brokerWaited = true;
         if (line === 'CHAINCHAT_WSS_BROKER_CONNECTED') brokerConnected = true;
+        if (line === 'CHAINCHAT_WSS_CATALOG_OFFLINE') officialCatalogOffline = true;
         if (line.startsWith(deniedTcpPrefix)) deniedTcp ??= decodeTcpDenial(line.slice(deniedTcpPrefix.length));
         if (line.includes('CHAINCHAT_FIXTURE_NETWORK_BLOCKED')) {
           const denial = deniedNetworkMarker.exec(line.trim())?.[1];
@@ -337,7 +340,7 @@ try {
   assert.ok(!blockedAttempt, 'Outside-fixture provider or network traffic was rejected');
   mark('exactInstalledRemoteBrowserGithubPreview', { source: manifest.source, version: manifest.version,
     configuredRemoteWssOverLoopback: true, verifiedPackageFiles: Object.keys(packageFiles).length,
-    brokerWaited, brokerConnected,
+    brokerWaited, brokerConnected, officialCatalogOffline,
     transportRequests: calls.length, actualExternalNetwork: false, tokenInRpcOutput: false, ...proof });
 } catch (error) {
   if (gatewayDrained && !running()) await Promise.race([gatewayDrained, delay(650)]);
@@ -345,7 +348,7 @@ try {
     : gateway.exitCode === null ? 'running' : gateway.exitCode === 0 ? 'zero' : 'nonzero';
   mark('github preview fixture failed', { stage, blockedAttempt,
     gatewayRefused: typeof error?.gatewayCode === 'string', assertion: error?.name === 'AssertionError',
-    spawnStatus, gatewayExit, brokerWaited, brokerConnected, startupTags: [...startupTags].sort(),
+    spawnStatus, gatewayExit, brokerWaited, brokerConnected, officialCatalogOffline, startupTags: [...startupTags].sort(),
     networkDenials: [...networkDenials].sort(), deniedTcp, readinessAttempts, lastReadiness });
   process.exitCode = 1;
 } finally {

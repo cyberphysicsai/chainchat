@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import dns from 'node:dns/promises';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Server, Socket } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainThread } from 'node:worker_threads';
 
 // Use the same registered-pipe ownership check as the installed credential fixture,
 // tightening its TCP allowance to this fixture's single literal Gateway endpoint.
@@ -20,10 +22,16 @@ assert.equal(brokerEntry, path.join(packageRoot, 'dist', 'process', 'spawn-broke
 const sha = value => createHash('sha256').update(value).digest('hex');
 const clientName = 'resource-client-DY7p-12y.mjs';
 const lifecycleName = 'worker-native-lifecycle-BGULPPz3.mjs';
+const catalog = 'official-external-plugin-catalog-hosted-Htcb6Cxb.mjs';
+const fetchGuard = 'fetch-guard-B_7-F5Lc.mjs';
+const ssrf = 'ssrf-BzkUH7oD.mjs';
 for (const [file, digest] of [
   [brokerEntry, '03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c'],
   [path.join(packageRoot, 'dist', clientName), '9a9924f09ad430bb4b4941959982682e4b070eeae74aacd08222cdf2db4c7c36'],
   [path.join(packageRoot, 'dist', lifecycleName), 'a474aab7e0e120a41ee3ce650fcf19960437ef4520e39d7d3fbc583f0a11c03b'],
+  [path.join(packageRoot, 'dist', catalog), 'f913a08ff2a19db398bfc682fd9321c24f4ba0961f703b9b141920fd6c86cbc7'],
+  [path.join(packageRoot, 'dist', fetchGuard), 'b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbafa913e6ac920345a6'],
+  [path.join(packageRoot, 'dist', ssrf), 'a73e4048c58852ff52eb79d327a125d410e3551c20fe66e6e5c4f52ab410a2dd'],
 ]) {
   assert.equal(realpathSync(file), file);
   assert.equal(sha(readFileSync(file)), digest);
@@ -71,8 +79,7 @@ function reportDeniedTcp(input, host, port) {
     undici, fields, frames }) + '\n');
 }
 
-function canWaitForOwnedBroker(digest) {
-  if (!isGateway) return false;
+function runtimeFrames(limit) {
   const frames = [];
   for (const line of (new Error().stack ?? '').split('\n')) {
     const frame = /(file:\/\/\/[^()\r\n]+):(\d{1,7}):(\d{1,7})\)?$/u.exec(line);
@@ -81,8 +88,14 @@ function canWaitForOwnedBroker(digest) {
     try { file = fileURLToPath(frame[1]); } catch { continue; }
     if (!file.startsWith(path.join(packageRoot, 'dist') + path.sep)) continue;
     frames.push([file, Number(frame[2]), Number(frame[3])]);
-    if (frames.length === 3) break;
+    if (frames.length === limit) break;
   }
+  return frames;
+}
+
+function canWaitForOwnedBroker(digest) {
+  if (!isGateway) return false;
+  const frames = runtimeFrames(3);
   const matches = (index, name, line, column) => frames[index]?.[0] === path.join(packageRoot, 'dist', name) &&
     frames[index][1] === line && frames[index][2] === column;
   if (!matches(0, clientName, 5, 1472)) return false;
@@ -91,6 +104,29 @@ function canWaitForOwnedBroker(digest) {
   pendingEndpoint = digest;
   process.stderr.write('CHAINCHAT_WSS_BROKER_WAIT\n');
   return true;
+}
+
+if (isGateway && isMainThread) {
+  const lookup = dns.lookup;
+  let catalogReported = false;
+  dns.lookup = async function (hostname, options) {
+    if (hostname === '127.0.0.1') return lookup.call(this, hostname, options);
+    const frames = runtimeFrames(10);
+    const dist = path.join(packageRoot, 'dist');
+    const resolveIndex = frames.findIndex(([file, line]) => file === path.join(dist, ssrf) && line === 5);
+    const guardIndex = frames.findIndex(([file]) => file === path.join(dist, fetchGuard));
+    const catalogIndex = frames.findIndex(([file, line, column]) =>
+      file === path.join(dist, catalog) && line === 3 && column >= 8056 && column <= 8094);
+    if (hostname !== 'clawhub.ai' || !options || typeof options !== 'object' ||
+        Object.keys(options).length !== 1 || options.all !== true ||
+        resolveIndex < 0 || guardIndex <= resolveIndex || catalogIndex <= guardIndex) {
+      return deny('unexpected-dns-lookup');
+    }
+    if (!catalogReported) process.stderr.write('CHAINCHAT_WSS_CATALOG_OFFLINE\n');
+    catalogReported = true;
+    // This optional stock catalog behaves as offline. There is no DNS or outbound connection.
+    throw Object.assign(new Error('No outside catalog in the WSS fixture'), { code: 'ENOTFOUND' });
+  };
 }
 
 function publishOwner(file, record) {
