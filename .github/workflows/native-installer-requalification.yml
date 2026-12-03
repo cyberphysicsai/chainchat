@@ -69,9 +69,10 @@ jobs:
           set -euo pipefail
           path=chainchat-installer/verify-install.py
           patch="$PWD/distribution/validation/verify-install.patch"
-          git -C openclaw apply --check "$patch"
-          git -C openclaw apply --include="$path" "$patch"
-          test "$(git -C openclaw status --porcelain=v1)" = " M $path"
+          git -C openclaw apply --cached --check "$patch"
+          git -C openclaw apply --cached --include="$path" "$patch"
+          git -C openclaw checkout-index --force -- "$path"
+          test "$(git -C openclaw status --porcelain=v1)" = "M  $path"
       - name: Install, start the native Gateway and verify preservation after reinstall
         shell: pwsh
         run: |

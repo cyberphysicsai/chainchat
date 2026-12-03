@@ -189,10 +189,41 @@ try {
     args: ["--disable-background-networking"] });
   const navigation = new WeakMap();
   const browserScripts = new Map();
-  const browserScriptChecks = [];
+  const pendingScriptChecks = new Set();
   async function createContext() {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block", locale: "en-US", colorScheme: "dark" });
-    await context.route("**/*", (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (request.resourceType() !== "script" || !url.pathname.startsWith("/assets/")) return route.continue();
+      pendingScriptChecks.add(route);
+      let response;
+      try {
+        assert.equal(request.method(), "GET");
+        assert.match(url.pathname, /^\/assets\/[\w.-]+\.js$/u);
+        const file = "control-ui" + url.pathname;
+        assert.ok(Object.hasOwn(manifest.files, file), "The browser requested an undeclared Control UI script");
+        response = await route.fetch({ maxRedirects: 0, timeout: 20_000 });
+        assert.equal(response.status(), 200);
+        const body = await response.body();
+        const digest = hash(body);
+        assert.equal(digest, manifest.files[file], `Installed browser script differs from its manifest: ${file}`);
+        // Pass the bytes just verified to the browser before it can navigate away.
+        const headers = response.headers();
+        delete headers["content-encoding"];
+        delete headers["content-length"];
+        delete headers["transfer-encoding"];
+        await route.fulfill({ status: 200, headers, body });
+        browserScripts.set(file, digest);
+      } catch (error) {
+        fixtureFailure ??= error;
+        await route.abort().catch(() => {});
+      } finally {
+        await response?.dispose().catch(() => {});
+        pendingScriptChecks.delete(route);
+      }
+    });
     await context.addInitScript(({ host }) => {
       const NativeWebSocket = window.WebSocket;
       window.WebSocket = class extends NativeWebSocket {
@@ -211,6 +242,7 @@ try {
     await target.goto(new URL(route, origin).href);
     await waitFor(() => state.accepted > previous && state.active.size > 0,
       "a fresh authenticated browser Gateway connection", 45_000);
+    await waitFor(() => pendingScriptChecks.size === 0, "the requested browser scripts", 25_000);
   }
   async function createPage(context, route) {
     const tab = await context.newPage();
@@ -218,27 +250,6 @@ try {
     navigation.set(tab, state);
     tab.setDefaultTimeout(22_000);
     tab.on("pageerror", (error) => browserErrors.push(redact(error.message)));
-    tab.on("requestfinished", (request) => {
-      const url = new URL(request.url());
-      if (url.origin !== origin || request.resourceType() !== "script" || !url.pathname.startsWith("/assets/")) return;
-      if (!/^\/assets\/[\w.-]+\.js$/u.test(url.pathname)) {
-        fixtureFailure ??= new Error("Unexpected executable asset path in the installed Control UI");
-        return;
-      }
-      const file = "control-ui" + url.pathname;
-      if (!Object.hasOwn(manifest.files, file)) {
-        fixtureFailure ??= new Error("The browser loaded an undeclared Control UI script");
-        return;
-      }
-      // Read each script while Chromium still owns the originating document's request.
-      browserScriptChecks.push((async () => {
-        const response = await request.response();
-        if (response?.status() !== 200) return;
-        const digest = hash(await response.body());
-        assert.equal(digest, manifest.files[file], `Installed browser script differs from its manifest: ${file}`);
-        browserScripts.set(file, digest);
-      })().catch((error) => { fixtureFailure ??= error; }));
-    });
     tab.on("websocket", (socket) => {
       const endpoint = new URL(socket.url());
       if (endpoint.protocol !== "ws:" || endpoint.host !== new URL(origin).host) {
@@ -313,7 +324,6 @@ try {
   assert.deepEqual(await fs.readFile(configPath), initialConfig);
   // Lazy split names and membership can change. Check the manifest against the actual
   // script responses used for this browser turn, with Recall remaining the route witness.
-  await Promise.all(browserScriptChecks);
   if (fixtureFailure) throw fixtureFailure;
   assert.ok(browserScripts.has("control-ui/" + appModule), "The browser must load the installed entry script");
   const verifiedScripts = [...browserScripts].sort(([left], [right]) => left.localeCompare(right));
