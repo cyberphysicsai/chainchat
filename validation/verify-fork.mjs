@@ -381,8 +381,28 @@ try {
   await menu('Fork session').click();
   stage = 'verify-the-native-fork-creation-receipt';
   const fork = await browserReceipt(beforeFork, 'sessions.create');
-  assert.deepEqual(fork.params, { parentSessionKey: parentKey, fork: true, agentId: 'main' });
   const child = fork.result;
+  mark('native-fork-creation-shape', {
+    requestFields: ['parentSessionKey', 'fork', 'agentId', 'forkFrom', 'label', 'key', 'idempotencyKey']
+      .filter(field => fork.params && Object.hasOwn(fork.params, field)),
+    extraRequestFieldCount: Object.keys(fork.params ?? {}).filter(field =>
+      !['parentSessionKey', 'fork', 'agentId', 'forkFrom', 'label', 'key', 'idempotencyKey'].includes(field)).length,
+    requestedParent: fork.params?.parentSessionKey === parentKey,
+    requestedFork: fork.params?.fork === true,
+    requestedAgent: fork.params?.agentId === 'main',
+    requestedLastCompleted: fork.params?.forkFrom === 'last-completed',
+    newScopedKey: typeof child?.key === 'string' && child.key.startsWith('agent:main:') && child.key !== parentKey,
+    newSessionId: typeof child?.sessionId === 'string' && child.sessionId !== parent.sessionId,
+    returnedParent: child?.entry?.parentSessionKey === parentKey,
+    returnedSourceKey: child?.entry?.forkSource?.sessionKey === parentKey,
+    returnedSourceId: child?.entry?.forkSource?.sessionId === parent.sessionId,
+    sourceFieldCount: Object.keys(child?.entry?.forkSource ?? {}).length,
+    returnedForkFlag: child?.entry?.forkedFromParent === true,
+  });
+  stage = 'verify-the-native-fork-request-fields';
+  // The stock Threads page only sends an explicit agent for a global session. This scoped key already identifies main.
+  assert.deepEqual(fork.params, { parentSessionKey: parentKey, fork: true });
+  stage = 'verify-the-native-fork-child-lineage';
   assert.ok(child.key.startsWith('agent:main:') && child.key !== parentKey);
   assert.ok(child.sessionId && child.sessionId !== parent.sessionId);
   assert.equal(child.entry.parentSessionKey, parentKey);
