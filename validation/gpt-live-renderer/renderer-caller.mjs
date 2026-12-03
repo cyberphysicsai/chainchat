@@ -7,8 +7,9 @@ import { pathToFileURL } from "node:url";
 import { peerProgram, onlyLoopbackIce } from "../gpt-live-webrtc/media-loopback.mjs";
 
 const offerPath = "/plugins/openai/realtime/calls";
-const expectedEntry = "assets/index-C059lzSE.js";
-const expectedEntryHash = "adb5cf16af7c96b6c34ab8d78211cb64b234170c648729cf6a36986584212fca";
+const expectedIndexHash = "300abf8f402e1ac70f2f6631b651ccecab241d11e5cb24dc1739a8533f4e230f";
+const expectedEntry = "assets/index-BzOFdHQ6.js";
+const expectedEntryHash = "6d6872c44674dc1b48e64ea3be687317b7b996e0767ae40ca287f17ab81ac29a";
 const trackedMethods = new Set([
   "talk.catalog", "talk.config", "talk.client.create", "talk.client.steer", "talk.client.close",
   "talk.session.create", "talk.session.appendAudio", "chat.send", "agent",
@@ -35,7 +36,8 @@ async function attestRenderer(release, manifest, origin) {
   const indexFile = path.join(installedUi, "index.html");
   assert.equal(await fs.realpath(indexFile), indexFile);
   const index = await fs.readFile(indexFile);
-  assert.equal(hash(index), manifest.files["control-ui/index.html"]);
+  assert.equal(hash(index), expectedIndexHash);
+  assert.equal(manifest.files["control-ui/index.html"], expectedIndexHash);
   const entry = /<script[^>]+src="\.*\/(assets\/[^"/]+\.js)"/u.exec(index.toString("utf8"))?.[1];
   assert.equal(entry, expectedEntry);
   const entryFile = path.join(installedUi, entry);
