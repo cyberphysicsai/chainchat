@@ -12,6 +12,32 @@ from contextlib import contextmanager
 HOSTS = {"api.github.com", "github.com"}
 RELEASES = "/cyberphysicsai/chainchat/releases"
 LATEST = "/repos" + RELEASES + "/latest"
+PROXY_LIFECYCLE = ("metadata-tunnel", "asset-tunnel", "tunnel-policy", "request-policy",
+                   "tls-handshake", "response-transfer", "proxy-protocol")
+
+
+def read_tunneled_get(stream, host):
+    words = stream.readline(2048).strip().split()
+    headers = []
+    for _ in range(32):
+        line = stream.readline(2048)
+        if line == b"\r\n":
+            break
+        if not line.endswith(b"\r\n"):
+            return None
+        headers.append(line.lower())
+    else:
+        return None
+    allowed_hosts = [b"host: " + host.encode("ascii") + suffix for suffix in (b"\r\n", b":443\r\n")]
+    hosts = [header for header in headers if header.startswith(b"host:")]
+    if (len(words) != 3 or words[0] != b"GET" or words[2] != b"HTTP/1.1" or len(hosts) != 1
+            or hosts[0] not in allowed_hosts or any(header.startswith(
+                (b"authorization:", b"cookie:", b"proxy-authorization:", b"transfer-encoding:"))
+                for header in headers)
+            or any(header.startswith(b"content-length:") and header != b"content-length: 0\r\n"
+                   for header in headers)):
+        return None
+    return words[1].decode("ascii", "replace")
 
 
 def new_certificate(scratch, env):
@@ -56,60 +82,67 @@ def release_fixture(scratch, env, assets, version, setup):
     metadata = json.dumps({"tag_name": tag, "draft": False, "prerelease": False,
                            "html_url": "https://github.com" + RELEASES + "/tag/" + tag,
                            "assets": records}).encode("ascii")
-    counts = {"metadata": 0, "denied": 0, **dict.fromkeys(paths, 0)}
+    counts = {"metadata": 0, "denied": 0, **dict.fromkeys(PROXY_LIFECYCLE, 0), **dict.fromkeys(paths, 0)}
     lock = Lock()
 
-    def increment(category):
+    def increment(category, *, denied=False):
         with lock:
             counts[category] += 1
+            if denied:
+                counts["denied"] += 1
 
     class Proxy(BaseHTTPRequestHandler):
         def log_message(self, *_):
             return
 
+        def do_GET(self):
+            increment("request-policy", denied=True)
+            self.send_error(403)
+
         def do_CONNECT(self):
             self.close_connection = True
             host, _, port = self.path.partition(":")
             if host not in HOSTS or port != "443" or "Proxy-Authorization" in self.headers:
-                increment("denied")
+                increment("tunnel-policy", denied=True)
                 self.send_error(403)
                 return
+            increment("metadata-tunnel" if host == "api.github.com" else "asset-tunnel")
             self.send_response_only(200)
             self.end_headers()
             self.wfile.flush()
-            with tls.wrap_socket(self.connection, server_side=True) as connection:
-                connection.settimeout(15)
-                with connection.makefile("rb") as stream:
-                    words = stream.readline(2048).strip().split()
-                    headers = []
-                    for _ in range(32):
-                        line = stream.readline(2048)
-                        if line == b"\r\n":
-                            break
-                        headers.append(line.lower())
-                    expected_host = b"host: " + host.encode("ascii") + b"\r\n"
-                    allowed = (len(words) == 3 and words[0] == b"GET" and words[2] == b"HTTP/1.1" and
-                               expected_host in headers and all(not line.startswith(
-                                   (b"authorization:", b"cookie:", b"proxy-authorization:")) for line in headers))
-                    resource = words[1].decode("ascii", "replace") if allowed else ""
-                if host == "api.github.com" and resource == LATEST:
-                    increment("metadata")
-                    connection.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(metadata)}\r\nConnection: close\r\n\r\n".encode("ascii") + metadata)
-                    return
-                name = resource.removeprefix(prefix) if host == "github.com" and resource.startswith(prefix) else ""
-                file = paths.get(name)
-                if file is None:
-                    increment("denied")
-                    connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    return
-                increment(name)
-                connection.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {file.stat().st_size}\r\nConnection: close\r\n\r\n".encode("ascii"))
-                with file.open("rb") as source, connection.makefile("wb") as destination:
-                    shutil.copyfileobj(source, destination, length=128 * 1024)
+            self.connection.settimeout(15)
+            try:
+                connection = tls.wrap_socket(self.connection, server_side=True)
+            except OSError:
+                increment("tls-handshake", denied=True)
+                return
+            with connection:
+                try:
+                    self.send_tunneled_fixture(connection, host)
+                except OSError:
+                    increment("response-transfer", denied=True)
+
+        def send_tunneled_fixture(self, connection, host):
+            with connection.makefile("rb") as stream:
+                resource = read_tunneled_get(stream, host) or ""
+            if host == "api.github.com" and resource == LATEST:
+                connection.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(metadata)}\r\nConnection: close\r\n\r\n".encode("ascii") + metadata)
+                increment("metadata")
+                return
+            name = resource.removeprefix(prefix) if host == "github.com" and resource.startswith(prefix) else ""
+            file = paths.get(name)
+            if file is None:
+                increment("request-policy", denied=True)
+                connection.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            connection.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {file.stat().st_size}\r\nConnection: close\r\n\r\n".encode("ascii"))
+            with file.open("rb") as source, connection.makefile("wb") as destination:
+                shutil.copyfileobj(source, destination, length=128 * 1024)
+            increment(name)
 
     class LocalServer(ThreadingHTTPServer):
         def handle_error(self, request, address):
-            increment("denied")
+            increment("proxy-protocol", denied=True)
 
     with LocalServer(("127.0.0.1", 0), Proxy) as proxy:
         worker = Thread(target=proxy.serve_forever, daemon=True)

@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from zipfile import ZipFile
 
-from prepare import CURRENT, SETUP, SETUP_TEMPLATE, canonical_assets, digest
+from prepare import (CURRENT, PYTHON_ARCHIVE_NAME, PYTHON_ARCHIVE_SHA256, PYTHON_ARCHIVE_URL, SETUP,
+                     SETUP_TEMPLATE, canonical_assets)
 
 REPOSITORY = "cyberphysicsai/chainchat"
 RUN = 47096642393
@@ -101,6 +102,14 @@ def warm(installer_zip, cache):
     assert cache.parent == temp and cache.name == "chainchat-61e1e2f2-runtime-cache"
     assert not cache.exists()
     cache.mkdir()
+    # The stock Windows wrapper reuses this exact cache entry if available. A
+    # wrapper download on cache miss lives only in the wrapper's temp directory.
+    archive = cache / PYTHON_ARCHIVE_NAME
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(PYTHON_ARCHIVE_URL, timeout=60) as source:
+            verified_stream(source, archive, PYTHON_ARCHIVE_SHA256, 64 * 1024 * 1024)
+    except (URLError, TimeoutError):
+        raise RuntimeError("Could not warm the verified Windows portable Python archive.") from None
     with tempfile.TemporaryDirectory(prefix="cc-l135-warm-", dir=temp) as folder:
         scratch = Path(folder)
         assert scratch.resolve(strict=True) == scratch and scratch.parent == temp
@@ -121,7 +130,8 @@ def warm(installer_zip, cache):
         assert (root / "current").read_text(encoding="ascii").strip() == CURRENT
         assert (cache / "npm-cache").is_dir() and any((cache / "npm-cache").iterdir())
         assert not (root / "update-control/owner.json").exists()
-    print(json.dumps({"verifiedSetupCacheWarm": True, "nativeGatewayStarted": False, "fixtureRetired": True}))
+    print(json.dumps({"verifiedSetupCacheWarm": True, "verifiedPortablePythonArchive": True,
+                      "nativeGatewayStarted": False, "fixtureRetired": True}))
 
 
 def main():

@@ -31,6 +31,9 @@ UPDATES_ASSET = "control-ui/assets/updates-page-iVAcH_ZM.js"
 UPDATES_HASH = "2fc5cc49c8c94916c40ed52238a8ab98b110b000f895a2c6346c89e0c3e6c16d"
 NODE = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
 PYTHON = "d4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd"
+PYTHON_ARCHIVE_NAME = "python-3.15.2-embed-amd64.zip"
+PYTHON_ARCHIVE_URL = "https://www.python.org/ftp/python/3.15.2/" + PYTHON_ARCHIVE_NAME
+PYTHON_ARCHIVE_SHA256 = "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62"
 DECLARATION = "release-manifest.json"
 ZIP_METADATA = {"package.json", "package-lock.json", DECLARATION}
 SETUP_TEMPLATE = "CypherTempre-ChainChat-Setup-{}-windows-x64.exe"
@@ -131,6 +134,9 @@ def canonical_payload(location):
                 assert manifest["files"][UPDATES_ASSET] == UPDATES_HASH
                 assert json.loads(payload.read("chainchat/skill/provenance.json"))["commit"] == SKILL_COMMIT
                 total = validate_contents(payload, manifest)
+                portable_python = json.loads(payload.read("runtime-pins.json"))["win32-x64"]["python"]
+                assert portable_python["url"] == PYTHON_ARCHIVE_URL
+                assert portable_python["sha256"] == PYTHON_ARCHIVE_SHA256
                 yield payload, manifest, official, total
 
 

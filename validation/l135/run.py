@@ -13,8 +13,10 @@ import tempfile
 import time
 
 from fixture_https import release_fixture
-from prepare import (CURRENT, MANIFEST, NODE, PYTHON, SETUP_TEMPLATE, SOURCE, SUCCESSOR,
+from prepare import (CURRENT, MANIFEST, NODE, PYTHON, PYTHON_ARCHIVE_NAME, PYTHON_ARCHIVE_SHA256,
+                     SETUP_TEMPLATE, SOURCE, SUCCESSOR,
                      canonical_assets, canonical_payload, digest, prepare_fixture_successor)
+from stage_diagnostics import StageQualificationError, stage_command
 
 
 def module(name, filename):
@@ -140,6 +142,10 @@ def run_case(args, scratch):
     assert args.cache.is_dir() and args.cache.name.endswith("-runtime-cache")
     assert args.cache.resolve(strict=True).is_relative_to(scratch.parent)
     assert not any(file.is_symlink() or file.is_junction() for file in args.cache.rglob("*"))
+    portable_python = args.cache / PYTHON_ARCHIVE_NAME
+    assert portable_python.is_file() and sha_file(portable_python) == PYTHON_ARCHIVE_SHA256, (
+        "The closed update proxy requires a verified portable Python cache entry."
+    )
     shutil.copytree(args.cache, cache)
     env = owned_environment(scratch)
     successor_assets = scratch / "cc-l135-successor"
@@ -169,11 +175,6 @@ def run_case(args, scratch):
             return {**child_env, **{key: environment[key] for key in keys},
                     "PATH": os.pathsep.join(map(str, paths))}, command
 
-        def launch(release, command, timeout):
-            environment, _ = native(release)
-            return checked([release / "python/python.exe", "-I", "-B", release / "launcher.py",
-                            "--root", root, *command], root, environment, timeout)
-
         prior_manifest = read(prior / "release-manifest.json")
         module("fixture_install_validator", prior / "install.py").verify_installed_openclaw(prior, prior_manifest)
         state = root / "state"
@@ -198,7 +199,11 @@ def run_case(args, scratch):
         assert before_chain["chain/rings.jsonl"] == before_seed["chain/rings.jsonl"]
 
         print("Stage the compatible successor through the installed update launcher.", flush=True)
-        staged = json.loads(launch(prior, ["--stage-update", SUCCESSOR], 1_100))
+        environment, _ = native(prior)
+        staged = stage_command(
+            [python, "-I", "-B", prior / "launcher.py", "--root", root, "--stage-update", SUCCESSOR],
+            root, environment, traffic, SETUP_TEMPLATE.format(SUCCESSOR), 1_100,
+        )
         assert staged["staged"] is True and staged["version"] == SUCCESSOR
         successor = root / "releases" / SUCCESSOR
         assert sha_file(successor / "release-manifest.json") == successor_attestation["successorInstalledManifestSha256"]
@@ -252,4 +257,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except StageQualificationError as error:
+        raise SystemExit(str(error)) from None
