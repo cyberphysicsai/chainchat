@@ -25,6 +25,7 @@ REF = "refs/heads/codex-validation-native-l43-codex-stdio-823e60fc"
 INSTALLER_SHA = "38dc68b29b743054e179c3c631cd4ef82a16664403e117365807b5927f534a60"
 NODE_SHA = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
 CODEX_SHA = "3f42b12274b353ecb3ec555e6c8d0a43f6c6cb29c3a546179bc12dee4855deb6"
+CODEX_FORWARDER = b'@echo off\r\n"%~dp0\\codex.exe" %*\r\n'
 PACKAGE_PINS = {
     "codex-2026.11.13.tgz": (
         "2b328d9a638bb6bbef6646fde355a8be5903801d04c4d38f9e2c863f2ac3eb3a395aa7b751375703757b71cb63f77f7fac8a679a7cd10e920d5a606b56a43207",
@@ -223,18 +224,23 @@ def verify_catalog(native, scope, system, scratch, binary, release, node_env):
                 need(set(started) == {"type", "nativePid"}, "driver-unexpected-start-fields")
                 with scope.verify_native_child(job, driver_pid, started["nativePid"], binary, observations) as native_handle:
                     verify_firewall()
+                    accounting = scope.job_accounting(job)
+                    need((accounting.active, accounting.total, accounting.terminated) == (2, 2, 0),
+                         "exact-two-job-processes-before-initialize")
                     stdin.write(b"catalog-go\n")
                     stdin.close()
                     complete = driver_frame(messages, "catalog-complete", 60)
                     need(set(complete) == {"type", "pages", "version", "identityHomeReported",
-                                          "promptInput", "stockGracefulClose"} and complete["pages"] == 2 and
+                                          "promptInput", "stockGracefulClose", "stockHeadlessForwarder"} and
+                         complete["pages"] == 2 and complete["stockHeadlessForwarder"] is True and
                          complete["version"] == "0.172.0" and type(complete["identityHomeReported"]) is bool and
                          complete["promptInput"] is False and complete["stockGracefulClose"] is True,
                          "driver-completion-shape")
                     scope.wait_for_success(native_handle)
                     scope.wait_for_success(driver_handle)
                     accounting = scope.job_accounting(job)
-                    need(accounting.active == 0 and accounting.total == 2, "exact-two-job-processes-retired")
+                    need((accounting.active, accounting.total, accounting.terminated) == (0, 2, 0),
+                         "exact-two-job-processes-retired")
                     scope.job_process_ids(job, observations, "retired", exact=False)
                 for reader in (out, err):
                     reader.join(timeout=3)
@@ -265,6 +271,10 @@ def main():
         binary = scratch / "runtime" / "codex.exe"
         binary.parent.mkdir()
         need(native.archive_binary(plain_file(npm / native.ARCHIVE), binary) == CODEX_SHA, "native-binary-pin")
+        forwarder = binary.with_suffix(".cmd")
+        with forwarder.open("xb") as stream:
+            stream.write(CODEX_FORWARDER)
+        need(plain_file(forwarder).read_bytes() == CODEX_FORWARDER, "native-forwarder-bytes")
         unpack(npm / "codex-2026.11.13.tgz", scratch / "node_modules" / "@openclaw" / "codex")
         unpack(npm / "smol-toml-1.9.1.tgz", scratch / "node_modules" / "smol-toml")
         local_pin = plain_file(HERE / "plugin-files.json")
@@ -293,6 +303,7 @@ def main():
         need(not (codex_home / "auth.json").exists() and not (codex_home / ".credentials.json").exists(),
              "unexpected-credential-file")
         need(digest(plain_file(binary)) == CODEX_SHA, "native-binary-changed")
+        need(plain_file(forwarder).read_bytes() == CODEX_FORWARDER, "native-forwarder-changed")
     except BaseException as failure:
         primary = failure
         raise
@@ -309,6 +320,7 @@ def main():
     print(json.dumps({"exactInstalledOpenClawCodexStdio": True, "installerSource": SOURCE,
                       "pluginVersion": "2026.11.13", "codexVersion": completed["version"], "nativeSha256": CODEX_SHA,
                       "exactNativeImageAndJobMembersBeforeInitialize": True, "jobProcesses": 2, "jobMemoryMiB": 768,
+                      "stockHeadlessForwarder": completed["stockHeadlessForwarder"],
                       "remainingJobProcesses": 0, "syntheticRolloutsUnchanged": True, "nativeCatalogPages": 2,
                       "stockCatalogPreviewAndProjection": True, "nativeHomeReported": completed["identityHomeReported"],
                       "directProgramFirewallRulesRemoved": 2, "scratchRemoved": True,
