@@ -246,6 +246,13 @@ try {
     sourceWorkspacePreserved: true, ...proof }));
 } catch (failure) {
   console.error(JSON.stringify({ advisorGatewayStopped: true, stage, gatewayFault, stockBroker, brokerWait,
+    wireBoundary: [
+      'provider-route', 'provider-auth', 'provider-credential-isolation', 'session-selected-model',
+      'provider-transcript-shape', 'unclassified-provider-work', 'unsupported-provider-tool-schema',
+      'unexpected-action-schema', 'unexpected-provider-call-count', 'unexpected-review-owner',
+      'fork-provider-tools-not-disabled', 'fork-replayed-different-tool-schemas',
+      'workspace-read-not-exposed', 'review-read-result-missing', 'parent-read-result-missing',
+    ].find((value) => value === failure?.advisorBoundary),
     reason: failure?.code === 'ERR_ASSERTION' ? 'assertion'
       : typeof failure?.message === 'string' && failure.message.startsWith('Timed out waiting for ') ? 'timeout'
       : 'runtime',

@@ -45,13 +45,18 @@ export async function checkAdvisor({ rpc, peer, agentId, selectedRef, waitEvent,
 
   mark('advisor-active-read-boundary');
   const activeRun = await start(active, prompts.active);
+  mark('advisor-active-chat-accepted');
   peer.emitReads(await peer.waitFor('active/initial'), ['alpha', 'beta']);
+  mark('advisor-active-read-request-started');
   const [activeHeld, activeReview] = await Promise.all([peer.waitFor('active/held'), peer.waitFor('active/review')]);
+  mark('advisor-active-model-and-review-observed');
+  const activeReviewTools = peer.assertReviewToolProjection(activeHeld, activeReview);
   peer.assertReadsObserved(activeHeld, 'active', ['alpha', 'beta']);
   peer.assertReadsObserved(activeReview, 'active', ['alpha', 'beta']);
   assert.ok(!activeHeld.observed.includes(activeCorrection));
   peer.correct(activeReview, activeCorrection);
   await waitAdvisor('steered', active.key);
+  mark('advisor-active-steering-accepted');
   peer.emitReads(activeHeld, ['gamma']);
   const activeContinuation = await peer.waitFor('active/after-steer');
   peer.assertReadsObserved(activeContinuation, 'active', ['gamma']);
@@ -62,8 +67,12 @@ export async function checkAdvisor({ rpc, peer, agentId, selectedRef, waitEvent,
 
   mark('advisor-late-normal-completion-boundary');
   const lateRun = await start(late, prompts.late);
+  mark('advisor-late-chat-accepted');
   peer.emitReads(await peer.waitFor('late/initial'), ['alpha', 'beta']);
+  mark('advisor-late-read-request-started');
   const [lateHeld, lateReview] = await Promise.all([peer.waitFor('late/held'), peer.waitFor('late/review')]);
+  mark('advisor-late-model-and-review-observed');
+  const lateReviewTools = peer.assertReviewToolProjection(lateHeld, lateReview);
   peer.assertReadsObserved(lateHeld, 'late', ['alpha', 'beta']);
   peer.assertReadsObserved(lateReview, 'late', ['alpha', 'beta']);
   peer.answer(lateHeld, lateReply);
@@ -103,6 +112,6 @@ export async function checkAdvisor({ rpc, peer, agentId, selectedRef, waitEvent,
   return {
     advisorSelectedSessionModel: true, noAdvisorToolAuthority: true, sameRunActiveSteering: true,
     completedOriginalBeforeReview: true, nextTurnScopedToSameSession: true, lateAdviceAppliedOnce: true,
-    workspaceReads: 5, syntheticModelRequests: 10,
+    workspaceReads: 5, syntheticModelRequests: 10, activeReviewTools, lateReviewTools,
   };
 }

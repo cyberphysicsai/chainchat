@@ -19,6 +19,11 @@ const caseNames = Object.keys(prompts);
 const text = (value) => typeof value === 'string' ? value
   : Array.isArray(value) ? value.map((part) => part?.text ?? '').join('\n') : '';
 const prohibited = new Set(['exec', 'process', 'write', 'edit', 'apply_patch', 'browser']);
+function boundary(condition, code) {
+  if (!condition) throw Object.assign(new Error('The synthetic Advisor wire failed a fixed boundary'), {
+    advisorBoundary: code,
+  });
+}
 
 function writeCompletion(exchange, fields, terminal) {
   const { response, body } = exchange;
@@ -95,30 +100,39 @@ export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey
         response.end(JSON.stringify({ data: [{ id: selectedModel }, { id: defaultModel }] }));
         return;
       }
-      assert.ok(request.method === 'POST' && request.url === '/v1/chat/completions', 'Unexpected fixture route');
-      assert.ok(request.headers.authorization === 'Bearer ' + key, 'Wrong synthetic provider credential');
+      boundary(request.method === 'POST' && request.url === '/v1/chat/completions', 'provider-route');
+      boundary(request.headers.authorization === 'Bearer ' + key, 'provider-auth');
       const raw = await readBoundedRequest(request);
-      assert.ok(![key, gatewayKey].some((credential) => raw.includes(credential)), 'Credential in provider payload');
+      boundary(![key, gatewayKey].some((credential) => raw.includes(credential)), 'provider-credential-isolation');
       const body = JSON.parse(raw);
-      assert.ok(body.model === selectedModel, 'The model request used a different route from the selected model');
-      assert.ok(Array.isArray(body.messages), 'Missing synthetic model transcript');
+      boundary(body.model === selectedModel, 'session-selected-model');
+      boundary(Array.isArray(body.messages), 'provider-transcript-shape');
       const kind = owningPrompt(body.messages);
-      assert.ok(kind, 'Unexpected synthetic workload');
+      boundary(kind, 'unclassified-provider-work');
       const byTool = new Map(body.messages.filter((row) => row.role === 'tool' && typeof row.tool_call_id === 'string')
         .map((row) => [row.tool_call_id, text(row.content)]));
       const reviewed = body.messages.some((row) => row.role === 'user' && text(row.content).includes(reviewPrefix));
-      const tools = (body.tools ?? []).map((tool) => tool.function?.name).filter(Boolean);
-      assert.ok(!tools.some((name) => prohibited.has(name.toLowerCase())), 'Unexpected action schema in the real model prompt');
+      const schemas = body.tools ?? [];
+      boundary(Array.isArray(schemas) && schemas.every((tool) => tool?.type === 'function' &&
+        typeof tool.function?.name === 'string'), 'unsupported-provider-tool-schema');
+      const tools = schemas.map((tool) => tool.function.name);
+      boundary(!tools.some((name) => prohibited.has(name.toLowerCase())), 'unexpected-action-schema');
       const observed = body.messages.map((row) => text(row.content)).join('\n');
       const latestInput = text(body.messages.findLast((row) => row.role === 'user' && text(row.content).includes(prompts[kind]))?.content);
       const exchangeKey = kind + '/' + (reviewed ? 'review' : calls.has(kind + '/initial')
         ? calls.has(kind + '/held') ? 'after-steer' : 'held'
         : 'initial');
-      assert.ok(!calls.has(exchangeKey) && calls.size < 10, 'Duplicate or extra Advisor inference');
+      boundary(!calls.has(exchangeKey) && calls.size < 10, 'unexpected-provider-call-count');
       if (reviewed) {
-        assert.ok((kind === 'active' || kind === 'late') && tools.length === 0, 'Advisor fork is not tool-free');
+        boundary(kind === 'active' || kind === 'late', 'unexpected-review-owner');
+        // The stock OpenAI-completions fork preserves the parent's tool definitions
+        // for cache affinity and overrides the provider's choice to disable them.
+        boundary(body.tool_choice === 'none' || (schemas.length === 0 && body.tool_choice === undefined),
+          'fork-provider-tools-not-disabled');
       }
-      calls.set(exchangeKey, { response, body, kind, reviewed, tools, observed, latestInput, byTool, released: false });
+      calls.set(exchangeKey, {
+        response, body, kind, reviewed, tools, schemas, observed, latestInput, byTool, released: false,
+      });
     } catch (error) {
       fault ??= error;
       if (!response.headersSent) {
@@ -154,12 +168,23 @@ export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey
       assert.ok(exchange.reviewed && typeof value === 'string' && value.length <= 120);
       writeCompletion(exchange, { content: 'CORRECTION\n' + value }, 'stop');
     },
+    assertReviewToolProjection(parent, review) {
+      boundary(!parent.reviewed && review.reviewed && parent.kind === review.kind, 'unexpected-review-owner');
+      if (review.schemas.length > 0) {
+        try {
+          assert.deepEqual(review.schemas, parent.schemas);
+        } catch {
+          boundary(false, 'fork-replayed-different-tool-schemas');
+        }
+      }
+      return review.schemas.length === 0 ? 'omitted' : 'replayed-with-tool-choice-none';
+    },
     emitReads(exchange, allowed) {
       const phase = allowed.join(',');
       assert.ok((exchange.kind === 'active' || exchange.kind === 'late') && !exchange.reviewed);
       assert.ok(phase === 'alpha,beta' || (phase === 'gamma' && exchange.kind === 'active'));
       const read = exchange.tools.find((name) => name.toLowerCase() === 'read');
-      assert.ok(read, 'The only planned native action is the workspace read');
+      boundary(read, 'workspace-read-not-exposed');
       const tool_calls = allowed.map((entry, index) => ({
         ...(exchange.body.stream ? { index } : {}),
         type: 'function',
@@ -170,8 +195,8 @@ export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey
     },
     assertReadsObserved(exchange, phase, expected) {
       for (const note of expected) {
-        assert.ok(exchange.byTool.get('call_' + phase + '_' + note)?.includes(notes[note].value),
-          'A canonical local read result is missing');
+        boundary(exchange.byTool.get('call_' + phase + '_' + note)?.includes(notes[note].value),
+          exchange.reviewed ? 'review-read-result-missing' : 'parent-read-result-missing');
       }
     },
     assertSettled(expected) {
