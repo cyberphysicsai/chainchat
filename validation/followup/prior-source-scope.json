@@ -1,0 +1,112 @@
+{
+  "candidateCommit": "1786089a9342a54e95a0a313693e9cc37d254312",
+  "candidateTree": "a006169cb341be09087fefeb162f565d6f977047",
+  "candidateBuildTimestamp": "2026-12-03T13:54:01.000Z",
+  "candidateBundleSha256": "5b19e0b3796200fa87c2d49bea24550bdda2040dcf64666b66fc764c324e440d",
+  "baseCommit": "61e1e2f259fd7c00ff0bb1c0f7040308303f6b52",
+  "baseTree": "eb88ed6cd78607277bae204bda1f17c9b099c072",
+  "upstreamCommit": "4325eea797d92cc7782964e0c4a6f1c48a9b0ab0",
+  "lockBlob": "e4dc56c734e9e35f440a1a63a2e6fe798fa1d2a9",
+  "lockSha256": "2238edfe2d35a6488c7ba7d858be64acd33a24014d68e89dc97ee365f8bcbed3",
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "canonicalBaseBundleSha256": "be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd",
+  "deltaSha256": "254a0eb52f1498dbfb0681c1caed66a45b6c6f770276e85cc318120032adf7b7",
+  "files": {
+    "ui/src/components/app-sidebar-pages.tsx": {
+      "blob": "23d6757b4fa13fa302c8e1c20493d597621ba549",
+      "sha256": "9283c41bb4ca9b404d2b8b984877acf901b56cfa8d6175656d77d19540c736a8"
+    },
+    "ui/src/components/link-reader-hovercard-interactions.test.ts": {
+      "blob": "2b9ea0118a582e1e5cecd4435a7b2e8163a7a205",
+      "sha256": "bf8516d9997821b83ca387059d212354d6ed6fac97263a31801b386d716ebc14"
+    },
+    "ui/src/components/link-reader-hovercard-owner.ts": {
+      "blob": "bdcf866d69d8c40ab1743ba492c87a6b13e4f891",
+      "sha256": "b218e0e203dbbe8badf84355c0081c7d09ca41bcac2f00db1675a9ab1d84cc74"
+    },
+    "ui/src/components/link-reader-preview.tsx": {
+      "blob": "6c56c6be0f519c188b6d545b91340a656dfc43bf",
+      "sha256": "e1b22a608a1f489f9a3de871d968491f54f78f239b13d3866fa5629b880c5b51"
+    },
+    "ui/src/components/markdown-links.test.ts": {
+      "blob": "2a9ad1ebfcb6fb875a985c4cfb1fb154326cc4bf",
+      "sha256": "ac77e85b4f42850f3003456442acb39a6bc39146e9802b8fa05ddf67bf6c4164"
+    },
+    "ui/src/components/markdown-parser.ts": {
+      "blob": "ea35627504b386afaf241396bd715c29f10b618c",
+      "sha256": "5450cdebd7e9cb56ca96c5c152a845f23c98521ee38c07aa6872bd3b94d54d72"
+    },
+    "ui/src/components/markdown-render-options.ts": {
+      "blob": "236dcf5a9b173feac5143f39dbed2bd0f332ba48",
+      "sha256": "0a934a4c75e01e2e1a1b292b126dfba6763b421c62ba50360d14b7016d087222"
+    },
+    "ui/src/components/markdown.ts": {
+      "blob": "b44e2bb0dfb57888e4994e962a7546d71df495c6",
+      "sha256": "8a5682915fd1fc1b9afef6c46ddff03442f442939557f533984017271f3644df"
+    },
+    "ui/src/e2e/chat-nested-tool-presentation.e2e.test.ts": {
+      "blob": "4aef82467e57fb3f27abc6a72dc2caa70e3bd6ee",
+      "sha256": "c6c9822c399f7fad80c1771f20b0e69d83e412a127d12618bb127de371c7cea5"
+    },
+    "ui/src/e2e/chat-tool-turn-outcome.e2e.test.ts": {
+      "blob": "516f313e5456a59b6b42657bf5f9f5e5dd377f06",
+      "sha256": "c18d147691b6de38a7c7cc9a1d8b746ea8e950cf120d8ec29edb6381cc7fcbd7"
+    },
+    "ui/src/e2e/sidebar-customization.e2e.test.ts": {
+      "blob": "5b3031df9bde9fdc2c93dea8a47ae374b23f110f",
+      "sha256": "811c158692367f5e69225e8bc86c29a7afafe1fd97d78bf85411d5f0a9b69757"
+    },
+    "ui/src/lib/chat/tool-call-grouping.test.ts": {
+      "blob": "a73df6cd6fba7c4638b9f990f94ba0ad447d5b0c",
+      "sha256": "15172107e12e84e47752c175e1ac701af14ae2a1570d59d97e4965c0f4d16a7b"
+    },
+    "ui/src/lib/chat/tool-call-grouping.ts": {
+      "blob": "609757a29e91b6f007999a398397e104f316ade5",
+      "sha256": "583ba5d4e25f534da96c5c3c67fcd3f71b347c2c8db56d3a9057431bb0ac9894"
+    },
+    "ui/src/pages/chat/chat-view.activity-headline.test.ts": {
+      "blob": "a8c7f042b376d001cbb043d1af77be566c5ec207",
+      "sha256": "5ec41109dfb629dc78db5fa9e190c01152148ffc4a06ec120bd8014af76caee6"
+    },
+    "ui/src/pages/chat/components/chat-activity-disclosure.test.ts": {
+      "blob": "8ccddea05f0c6d6c71c03b6c93de958e7a202bd7",
+      "sha256": "c33a18f87bd05489e2d53d9766543a3742cf90ede159024933d38c8b72f70b3e"
+    },
+    "ui/src/pages/chat/components/chat-message-activity-view.tsx": {
+      "blob": "3d86e23598d385d0edba6cff280bf6084ee81c50",
+      "sha256": "186411fb807bc624d38812ed7aa259b46c16b4c617c19d39bc41351896ee674f"
+    },
+    "ui/src/pages/chat/components/chat-message-bubble-presentation.ts": {
+      "blob": "aeafb16da2a6a7454e36abb41e7efe7fa9fea972",
+      "sha256": "bfe28ebd6e9fdafd81bd654c580f353f8b6dd81efa839c023d0242d746d54788"
+    },
+    "ui/src/pages/chat/components/chat-message-group-options.ts": {
+      "blob": "d802384664ce773a092ea676bcc5a29c191c0401",
+      "sha256": "b659f4409201d09c38e3c633dfa75270603f806263c3caf010090a993423c23e"
+    },
+    "ui/src/pages/chat/components/chat-message.tools.test.tsx": {
+      "blob": "1bbc6e1f7291e83debad5aa0b53feaba0fbabfac",
+      "sha256": "93da9100bfbb4f4dac59bdf67bcf145d1e70f8642bd02759e35826d4ced1f109"
+    },
+    "ui/src/pages/chat/components/chat-transcript-projection.ts": {
+      "blob": "1554674cdbd28e3b792ba87b68939759b155debb",
+      "sha256": "c492e7a703c96c10d7bed9a82041d130c2a2e35c0a0b9e9ff9f70ba94425ca25"
+    },
+    "ui/src/plugins/control-ui-contributions.solid.tsx": {
+      "blob": "8b7dcbbe3780975fa38808bf8d83300bf64d1732",
+      "sha256": "27ea2a5f7cc0b9f8d967704d6bfb4264b00c7934e34274a1aa880785a820289d"
+    },
+    "ui/src/plugins/control-ui-navigation-match.ts": {
+      "blob": "ff21c20358ac6c4fcc2ab90ca12c66628b49476f",
+      "sha256": "8262f63d555a19b7bc0eb75f195242ae41d0505cb824f963ef42fcc6909aaae8"
+    },
+    "ui/src/styles/sidebar-rail.css": {
+      "blob": "5b2d8b7b5a8a553a33283a8800d565a2d6d471b0",
+      "sha256": "0c1d20a649522d614b90e71de10b0eff3fccb9aca2a9cc8faa784646529d0532"
+    },
+    "ui/src/test-helpers/app-sidebar-cases/sidebar-zone.ts": {
+      "blob": "632f7368521c304c7490b7ccc31f032764908ee4",
+      "sha256": "3624616d3c7aa5c14915d8826a5256a5cd767fd4e2c219888ae765e253a4de4c"
+    }
+  }
+}

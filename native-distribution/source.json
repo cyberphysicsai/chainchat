@@ -1,0 +1,11 @@
+{
+  "version": null,
+  "openclaw": "2026.11.13",
+  "upstreamCommit": "4325eea797d92cc7782964e0c4a6f1c48a9b0ab0",
+  "forkCommit": "61e1e2f259fd7c00ff0bb1c0f7040308303f6b52",
+  "forkRef": "refs/heads/qualification/desktop-integrated-20261203",
+  "forkTree": "eb88ed6cd78607277bae204bda1f17c9b099c072",
+  "skillCommit": "7fb41d7087aacc23e390441458e680d63c27d15a",
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "bundleSha256": "be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd"
+}

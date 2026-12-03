@@ -1,0 +1,2 @@
+*.bundle -text -diff
+*.patch -text -diff

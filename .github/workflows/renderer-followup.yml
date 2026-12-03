@@ -1,0 +1,68 @@
+name: ChainChat Settings and Devices browser qualification
+
+on:
+  push:
+    branches: [codex-validation-native-settings-device-2dfbcf23]
+
+permissions:
+  contents: read
+
+jobs:
+  bundled-renderer:
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-settings-device-2dfbcf23'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Set the disposable browser cache path
+        run: printf 'PLAYWRIGHT_BROWSERS_PATH=%s/followup-chromium\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          path: distribution
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openclaw/openclaw
+          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          path: openclaw
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Reconstruct and verify the exact follow-up source
+        run: |
+          set -euo pipefail
+          echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
+          python -B distribution/native-distribution/reconstruct.py openclaw
+          python -B distribution/validation/followup/source.py --import openclaw
+      - name: Install the lockfile and pinned Chromium
+        working-directory: openclaw
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2dfbcf23b38307041798cffba634f629fd7076c0
+          test "$(pnpm --version)" = 12.15.0
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir ui exec playwright install --only-shell --with-deps chromium
+      - name: Verify the bundled Settings and Devices flows
+        run: |
+          set -euo pipefail
+          node distribution/validation/followup/qualify.mjs openclaw \
+            "$RUNNER_TEMP/renderer-followup-evidence" "$PLAYWRIGHT_BROWSERS_PATH" |
+            tee "$RUNNER_TEMP/renderer-followup-browser.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chainchat-renderer-followup-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/renderer-followup-evidence/ui-manifest.json
+            ${{ runner.temp }}/renderer-followup-browser.log
+          if-no-files-found: ignore
+          retention-days: 3

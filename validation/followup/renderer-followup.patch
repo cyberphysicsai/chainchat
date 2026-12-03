@@ -1,0 +1,728 @@
+diff --git a/docs/web/control-ui/feature-reference.md b/docs/web/control-ui/feature-reference.md
+index 39d726677..dda41d186 100644
+--- a/docs/web/control-ui/feature-reference.md
++++ b/docs/web/control-ui/feature-reference.md
+@@ -84,11 +84,11 @@ Workboard sidebar entries offer pin/unpin and, with write access, confirmed boar
+     - **Connections → Gateway** manages this browser's Gateway URL, the **Gateway secret** field for a token or password, and the default session key. The status row shows the connection state and handshake tick interval, and the Gateway host card reports uptime from `system.info`. The Refresh tooltip under **Channels → Your channels** shows when the browser last received a successful channel status response. The offline login gate handles the disconnected case. After a successful token-mode connection, the token is stored in session storage for the current browser tab and Gateway only. Passwords stay in memory and are never persisted.
+     - Apply and restart with validation (`config.apply`). Sessions working at graceful shutdown receive the standard resume input.
+     - Writes include a base-hash guard to prevent clobbering concurrent edits.
+-    - If configuration validation rejects a save or apply before writing, Settings shows **Couldn’t apply settings. Review your changes.** with the Gateway's reason. Current settings stay unchanged, and your draft remains editable for correction and retry. Connection failures, permission denials, concurrent edits, and write recovery keep their separate error handling.
++    - If configuration validation rejects a save or apply before writing, Settings shows **Settings not applied** with the Gateway's reason. Current settings stay unchanged, and your draft remains editable for correction and retry. Connection failures, permission denials, concurrent edits, and write recovery keep their separate error handling.
+     - Writes (`config.set`/`config.apply`/`config.patch`) preflight active SecretRef resolution for refs in the submitted config payload; unresolved active submitted refs are rejected before write.
+     - Form saves preserve redacted placeholders that still match saved secrets. The Gateway rejects a save containing a placeholder it can no longer resolve, such as one carried by a renamed Hook mapping.
+     - Sensitive string fields that are empty or contain only whitespace remain editable after reloading. Concrete secrets stay masked by default. If a dictionary entry contains a stored secret, the form rejects a rename and restores its key. In plugin-declared credential fields, administrators can explicitly reveal a saved literal for the selected field and current config revision (`plugins.credentials.inspect`). Secret references and environment values remain masked.
+-    - Schema and form rendering come from `config.schema` / `config.schema.lookup`, including field `title`/`description`, matched UI hints, immediate child summaries, docs metadata on nested object/wildcard/array/composition nodes, plus plugin and channel schemas when available. When the Gateway withholds authored Raw text, Advanced can show redacted JSON derived from the structured configuration.
++    - Schema and form rendering come from `config.schema` / `config.schema.lookup`, including field `title`/`description`, matched UI hints, immediate child summaries, docs metadata on nested object/wildcard/array/composition nodes, plus plugin and channel schemas when available. Advanced uses Form when the Gateway withholds authored Raw text for an existing file. An unsaved Raw draft remains available when a safe snapshot returns. While Raw is unavailable, reload the settings or discard the draft.
+     - Custom map entries stay separate from declared fields. Keys such as `constructor`, `prototype`, and `__proto__` remain editable and keep their values through form serialization. Rejected duplicate, reserved, empty, schema-invalid, or stored-secret key renames restore the original name and leave an associated explanation until the key is edited again.
+     - Raw JSON editor "Reset to saved" preserves the raw-authored shape (formatting, comments, `$include` layout) instead of re-rendering a flattened snapshot, so external edits survive a reset when the snapshot can safely round-trip.
+     - Structured SecretRef object values render read-only in form text inputs, to prevent accidental object-to-string corruption.
+diff --git a/ui/src/components/settings-save-indicator.test.ts b/ui/src/components/settings-save-indicator.test.ts
+index c850dd734..57837a97c 100644
+--- a/ui/src/components/settings-save-indicator.test.ts
++++ b/ui/src/components/settings-save-indicator.test.ts
+@@ -132,7 +132,7 @@ describe("settings save indicator", () => {
+ 
+   it.each([
+     ["error", "permission denied", "Couldn’t save settings. Try again."],
+-    ["rejected", "logging.level: Invalid option", "Couldn’t apply settings. Review your changes."],
++    ["rejected", "logging.level: Invalid option", "Settings not applied"],
+     ["deferred", "permission denied", "Saved; waiting to apply"],
+   ] as const)(
+     "explains %s and keeps its card while the owner synchronously admits a retry",
+diff --git a/ui/src/e2e/config-form-integrity.e2e.test.ts b/ui/src/e2e/config-form-integrity.e2e.test.ts
+index 64f460b61..7b7d112f3 100644
+--- a/ui/src/e2e/config-form-integrity.e2e.test.ts
++++ b/ui/src/e2e/config-form-integrity.e2e.test.ts
+@@ -283,9 +283,7 @@ suite.define(() => {
+       await gateway.rejectDeferred("config.set", rejection);
+ 
+       const status = page.locator("openclaw-settings-save-indicator").getByRole("status");
+-      await expect
+-        .poll(() => status.textContent())
+-        .toContain("Couldn’t apply settings. Review your changes.");
++      await expect.poll(() => status.textContent()).toContain("Settings not applied");
+       // The reason is in view; clicking it blurs the edited field without resubmitting it.
+       await status
+         .getByText(
+diff --git a/ui/src/i18n/locales/en-devices.ts b/ui/src/i18n/locales/en-devices.ts
+index 59f5d3ca1..f9cd8c894 100644
+--- a/ui/src/i18n/locales/en-devices.ts
++++ b/ui/src/i18n/locales/en-devices.ts
+@@ -98,6 +98,7 @@ const enDevices = {
+       capabilities: "Capabilities",
+       commands: "Commands",
+       offline: "Disconnected",
++      actions: "Actions",
+       approve: "Approve",
+       approveName: "Approve {name}",
+       reject: "Reject",
+diff --git a/ui/src/i18n/locales/en-settings-sidebar.ts b/ui/src/i18n/locales/en-settings-sidebar.ts
+index c4481f522..b84c12eee 100644
+--- a/ui/src/i18n/locales/en-settings-sidebar.ts
++++ b/ui/src/i18n/locales/en-settings-sidebar.ts
+@@ -12,7 +12,7 @@ const enSettingsSidebar = {
+     autoSavePaused: "Autosave paused after reconnect",
+     saveNow: "Save",
+     autoSaveFailed: "Couldn’t save settings. Try again.",
+-    autoSaveRejected: "Couldn’t apply settings. Review your changes.",
++    autoSaveRejected: "Settings not applied",
+     discardChanges: "Discard changes",
+     discardChangesTitle: "Discard unsaved changes?",
+     discardChangesMessage: "Edits that didn't save are lost, and settings reload from the Gateway.",
+diff --git a/ui/src/i18n/locales/en-settings.ts b/ui/src/i18n/locales/en-settings.ts
+index 2debe4525..451f13e39 100644
+--- a/ui/src/i18n/locales/en-settings.ts
++++ b/ui/src/i18n/locales/en-settings.ts
+@@ -2134,6 +2134,8 @@ const enSettings = {
+     formUnsafeTitle: "Some fields need Raw mode",
+     rawTitle: "Edit raw JSON/JSON5 config",
+     rawUnavailableTitle: "Raw mode unavailable for this snapshot",
++    rawDraftUnavailable:
++      "Your Raw draft is still here. Reload to check whether Raw editing is available, or discard the draft to edit in Form.",
+     rawDiscard: "Discard",
+     rawDraftPendingFormTitle:
+       "Unsaved raw config edits — save or discard them before switching to Form.",
+diff --git a/ui/src/lib/config/config-draft-model.ts b/ui/src/lib/config/config-draft-model.ts
+index b6c50f3e0..b3e4a61a1 100644
+--- a/ui/src/lib/config/config-draft-model.ts
++++ b/ui/src/lib/config/config-draft-model.ts
+@@ -27,6 +27,24 @@ import {
+ 
+ const autoAllowlistedPluginIdsByState = new WeakMap<RuntimeConfigState, Set<string>>();
+ 
++export function configSnapshotAllowsRaw(snapshot: ConfigSnapshot | null): boolean {
++  // A missing file has no authored layout to preserve. An existing file whose
++  // source was withheld cannot be safely edited as serialized structured JSON.
++  return (
++    snapshot !== null &&
++    snapshot.valid !== false &&
++    (typeof snapshot.raw === "string" || snapshot.exists === false)
++  );
++}
++
++export function configRawDraftBlocked(state: RuntimeConfigState): boolean {
++  return (
++    state.configFormDirty &&
++    state.configFormMode === "raw" &&
++    !configSnapshotAllowsRaw(state.configSnapshot)
++  );
++}
++
+ export function comparableSnapshotRaw(
+   snapshot: RuntimeConfigState["configSnapshot"],
+ ): string | null {
+@@ -71,12 +89,7 @@ export function applyConfigSnapshot(
+   }
+   const draftBaseHash = state.configDraftBaseHash ?? state.configSnapshot?.hash ?? null;
+   setConfigSnapshot(state, snapshot);
+-  const editableConfig = resolveEditableSnapshotConfig(snapshot);
+-  const rawAvailable =
+-    typeof snapshot.raw === "string" || Boolean(editableConfig) || Boolean(state.configForm);
+-  if (!rawAvailable && state.configFormMode === "raw") {
+-    state.configFormMode = "form";
+-  }
++  // Presentation may fall back to Form, but a retained Raw draft stays manual-only.
+   if (!preservePendingChanges) {
+     resetConfigPendingChanges(state);
+   } else {
+@@ -267,6 +280,8 @@ export function adoptConfigWriteAck(
+   options: { raw?: ConfigSnapshot["raw"] } = {},
+ ) {
+   const acknowledgedRaw = options.raw ?? serializeConfigForm(ack.config);
++  const snapshotRaw =
++    options.raw !== null && configSnapshotAllowsRaw(state.configSnapshot) ? acknowledgedRaw : null;
+   const currentForm = configFormForSubmit(state);
+   // A refresh may already contain the submitted write; replay the actual local draft.
+   const currentRaw = currentForm ? serializeConfigForm(currentForm) : state.configRaw;
+@@ -285,16 +300,25 @@ export function adoptConfigWriteAck(
+         : replayConfigDraftEdits(submitted.form, currentForm, ack.config);
+   setConfigSnapshot(state, {
+     ...state.configSnapshot,
+-    raw: acknowledgedRaw,
++    raw: snapshotRaw,
+     hash: ack.hash,
+     valid: true,
+     issues: [],
+     config: ack.config,
+     sourceConfig: ack.config,
+   });
+-  state.configDraftBaseHash = ack.hash;
+   state.configValid = true;
+   state.configIssues = [];
++  if (
++    configRawDraftBlocked(state) &&
++    (currentRaw !== submitted.raw ||
++      submitted.form !== null ||
++      submitted.independentSnapshot !== null)
++  ) {
++    // A receipt for different bytes cannot move a hidden Raw draft onto a new base.
++    return state.configAutoSaveStatus;
++  }
++  state.configDraftBaseHash = ack.hash;
+   state.configAutoSaveStatus = staleForm
+     ? "conflict"
+     : state.configAutoSaveStatus === "paused"
+@@ -453,6 +477,9 @@ function mutateConfigForm(
+   path?: Array<string | number>,
+   value?: unknown,
+ ) {
++  if (configRawDraftBlocked(state)) {
++    return;
++  }
+   let base: Record<string, unknown>;
+   if (state.configFormDirty && state.configFormMode === "raw") {
+     // A dirty raw draft is authoritative. Form patches (Quick Settings shares
+@@ -665,6 +692,9 @@ export function discardConfigFormValue(state: RuntimeConfigState, path: Array<st
+ }
+ 
+ export function stageDefaultAgentConfigEntry(state: RuntimeConfigState, agentId: string): boolean {
++  if (configRawDraftBlocked(state)) {
++    return false;
++  }
+   const source = state.configForm ?? resolveEditableSnapshotConfig(state.configSnapshot);
+   const target = resolveAgentConfigEntryTarget(source, agentId);
+   if (!target) {
+diff --git a/ui/src/lib/config/config-gateway-operations.test.ts b/ui/src/lib/config/config-gateway-operations.test.ts
+index c9c342542..57c4e60d0 100644
+--- a/ui/src/lib/config/config-gateway-operations.test.ts
++++ b/ui/src/lib/config/config-gateway-operations.test.ts
+@@ -9,7 +9,8 @@ import { createTestGatewayClient } from "../../test-helpers/gateway-client.ts";
+ import { gatewayHelloForMethods } from "../../test-helpers/gateway-methods.ts";
+ import * as clipboard from "../clipboard.ts";
+ import * as toast from "../toast.ts";
+-import { openConfigFile } from "./config-gateway-operations.ts";
++import { applyConfigSnapshot, configSnapshotAllowsRaw } from "./config-draft-model.ts";
++import { openConfigFile, teardownFlushConfigDraft } from "./config-gateway-operations.ts";
+ import { configSnapshot } from "./config-snapshot.test-support.ts";
+ import { createPatchServer, loadedConfig } from "./config-suite.test-support.ts";
+ import {
+@@ -24,6 +25,90 @@ import { createRuntimeConfigCapability } from "./runtime-config-capability.ts";
+ registerSettingsEnglish();
+ 
+ describe("config gateway operations", () => {
++  it("admits safe authored Raw and the first-run empty document only", () => {
++    const authored = configSnapshot({ count: 1 }, "hash-1", '// authored\n{"count":1}');
++    expect(configSnapshotAllowsRaw(authored)).toBe(true);
++    expect(configSnapshotAllowsRaw({ ...authored, exists: true, raw: null })).toBe(false);
++    expect(configSnapshotAllowsRaw({ ...authored, exists: false, raw: null })).toBe(true);
++    expect(configSnapshotAllowsRaw({ ...authored, valid: false })).toBe(false);
++    expect(configSnapshotAllowsRaw(null)).toBe(false);
++  });
++
++  it("keeps a hidden Raw draft manual and rechecks availability after a pending parse", async () => {
++    const draft = '// edited raw\n{"count":2}';
++    const authored = configSnapshot({ count: 1 });
++    let snapshot: ConfigSnapshot = authored;
++    const request = vi.fn(async (method: string) => (method === "config.get" ? snapshot : {}));
++    const { runtimeConfig, state } = await loadedConfig(request);
++    runtimeConfig.setRaw(draft);
++    const parse = deferred<void>();
++    state.configRawOriginalParsePending = parse.promise;
++    try {
++      const saving = runtimeConfig.save();
++      await vi.waitFor(() => expect(state.configSaving).toBe(true));
++      snapshot = { ...authored, hash: "hash-withheld", raw: null, exists: true };
++      await runtimeConfig.refresh();
++      parse.resolve();
++      await expect(saving).resolves.toBe(false);
++      runtimeConfig.setRaw('{"count":3}');
++      runtimeConfig.patchForm(["count"], 4);
++      await expect(runtimeConfig.save()).resolves.toBe(false);
++      await expect(runtimeConfig.apply()).resolves.toBe(false);
++      expect(state).toMatchObject({
++        configFormDirty: true,
++        configFormMode: "raw",
++        configRaw: draft,
++        configRawOriginal: authored.raw,
++        configDraftBaseHash: authored.hash,
++      });
++      expect(
++        request.mock.calls.every(
++          ([method]) => method !== "config.set" && method !== "config.apply",
++        ),
++      ).toBe(true);
++
++      snapshot = configSnapshot({ count: 1 }, "hash-safe", '// current source\n{"count":1}');
++      await runtimeConfig.refresh();
++      expect(configSnapshotAllowsRaw(state.configSnapshot)).toBe(true);
++      expect(state.configRaw).toBe(draft);
++      expect(state.configDraftBaseHash).toBe(authored.hash);
++      await runtimeConfig.discardDraft();
++      expect(state.configRaw).toBe(snapshot.raw);
++      expect(state.configFormDirty).toBe(false);
++    } finally {
++      parse.resolve();
++    }
++  });
++
++  it("does not flush newer Raw bytes on teardown after an older Form write acknowledges", async () => {
++    const authored = configSnapshot({ count: 1 });
++    const request = vi.fn().mockResolvedValue(authored);
++    const { client, runtimeConfig, state } = createConfigCapabilityHarness(request);
++    try {
++      await runtimeConfig.ensureLoaded();
++      const draft = '{"count":9}';
++      runtimeConfig.setRaw(draft);
++      applyConfigSnapshot(state, { ...authored, hash: "hash-withheld", raw: null, exists: true });
++      teardownFlushConfigDraft(
++        state,
++        client,
++        { raw: authored.raw, form: authored.config, independentSnapshot: null },
++        { config: authored.config, hash: "hash-ack" },
++        () => true,
++      );
++      expect(state).toMatchObject({
++        configSnapshot: { hash: "hash-ack", raw: null },
++        configFormMode: "raw",
++        configFormDirty: true,
++        configRaw: draft,
++        configDraftBaseHash: authored.hash,
++      });
++      expect(request).toHaveBeenCalledExactlyOnceWith("config.get", {});
++    } finally {
++      runtimeConfig.dispose();
++    }
++  });
++
+   it.each([true, false])(
+     "localizes config file failures when clipboard copy is %s",
+     async (copied) => {
+diff --git a/ui/src/lib/config/config-gateway-operations.ts b/ui/src/lib/config/config-gateway-operations.ts
+index 7c53a23c6..7ff25f32d 100644
+--- a/ui/src/lib/config/config-gateway-operations.ts
++++ b/ui/src/lib/config/config-gateway-operations.ts
+@@ -16,6 +16,7 @@ import {
+   isConfigWriteAck,
+   comparableSnapshotRaw,
+   configFormForSubmit,
++  configSnapshotAllowsRaw,
+   assertConfigDraftCurrent,
+   type ConfigSubmittedDraft,
+   applyConfigSnapshot,
+@@ -390,7 +391,8 @@ export async function submitConfigDraft(
+ ): Promise<boolean> {
+   const client = state.client;
+   const canSubmitDraft = () =>
+-    mode !== "auto" || (state.configFormDirty && state.configFormMode === "form");
++    (state.configFormMode !== "raw" || configSnapshotAllowsRaw(state.configSnapshot)) &&
++    (mode !== "auto" || (state.configFormDirty && state.configFormMode === "form"));
+   if (!client || !state.connected || !canSubmitDraft() || state.configRecoveryError !== null) {
+     return false;
+   }
+@@ -514,7 +516,7 @@ export function teardownFlushConfigDraft(
+   canDispatch: () => boolean,
+ ): void {
+   adoptConfigWriteAck(state, submitted, ack);
+-  if (!canDispatch() || !state.configFormDirty) {
++  if (state.configFormMode !== "form" || !state.configFormDirty || !canDispatch()) {
+     return;
+   }
+   try {
+diff --git a/ui/src/lib/config/config-write-coordinator.ts b/ui/src/lib/config/config-write-coordinator.ts
+index cb590c5af..e12211072 100644
+--- a/ui/src/lib/config/config-write-coordinator.ts
++++ b/ui/src/lib/config/config-write-coordinator.ts
+@@ -5,6 +5,7 @@ import { t } from "../../i18n/index.ts";
+ import { createConfigAutoSaveSchedule } from "./config-autosave-schedule.ts";
+ import { createConfigDraftDiscard } from "./config-draft-discard.ts";
+ import {
++  configSnapshotAllowsRaw,
+   removeConfigFormValue,
+   stageDefaultAgentConfigEntry,
+   updateConfigFormValue,
+@@ -522,8 +523,11 @@ export function createConfigWriteCoordinator({
+     applySnapshot,
+     patchForm: (path, value) => mutateDraft(() => updateConfigFormValue(state, path, value), path),
+     removeFormValue: (path) => mutateDraft(() => removeConfigFormValue(state, path), path),
+-    setRaw: (value) =>
+-      mutateDraft(() => updateConfigRawValue(state, value, hasUnacknowledgedDraftWrite())),
++    setRaw: (value) => {
++      if (!state.configSnapshot || configSnapshotAllowsRaw(state.configSnapshot)) {
++        mutateDraft(() => updateConfigRawValue(state, value, hasUnacknowledgedDraftWrite()));
++      }
++    },
+     discardFormValue: (path) => {
+       draftRevision++;
+       return fieldDiscard.discard(path);
+diff --git a/ui/src/pages/config/config-page-state.ts b/ui/src/pages/config/config-page-state.ts
+index d685261c8..3e98d5781 100644
+--- a/ui/src/pages/config/config-page-state.ts
++++ b/ui/src/pages/config/config-page-state.ts
+@@ -22,7 +22,11 @@ import { LOBSTER_PET_PALETTES } from "../../components/lobster-pet-palettes.ts";
+ import { registerSettingsEnglish } from "../../i18n/locales/en-settings.ts";
+ import { resolveAgentAvatarUrl } from "../../lib/avatar.ts";
+ import { resolveControlUiServerQueueMode } from "../../lib/chat/follow-up-mode.ts";
+-import { configRawForDisplay } from "../../lib/config/config-draft-model.ts";
++import {
++  configRawDraftBlocked,
++  configRawForDisplay,
++  configSnapshotAllowsRaw,
++} from "../../lib/config/config-draft-model.ts";
+ import {
+   configSecretFields,
+   type ConfigSecretFields,
+@@ -30,6 +34,7 @@ import {
+ import {
+   currentConfigRead,
+   currentDisplayRuntimeConfig,
++  resolveEditableSnapshotConfig,
+ } from "../../lib/config/config-state-model.ts";
+ import { modelSettingPrimary, readModelSetting } from "../../lib/model-setting.ts";
+ import { registerEnglishCatalog, t } from "../../lib/reactive/i18n.ts";
+@@ -390,6 +395,7 @@ export function createConfigPage(
+     const configObject = readConfigObject();
+     const runtimeConfig = context.runtimeConfig;
+     const configState = runtimeConfig.state;
++    const rawAvailable = configSnapshotAllowsRaw(configState.configSnapshot);
+     const includeSections = configSectionKeysForPage(renderPageId);
+     const selection =
+       presentation.selections[renderPageId] ??
+@@ -417,8 +423,9 @@ export function createConfigPage(
+       };
+     return {
+       ...preferences.read(),
+-      raw:
+-        presentation.formModes[renderPageId] === "raw"
++      raw: !rawAvailable
++        ? ""
++        : presentation.formModes[renderPageId] === "raw"
+           ? configRawForDisplay(configState)
+           : configState.configRaw,
+       originalRaw: configState.configRawOriginal,
+@@ -450,15 +457,18 @@ export function createConfigPage(
+       formMode: presentation.formModes[renderPageId] ?? "form",
+       rawDraftPending: configState.configFormMode === "raw" && configState.configFormDirty,
+       viewState: configViewState,
+-      rawAvailable: Boolean(
+-        configState.configSnapshot?.config || configState.configForm || configState.configRaw,
+-      ),
++      rawAvailable,
+       showModeToggle: renderPageId === "advanced",
+-      formValue: configState.configForm,
++      formValue: configRawDraftBlocked(configState)
++        ? resolveEditableSnapshotConfig(configState.configSnapshot)
++        : configState.configForm,
+       activeSection: renderPageId === "mcp" ? "mcp" : selection.activeSection,
+       activeSubsection: renderPageId === "mcp" ? null : selection.activeSubsection,
+       onRawChange: withConfigMutation((next: string) => runtimeConfig.setRaw(next)),
+       onFormModeChange: (mode: View.ConfigFormMode) => {
++        if (mode === "raw" && !configSnapshotAllowsRaw(configState.configSnapshot)) {
++          return;
++        }
+         const currentMode =
+           configState.configFormMode === "raw" && configState.configFormDirty
+             ? "raw"
+diff --git a/ui/src/pages/config/view-raw.browser.test.tsx b/ui/src/pages/config/view-raw.browser.test.tsx
+index d6e81d523..0a45f6ebf 100644
+--- a/ui/src/pages/config/view-raw.browser.test.tsx
++++ b/ui/src/pages/config/view-raw.browser.test.tsx
+@@ -396,6 +396,40 @@ describe("config raw editing and redaction", () => {
+     );
+   });
+ 
++  it("shows a read-only Form while retaining an unavailable Raw draft", () => {
++    const raw = '{"gateway":{"mode":"draft"}}';
++    const onRetryConfig = vi.fn();
++    const onRawDiscard = vi.fn();
++    const { container, props, rerender } = setup({
++      schema: object({ gateway: object({ mode: { type: "string" } }) }),
++      formValue: { gateway: { mode: "saved" } },
++      raw,
++      rawAvailable: true,
++      rawDraftPending: true,
++      onRetryConfig,
++      onRawDiscard,
++    });
++    expect(element(container, ".config-raw-field textarea", HTMLTextAreaElement).value).toBe(raw);
++
++    rerender({ rawAvailable: false });
++    expect(findButton(container, "Form").getAttribute("aria-pressed")).toBe("true");
++    expect(findButton(container, "Raw").disabled).toBe(true);
++    expect(container.querySelector(".config-raw-field")).toBeNull();
++    expect(element(container, ".settings-input", HTMLInputElement)).toMatchObject({
++      value: "saved",
++      disabled: true,
++    });
++    expect(props.onSave).not.toHaveBeenCalled();
++    const recovery = element(container, ".config-content-callout", HTMLElement);
++    findButton(recovery, "Reload").click();
++    findButton(recovery, "Discard").click();
++    expect(onRetryConfig).toHaveBeenCalledOnce();
++    expect(onRawDiscard).toHaveBeenCalledOnce();
++
++    rerender({ rawAvailable: true });
++    expect(element(container, ".config-raw-field textarea", HTMLTextAreaElement).value).toBe(raw);
++  });
++
+   it("keeps malformed non-SecretRef object values editable when raw mode is unavailable", () => {
+     const { container, props } = setup({
+       rawAvailable: false,
+diff --git a/ui/src/pages/config/view.tsx b/ui/src/pages/config/view.tsx
+index 839fb4b8b..8d700fd87 100644
+--- a/ui/src/pages/config/view.tsx
++++ b/ui/src/pages/config/view.tsx
+@@ -149,6 +149,7 @@ export function Config(props: ConfigProps) {
+     );
+     const rawAvailable = props.rawAvailable ?? true;
+     const rawDraftPending = Boolean(props.rawDraftPending) && rawAvailable;
++    const rawDraftBlocked = Boolean(props.rawDraftPending) && !rawAvailable;
+     const formMode = rawDraftPending
+       ? "raw"
+       : showModeToggle && rawAvailable
+@@ -217,7 +218,7 @@ export function Config(props: ConfigProps) {
+     }
+     const configBusy = props.loading || props.saving || props.applying || props.updating;
+     const formBusy = configBusy || props.schemaLoading;
+-    const mutationAllowed = props.mutationAllowed !== false;
++    const mutationAllowed = props.mutationAllowed !== false && !rawDraftBlocked;
+     const showSectionTabs =
+       props.settingsLayout !== "accordion" &&
+       props.settingsLayout !== "stack" &&
+@@ -238,6 +239,7 @@ export function Config(props: ConfigProps) {
+         : undefined,
+       openRaw: showModeToggle && rawAvailable ? () => props.onFormModeChange("raw") : undefined,
+       rawDraftPending,
++      rawDraftBlocked,
+       formMode,
+       categories,
+       ...editorInputs(),
+@@ -631,6 +633,29 @@ export function Config(props: ConfigProps) {
+             ) : null
+           ) : state().formMode === "form" ? (
+             <>
++              {state().rawDraftBlocked ? (
++                <div class="config-content-callout">
++                  <InlineAlert tone="info">
++                    {t("configView.rawDraftUnavailable")}{" "}
++                    <button
++                      type="button"
++                      class="btn btn--sm"
++                      disabled={state().configBusy || !props.connected}
++                      onClick={() => props.onRetryConfig?.()}
++                    >
++                      {t("common.reload")}
++                    </button>{" "}
++                    <button
++                      type="button"
++                      class="btn btn--sm"
++                      disabled={state().configBusy}
++                      onClick={() => void props.onRawDiscard()}
++                    >
++                      {t("configView.rawDiscard")}
++                    </button>
++                  </InlineAlert>
++                </div>
++              ) : null}
+               {state().unsupportedActivePaths.length > 0 && state().openRaw ? (
+                 <div class="config-content-callout">
+                   <InlineAlert tone="info">
+diff --git a/ui/src/pages/devices/entry-actions.tsx b/ui/src/pages/devices/entry-actions.tsx
+index 212e7ac94..70abcdd3c 100644
+--- a/ui/src/pages/devices/entry-actions.tsx
++++ b/ui/src/pages/devices/entry-actions.tsx
+@@ -1,5 +1,6 @@
+-import { Show } from "solid-js";
++import { createUniqueId, Show } from "solid-js";
+ import { openDesktopFocus } from "../../components/desktop/desktop-focus-window.ts";
++import { Menu } from "../../components/solid/menu.tsx";
+ import { registerDevicesEnglish } from "../../i18n/locales/en-devices.ts";
+ import { t, registerEnglishCatalog } from "../../lib/reactive/i18n.ts";
+ import type { DevicesProps } from "./view.types.ts";
+@@ -12,6 +13,15 @@ export function deviceDesktopEnvironment(props: DevicesProps, environmentId: str
+   )?.id;
+ }
+ 
++function pendingDecisionDisabled(devices: DevicesProps, requestId: string): boolean {
++  return (
++    devices.inventorySaving ||
++    !devices.connected ||
++    !devices.canManagePairing ||
++    devices.devicesDeciding.some((decision) => decision.requestId === requestId)
++  );
++}
++
+ /** Every request carries the same weight: an accent would read as a recommendation. */
+ export function PendingDecisions(props: {
+   devices: DevicesProps;
+@@ -20,11 +30,7 @@ export function PendingDecisions(props: {
+   onApprove: (requestId: string) => void;
+   onReject: (requestId: string) => void;
+ }) {
+-  const disabled = () =>
+-    props.devices.inventorySaving ||
+-    !props.devices.connected ||
+-    !props.devices.canManagePairing ||
+-    props.devices.devicesDeciding.some((decision) => decision.requestId === props.requestId);
++  const disabled = () => pendingDecisionDisabled(props.devices, props.requestId);
+   return (
+     <>
+       <button
+@@ -49,6 +55,42 @@ export function PendingDecisions(props: {
+   );
+ }
+ 
++export function NodeReapprovalMenu(props: {
++  devices: DevicesProps;
++  requestId: string;
++  name: string;
++}) {
++  const id = createUniqueId();
++  const disabled = () => pendingDecisionDisabled(props.devices, props.requestId);
++  return (
++    <Menu
++      id={id}
++      label={t("devices.inventory.actions")}
++      triggerClass="btn btn--sm"
++      triggerAttributes={{
++        "aria-description": props.name,
++        "data-device-action": "reapprovalActions",
++      }}
++      placement="bottom-end"
++      disabled={disabled()}
++      items={[
++        { id: "approve", label: t("devices.inventory.approve"), disabled: disabled() },
++        { id: "reject", label: t("devices.inventory.reject"), disabled: disabled() },
++      ]}
++      onSelect={(item) => {
++        if (disabled()) {
++          return;
++        }
++        if (item.id === "approve") {
++          props.devices.onNodeApprove(props.requestId);
++        } else if (item.id === "reject") {
++          props.devices.onNodeReject(props.requestId);
++        }
++      }}
++    />
++  );
++}
++
+ /** What one device can do, shown only once its row is open. */
+ export function DeviceEntryActions(props: {
+   devices: DevicesProps;
+diff --git a/ui/src/pages/devices/view-pending.tsx b/ui/src/pages/devices/view-pending.tsx
+index 060b510d9..655d3c226 100644
+--- a/ui/src/pages/devices/view-pending.tsx
++++ b/ui/src/pages/devices/view-pending.tsx
+@@ -12,7 +12,7 @@ import { formatList, formatRelativeTimestamp } from "../../lib/format.ts";
+ import type { PairedDevice, PendingDevice } from "../../lib/nodes/index.ts";
+ import { t, registerEnglishCatalog } from "../../lib/reactive/i18n.ts";
+ import { CapabilityList } from "./capability-list.tsx";
+-import { PendingDecisions } from "./entry-actions.tsx";
++import { NodeReapprovalMenu, PendingDecisions } from "./entry-actions.tsx";
+ import { CommandFact, DeviceFact, DeviceIdentityFacts, MetaLine } from "./view-shared.tsx";
+ import type { DevicesProps } from "./view.types.ts";
+ 
+@@ -156,13 +156,21 @@ export function PendingNode(props: { node: NodeListNode; devices: DevicesProps }
+         ...(props.node.remoteIp ? [props.node.remoteIp] : []),
+       ]}
+       decisions={
+-        <PendingDecisions
+-          devices={props.devices}
+-          requestId={props.node.pendingRequestId ?? ""}
+-          name={name()}
+-          onApprove={props.devices.onNodeApprove}
+-          onReject={props.devices.onNodeReject}
+-        />
++        props.node.approvalState === "pending-reapproval" ? (
++          <NodeReapprovalMenu
++            devices={props.devices}
++            requestId={props.node.pendingRequestId ?? ""}
++            name={name()}
++          />
++        ) : (
++          <PendingDecisions
++            devices={props.devices}
++            requestId={props.node.pendingRequestId ?? ""}
++            name={name()}
++            onApprove={props.devices.onNodeApprove}
++            onReject={props.devices.onNodeReject}
++          />
++        )
+       }
+     >
+       <Show when={(props.node.pendingDeclaredCaps ?? []).length > 0}>
+diff --git a/ui/src/pages/devices/view.devices.test.ts b/ui/src/pages/devices/view.devices.test.ts
+index 7cccef567..b2b97fb5c 100644
+--- a/ui/src/pages/devices/view.devices.test.ts
++++ b/ui/src/pages/devices/view.devices.test.ts
+@@ -221,7 +221,7 @@ describe("devices pending rendering", () => {
+     expect(row?.querySelector("dd[title='device-1']")?.textContent).toContain("device-1");
+   });
+ 
+-  it("lists pending node approvals with device requests, with what they declare", () => {
++  it("offers the exact declared node reapproval through its row's Actions menu", async () => {
+     const approvals: string[] = [];
+     const rejections: string[] = [];
+     const container = renderDevicesContainer({
+@@ -240,21 +240,42 @@ describe("devices pending rendering", () => {
+           pendingDeclaredCaps: ["screen"],
+           pendingDeclaredCommands: ["screen.snapshot"],
+         },
++        {
++          nodeId: "node-initial",
++          displayName: "New node",
++          approvalState: "pending-approval",
++          pendingRequestId: "node-req-2",
++        },
+       ],
+       onNodeApprove: (requestId) => approvals.push(requestId),
+       onNodeReject: (requestId) => rejections.push(requestId),
+     });
+     const section = getSection(container, "Pending approval");
+ 
+-    expect(section.querySelector(".settings-count")?.textContent).toBe("2");
++    expect(section.querySelector(".settings-count")?.textContent).toBe("3");
+     const row = getSettingsRow(section, "clawmac");
+     expect(row.textContent).toContain("Screen");
+     expect(row.textContent).toContain("screen.snapshot");
+-    findButton(row, "Approve").click();
+-    findButton(row, "Reject").click();
++    const trigger = action(row, "reapprovalActions");
++    expect(trigger.getAttribute("aria-label")).toBe("Actions");
++    expect(trigger.getAttribute("aria-description")).toBe("clawmac");
++    expect(trigger.getAttribute("aria-expanded")).toBe("false");
++    const menuItem = (name: string) =>
++      row.querySelector<HTMLElement>(`[role="menuitem"][data-value="${name}"]`);
++    for (const name of ["approve", "reject"]) {
++      trigger.click();
++      await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
++      expectDefined(menuItem(name), name).click();
++      await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
++    }
+     expect(approvals).toEqual(["node-req-1"]);
+     expect(rejections).toEqual(["node-req-1"]);
+ 
++    const initial = getSettingsRow(section, "New node");
++    expect(initial.querySelector('[data-device-action="reapprovalActions"]')).toBeNull();
++    action(initial, "approve").click();
++    expect(approvals).toEqual(["node-req-1", "node-req-2"]);
++
+     const inventoryRow = getSettingsRow(getInventorySection(container), "clawmac");
+     expect(statusesByText(inventoryRow, "Approval needed")).toHaveLength(1);
+     expect(inventoryRow.querySelector('[data-device-action="approve"]')).toBeNull();
+@@ -275,9 +296,7 @@ describe("devices pending rendering", () => {
+       devicesDeciding: [{ requestId: "node-req-1" }],
+     });
+     const row = getSettingsRow(getSection(container, "Pending approval"), "clawmac");
+-    for (const name of ["approve", "reject"]) {
+-      expect(action(row, name).disabled).toBe(true);
+-    }
++    expect(action(row, "reapprovalActions").disabled).toBe(true);
+   });
+ });
+ 
+@@ -1026,10 +1045,9 @@ describe("devices access gating", () => {
+       action(row, name).click();
+     }
+     const pendingNode = getSettingsRow(getSection(container, "Pending approval"), "Pending node");
+-    for (const name of ["approve", "reject"]) {
+-      expect(action(pendingNode, name).disabled).toBe(true);
+-      action(pendingNode, name).click();
+-    }
++    const reapprovalActions = action(pendingNode, "reapprovalActions");
++    expect(reapprovalActions.disabled).toBe(true);
++    reapprovalActions.click();
+     expect(onInventoryRemove).not.toHaveBeenCalled();
+     expect(onDeviceRename).not.toHaveBeenCalled();
+     expect(onNodeApprove).not.toHaveBeenCalled();
