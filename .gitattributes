@@ -1,0 +1,3 @@
+/validation/monitor_windows_build.py text eol=lf
+/validation/talk-relay/fixture.mjs text eol=lf
+/validation/talk-relay/loopback.mjs text eol=lf

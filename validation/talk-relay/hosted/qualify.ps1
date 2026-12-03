@@ -24,7 +24,7 @@ function Get-PlainPath([string]$Name) {
 function Assert-FileDigest([string]$Name, [string]$Expected) {
     $checked = Get-PlainPath $Name
     if ((Get-FileHash -LiteralPath $checked -Algorithm SHA256).Hash -ne $Expected) {
-        throw 'An L31 qualification input differs from its admitted SHA-256.'
+        throw ('An L31 qualification input differs from its admitted SHA-256: ' + (Split-Path -Leaf $checked))
     }
 }
 
