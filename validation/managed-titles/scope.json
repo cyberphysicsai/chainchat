@@ -1,12 +1,12 @@
 {
   "base": "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0",
-  "candidate": "db216ce0630b625736be60f526735a668d7fa2bd",
-  "tree": "aaf9bf4be6789370aa9b2a24eae31d3a67594743",
-  "bundleSha256": "2a251d4762d8fc31079943afd22bdc6993fabab53d3df4e795390e3f2ac1bec8",
+  "candidate": "67386c09e4f642a2b2951ae8bd061146bfbd69ee",
+  "tree": "c873b5dec7d0127d553829db6c68ade4c8d6ded8",
+  "bundleSha256": "20bb88a175f2adcdc29e53362b769336f5fcbf186b64e2f50991cd7e92181961",
   "files": {
     "src/gateway/dashboard-session-title.test.ts": {
-      "blob": "b5fddcbd31af0cc06b2ed126cb9255bcd347c5cd",
-      "sha256": "b4ed0155c289fb275c4fb0c5775b95199fa80a6340437852b68ade5d6ed0ecdc"
+      "blob": "ea9a0d29395b9a35e1f8eaa85738cd7da26809ae",
+      "sha256": "98d2b74754b6aee3cb178d16f0a1f0c8c13e2b2712f015930c1a363d5347f075"
     },
     "src/gateway/dashboard-session-title.ts": {
       "blob": "d653ffe81f97f95e7665b3e9a17c9be7a1f49ad9",
