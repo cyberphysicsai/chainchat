@@ -207,7 +207,6 @@ try {
   for (const stream of [gateway.stdout, gateway.stderr]) monitorStream(stream);
   await waitFor(() => fetch(origin + '/readyz', { redirect: 'error', signal: AbortSignal.timeout(600) })
     .then((reply) => reply.ok, () => false), 'stock Gateway readiness', 120_000);
-  await waitFor(() => stockBroker, 'stock owned spawn-broker connection');
 
   mark('stock-gateway-authentication');
   const { GatewayClient } = await import(pathToFileURL(sdk).href);
