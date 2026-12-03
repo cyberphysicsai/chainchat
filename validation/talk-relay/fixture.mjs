@@ -759,7 +759,7 @@ try {
       (error?.code === "FORBIDDEN" && /scope|permission/iu.test(error.message)));
   poiFacts.talkOnlyScopeDenied = true;
   assert.equal(captured.received, 0);
-  assert.equal(socketCount, 0);
+  assert.equal(captured.relayConnections, 0);
   console.log(JSON.stringify({
     talkPoiPreflight: { ...poiFacts },
     brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
@@ -781,7 +781,7 @@ try {
   assert.equal(poiFacts.controlWire, true);
   poiFacts.ordinaryTextFinal = true;
   assert.equal(captured.received, 0, "The text canary is counted separately from delegated calls");
-  assert.equal(socketCount, 0, "No voice socket before the ordinary text control");
+  assert.equal(captured.relayConnections, 0, "No voice socket before the ordinary text control");
   console.log(JSON.stringify({ talkPoiOrdinaryControl: { ...poiFacts } }));
 
   const session = await owner("sessions.create", { agentId, incognito: true, model: providerRef(selectedModel) });
