@@ -69,7 +69,7 @@ jobs:
           pnpm build:runtime
           fork="$RUNNER_TEMP/cc-l43-exact-fork"
           python -I -B ../distribution/validation/verify-combined-archive.py . "$fork"
-          python -I -B chainchat-installer/build.py --version 2.0.3 --platform linux \
+          python -E -B chainchat-installer/build.py --version 2.0.3 --platform linux \
             --output-dir "$RUNNER_TEMP/cc-l43-linux-installer" \
             --fork-openclaw-archive "$fork/openclaw-2026.11.13.tgz" \
             --official-openclaw-archive "$fork/openclaw-official.tgz"
