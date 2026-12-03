@@ -7,8 +7,7 @@ import re
 import sys
 
 
-SOURCE = "c42897647f1cc789c0cc0c432d951c29c22bac5a"
-TREE = "aed64c84f954d8dd4bb2d454a8ce1ff9ca1f6a92"
+SCOPE = Path(__file__).resolve().parent.parent / "talk-model-selection" / "scope.json"
 SKILL = "b74f5d5318e96e0b31efc678ef14753a0787d71b"
 VERSION = "2.0.3"
 RUNTIME = "2026.11.13"
@@ -26,12 +25,14 @@ def plain_file(path):
 
 
 def read_artifact(directory):
+    scope = json.loads(SCOPE.read_bytes())
+    source, tree = scope["candidate"], scope["tree"]
     manifest_path = plain_file(directory / "installers-manifest.json")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION and manifest["openclaw"] == RUNTIME and manifest["source"] == SOURCE
+    assert manifest["version"] == VERSION and manifest["openclaw"] == RUNTIME and manifest["source"] == source
     assert manifest["canonicalSkillTree"] == SKILL and manifest["unsigned"] is True
     assert manifest["installers"] == [INSTALLER]
-    assert manifest["forkRuntime"]["source"] == SOURCE
+    assert manifest["forkRuntime"]["source"] == source
     assert manifest["forkRuntime"]["resolved"] == "file:openclaw-fork.tgz"
     installer = plain_file(directory / INSTALLER)
     digest = sha256(installer)
@@ -39,7 +40,7 @@ def read_artifact(directory):
     for checklist in (directory / "SHA256SUMS", directory / (INSTALLER + ".sha256")):
         assert plain_file(checklist).read_text(encoding="ascii").strip() == expected
     assert re.fullmatch(r"[a-f0-9]{64}", manifest["payloadSha256"])
-    return installer, manifest, {"qualificationArtifact": True, "source": SOURCE, "tree": TREE,
+    return installer, manifest, {"qualificationArtifact": True, "source": source, "tree": tree,
                                  "openclaw": RUNTIME, "installer": INSTALLER, "installerSha256": digest,
                                  "manifestSha256": sha256(manifest_path)}
 

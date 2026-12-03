@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -24,7 +25,10 @@ def main():
     version = json.loads((distribution / "native-distribution/source.json").read_bytes())
     candidate = output / "openclaw-2026.11.13.tgz"
     reference = output / "openclaw-official.tgz"
-    if source["candidate"] != "c42897647f1cc789c0cc0c432d951c29c22bac5a":
+    checked_out = subprocess.check_output(
+        ["git", "-C", str(source_tree), "rev-parse", "HEAD", "HEAD^{tree}"], text=True
+    ).splitlines()
+    if checked_out != [source["candidate"], source["tree"]]:
         raise SystemExit("Qualification requires the exact audited desktop source.")
     with tempfile.TemporaryDirectory(prefix="chainchat-combined-archive-check-") as scratch:
         manifest = stage_fork_archive(Path(scratch), candidate, reference, source["candidate"], OFFICIAL)
