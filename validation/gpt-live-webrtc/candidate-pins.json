@@ -9,7 +9,7 @@
   "playwrightSha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd",
   "chromeSha256": "7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9",
   "fixtureFiles": {
-    "fixture.mjs": "5bda11379ac674f16d5ba0e8df3fae576a45c2ad122f0f4526f02a2bc6b52e22",
+    "fixture.mjs": "4000d6ebc0675a3f79379f0eeae22b7f8d4aab3f7f723bf6ab6870a1d75041c3",
     "loopback.mjs": "599f02c9b5f315d5b8d5ac79836c94ad77c228ded89c8d5ce89c3922a3be02b2",
     "provider-peer.mjs": "efd361f999ccbb5ff7d5ba87bd8feda92f36abb560f5259831f85c586f18572b",
     "media-loopback.mjs": "135c23a086a8c25a15926a64cc8366d74c4039f957289b4f08161b7aff036e32",

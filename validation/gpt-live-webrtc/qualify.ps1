@@ -185,10 +185,10 @@ try {
         $evidence.actualChromiumLoopbackAudioBothWays -ne $true -or $evidence.replayDenied -ne $true -or
         $evidence.providerBoundary.create -ne 1 -or $evidence.providerBoundary.attach -ne 1 -or $evidence.providerBoundary.refused -ne 0 -or
         $evidence.sessionSelectedModelReadback -ne $true -or $evidence.selectedModelAndPoI -ne $true -or
-        $evidence.nativeReadContinuations -ne 1 -or $evidence.callerSteerDelivered -ne $true -or
+        $evidence.nativeReadContinuations -ne 2 -or $evidence.callerSteerDelivered -ne $true -or
         $evidence.crossConnectionControlDenied -ne $true -or $evidence.newerSpokenTaskRetainedCurrentRun -ne $true -or
         $evidence.finalOnlyOnLatestDelegation -ne $true -or $evidence.retiredSteeringDenied -ne $true -or
-        $evidence.verifiedScratchTimechains -ne 2 -or $evidence.modelRequests -ne 3 -or
+        $evidence.verifiedScratchTimechains -ne 2 -or $evidence.modelRequests -ne 4 -or
         $evidence.unexpectedBrowserDocuments -ne 0 -or $evidence.nodeDeniedNetwork -ne 0) {
         throw 'The receipt did not prove the bounded browser Gateway workflow.'
     }
