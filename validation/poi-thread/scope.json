@@ -1,0 +1,44 @@
+{
+  "base": "16ad011211f3f058afc3ee740d2606f60cebf378",
+  "candidate": "b8828b96fb374d7443521f8adfc0cb4df474d115",
+  "tree": "74339ac007fd518cc373b8301da520fc1385433f",
+  "bundleSha256": "8ca7a7426d142f69f00951573301214ee398052d4e86f1e94455f1c5e0ee6165",
+  "files": {
+    "extensions/chainchat/openclaw.plugin.json": {
+      "blob": "1a373d9b3ca7f05bdc5238fbe1e7137dfdf40920",
+      "sha256": "e07e33798180fef30c9b3f03245245254364662a48825d406bd3b20999527406"
+    },
+    "src/agents/embedded-agent-runner/run/attempt-prompt-phase.ts": {
+      "blob": "058ea33dca587dedfaff183cba9a436aa4574aff",
+      "sha256": "517912044842cbd96646e75f12eeaf167862ca8ca4a3e9f80ca233711c44e866"
+    },
+    "src/agents/harness/chainchat-desktop-policy.test.ts": {
+      "blob": "c12cf66731a0902082fbf2d88ffea930d4227da0",
+      "sha256": "40351e03fbe99009280b4e93d9ea1e15b4e6a4f7e2067578eb1567b951ba0e39"
+    },
+    "src/agents/harness/chainchat-desktop-policy.ts": {
+      "blob": "c52da7779705518ec2fdf8d51edb6dce5f139312",
+      "sha256": "41cf1dd36187e14078843d3146f8dd7f1d6585d116347206fb5bc560bab8148f"
+    },
+    "src/agents/harness/runtime-plugin-load-plan.ts": {
+      "blob": "67ca411b7e06e818869df91112909f269b8828b1",
+      "sha256": "2b9383e9ed0f32d61422c86d134e29d6c9439a2a885a4cbc1e34b72c654be0c1"
+    },
+    "src/agents/prepared-model-runtime.plugin-context.ts": {
+      "blob": "3a54948777ab384f01efd0d5048ff70e4eda5f49",
+      "sha256": "613aa8ad1891255d6c76e012d8b7687c521de59c8c035eed377d0b6b62d374d8"
+    },
+    "src/agents/runtime-plugins.ts": {
+      "blob": "c5a9782789288b0210e53201f6e61201c1f8c75b",
+      "sha256": "9a90bab7d17e2ab309592f106cecda1babf2565e39125f753780cb894fcada48"
+    },
+    "ui/src/pages/sessions/sessions-page-mutations.ts": {
+      "blob": "40b5d2fc1b5a2724ee58183899d23bdbcdf302ee",
+      "sha256": "adb119fe1cafc9802591846b27dd494b9b1ee2067f273109fb291b845c2465d1"
+    },
+    "ui/src/pages/sessions/sessions-page.test.ts": {
+      "blob": "4d5c31c3325e0de04e6fd4839bcc69484de37f47",
+      "sha256": "3ddbc27857e3e9b1300c5e3d857d3650c966f2813732843bd54b2ddb74946a4f"
+    }
+  }
+}

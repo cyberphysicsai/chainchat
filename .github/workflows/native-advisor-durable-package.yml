@@ -1,8 +1,8 @@
-name: ChainChat Advisor durable-result Windows package qualification
+name: ChainChat PoI and Threads Windows package qualification
 
 on:
   push:
-    branches: [codex-validation-native-advisor-durable-package]
+    branches: [codex-validation-native-poi-thread-package]
 
 permissions:
   contents: read
@@ -12,7 +12,7 @@ env:
 
 jobs:
   fork-runtime:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable-package'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-poi-thread-package'
     name: Build the pinned full fork archive
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -44,8 +44,8 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw
-          test "$(git -C openclaw rev-parse HEAD)" = 16ad011211f3f058afc3ee740d2606f60cebf378
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread
+          test "$(git -C openclaw rev-parse HEAD)" = b8828b96fb374d7443521f8adfc0cb4df474d115
       - name: Build and pack the full runtime
         working-directory: openclaw
         env:
@@ -75,14 +75,14 @@ jobs:
         run: python -B distribution/validation/advisor-durable/verify-combined-archive.py openclaw "$RUNNER_TEMP/openclaw-fork-runtime"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: chainchat-advisor-durable-16ad011-fork-runtime
+          name: chainchat-poi-thread-b8828b9-fork-runtime
           path: ${{ runner.temp }}/openclaw-fork-runtime/
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
 
   windows-installer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-advisor-durable-package'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-poi-thread-package'
     name: Build the disposable Windows x64 installer
     needs: fork-runtime
     runs-on: windows-2025
@@ -123,8 +123,8 @@ jobs:
           echo 'be714d5cbbba409a0753d25f19b725fff18c65d4dd45de9f7a8c49035807e8cd  distribution/native-distribution/openclaw-chainchat.bundle' | sha256sum --check --strict
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/followup/source.py --import openclaw
-          python -B distribution/validation/advisor-durable/source.py openclaw
-          test "$(git -C openclaw rev-parse HEAD)" = 16ad011211f3f058afc3ee740d2606f60cebf378
+          python -B distribution/validation/advisor-durable/source.py openclaw --poi-thread
+          test "$(git -C openclaw rev-parse HEAD)" = b8828b96fb374d7443521f8adfc0cb4df474d115
       - name: Install locked source dependencies
         working-directory: openclaw
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -133,7 +133,7 @@ jobs:
         run: pnpm build:runtime
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-advisor-durable-16ad011-fork-runtime
+          name: chainchat-poi-thread-b8828b9-fork-runtime
           path: ${{ runner.temp }}/openclaw-fork-runtime
       - name: Build and self-test the disposable Windows installer
         working-directory: openclaw
@@ -143,7 +143,7 @@ jobs:
           $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
           python -B ../distribution/validation/advisor-durable/verify-combined-archive.py . $archives
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $output = Join-Path $env:RUNNER_TEMP 'chainchat-advisor-durable-16ad011-windows'
+          $output = Join-Path $env:RUNNER_TEMP 'chainchat-poi-thread-b8828b9-windows'
           python -B chainchat-installer/build.py --output-dir $output --version $env:QUALIFICATION_INSTALLER_VERSION --platform windows `
             --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
             --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
@@ -152,7 +152,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: chainchat-advisor-durable-16ad011-windows-qualification-installer
-          path: ${{ runner.temp }}/chainchat-advisor-durable-16ad011-windows/
+          name: chainchat-poi-thread-b8828b9-windows-qualification-installer
+          path: ${{ runner.temp }}/chainchat-poi-thread-b8828b9-windows/
           if-no-files-found: error
           retention-days: 3
