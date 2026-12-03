@@ -15,6 +15,7 @@ kernel = c.WinDLL("kernel32", use_last_error=True)
 userenv = c.WinDLL("userenv", use_last_error=True)
 advapi = c.WinDLL("advapi32", use_last_error=True)
 firewall = c.WinDLL("firewallapi", use_last_error=True)
+ole32 = c.WinDLL("ole32", use_last_error=True)
 
 
 def bind(lib, name, result, *args):
@@ -60,6 +61,8 @@ class JobLimits(c.Structure):
 
 create_profile = bind(userenv, "CreateAppContainerProfile", c.c_long, w.LPCWSTR, w.LPCWSTR, w.LPCWSTR, P, w.DWORD, c.POINTER(P))
 delete_profile = bind(userenv, "DeleteAppContainerProfile", c.c_long, w.LPCWSTR)
+get_profile_folder = bind(userenv, "GetAppContainerFolderPath", c.c_long, w.LPCWSTR, c.POINTER(P))
+free_profile_folder = bind(ole32, "CoTaskMemFree", None, P)
 get_loopback = bind(firewall, "NetworkIsolationGetAppContainerConfig", w.DWORD, c.POINTER(w.DWORD), c.POINTER(c.POINTER(SidAttributes)))
 equal_sid = bind(advapi, "EqualSid", w.BOOL, P, P)
 free_sid = bind(advapi, "FreeSid", P, P)
@@ -103,6 +106,18 @@ def assert_no_loopback(sid):
     require(get_loopback(c.byref(count), c.byref(values)) == 0, "loopback-query")
     require(count.value < 16384 and (count.value == 0 or bool(values)), "loopback-shape")
     require(not any(equal_sid(sid, values[index].sid) for index in range(count.value)), "loopback-exemption")
+
+
+def profile_folder(sid_text):
+    folder = P()
+    status = get_profile_folder(sid_text, c.byref(folder))
+    if status != 0:
+        raise OSError(status & 0xFFFFFFFF, "appcontainer-folder-query")
+    require(bool(folder), "appcontainer-folder-empty")
+    try:
+        return c.wstring_at(folder)
+    finally:
+        free_profile_folder(folder)
 
 
 @contextmanager

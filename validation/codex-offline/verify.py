@@ -1,16 +1,18 @@
 """Read a stock Windows Codex catalog inside an offline hosted AppContainer."""
 
 import base64
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 from queue import Empty, Full, Queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -28,6 +30,7 @@ PREVIEW = "Synthetic offline catalog checkpoint."
 FRAME_LIMIT = 131072
 STDERR_LIMIT = 65536
 DENIAL_LIMIT = 8
+STATE_PREFIX = "cc-l43-state-"
 DENIAL_WORDS = re.compile(r"\b(?:access is denied|access denied|permission denied|permissiondenied|os error 5)\b")
 STARTUP_CONTEXTS = {
     "codex-home-metadata": ("failed to read codex_home",),
@@ -109,14 +112,70 @@ def seed_rollout(codex_home, workspace, instant):
     return thread, path, path.read_bytes()
 
 
-def access(system, scratch, runtime, writable, sid):
+def plain_local_directory(path):
+    need(path.is_absolute() and re.fullmatch(r"[A-Za-z]:", path.drive) and ".." not in path.parts,
+         "local-directory-path")
+    for part in (*reversed(path.parents), path):
+        info = part.lstat()
+        need(stat.S_ISDIR(info.st_mode) and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+             "local-directory-reparse")
+    need(path.resolve(strict=True) == path, "local-directory-canonical")
+    return info
+
+
+def profile_path_shape(path, local_appdata, profile_name, sid):
+    packages = local_appdata / "Packages"
+    if ".." in path.parts or not path.is_relative_to(packages):
+        return False
+    parts = path.relative_to(packages).parts
+    return (len(parts) in (1, 2) and parts[0].casefold() in {profile_name.casefold(), sid.casefold()}
+            and (len(parts) == 1 or parts[1].casefold() == "ac"))
+
+
+def appcontainer_storage(folder, local_appdata, profile_name, sid):
+    path = PureWindowsPath(folder)
+    need(profile_path_shape(path, local_appdata, profile_name, sid), "appcontainer-folder-custody")
+    result = Path(path)
+    plain_local_directory(result)
+    return result
+
+
+@contextmanager
+def appcontainer_state(storage, preserve_cleanup_failure):
+    state = Path(tempfile.mkdtemp(prefix=STATE_PREFIX, dir=storage))
+    primary = None
+    identity = None
+    try:
+        need(state.parent == storage and state.name.startswith(STATE_PREFIX), "appcontainer-state-custody")
+        info = plain_local_directory(state)
+        need(info.st_ino != 0, "appcontainer-state-identity")
+        identity = (info.st_dev, info.st_ino)
+        yield state
+    except BaseException as failure:
+        primary = failure
+        raise
+    finally:
+        # The contained process has exited before this context closes.
+        try:
+            need(identity is not None, "appcontainer-state-unverified-cleanup")
+            info = plain_local_directory(state)
+            need((info.st_dev, info.st_ino) == identity, "appcontainer-state-replaced")
+            shutil.rmtree(state)
+            need(not os.path.lexists(state), "appcontainer-state-cleanup")
+        except BaseException as failure:
+            preserve_cleanup_failure(primary, failure)
+
+
+def access(system, scratch, runtime, writable, storage, sid):
     need(re.fullmatch(r"S-1-15-2(?:-\d+){7}", sid), "appcontainer-sid-shape")
+    need(runtime == scratch / "runtime" and writable.parent == storage and
+         writable.name.startswith(STATE_PREFIX), "acl-custody")
     tool = str(system / "System32" / "icacls.exe")
     for target, flags in ((scratch, ["/grant:r", f"*{sid}:(RX)"]),
                           (runtime, ["/grant:r", f"*{sid}:(OI)(CI)(RX)", "/T"]),
                           (writable, ["/grant:r", f"*{sid}:(OI)(CI)(M)", "/T"]),
                           (writable, ["/setintegritylevel", "(OI)(CI)L", "/T"])):
-        need(target.resolve(strict=True) == target and target.is_relative_to(scratch), "acl-custody")
+        plain_local_directory(target)
         result = subprocess.run([tool, str(target), *flags], cwd=scratch, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=15, check=False)
         need(result.returncode == 0, "scratch-acl")
@@ -303,16 +362,22 @@ def main():
     need(archive.is_absolute() and archive.name == ARCHIVE and archive.resolve(strict=True) == archive and
          archive.is_file() and archive.is_relative_to(runner_temp), "archive-custody")
     system = Path(os.environ["SystemRoot"]).resolve(strict=True)
+    local_appdata = Path(os.environ["LOCALAPPDATA"])
+    plain_local_directory(local_appdata)
     inspect_network_policy(system)
 
-    with tempfile.TemporaryDirectory(prefix="cc-l43-codex-offline-", dir=runner_temp) as name:
+    with (tempfile.TemporaryDirectory(prefix="cc-l43-codex-offline-", dir=runner_temp) as name,
+          ExitStack() as owned):
         scratch = Path(name).resolve(strict=True)
         need(scratch.parent == runner_temp and scratch.name.startswith("cc-l43-codex-offline-"), "scratch-custody")
-        runtime, writable = scratch / "runtime", scratch / "writable"
+        runtime = scratch / "runtime"
         runtime.mkdir()
-        writable.mkdir()
         binary = runtime / "codex.exe"
         binary_sha = archive_binary(archive, binary)
+        profile_name = "ChainChat.CodexOffline." + uuid4().hex
+        sid, text = owned.enter_context(custody.empty_profile(profile_name))
+        storage = appcontainer_storage(custody.profile_folder(text), local_appdata, profile_name, text)
+        writable = owned.enter_context(appcontainer_state(storage, custody.preserve_cleanup_failure))
         data = writable / "app-data"
         workspace = writable / "workspace"
         local_home = writable / "home"
@@ -338,34 +403,34 @@ def main():
                        "owned-codex-arg0": codex_home / "tmp" / "arg0-windows",
                        "owned-workspace": workspace, "owned-runtime": runtime, "owned-home": local_home,
                        "owned-temp": temp, "owned-app-data": data, "owned-writable-root": writable,
+                       "owned-appcontainer-profile": storage,
                        "owned-fixture-root": scratch, "runner-temp-ancestor": runner_temp,
                        "windows-system-root": system, "windows-common-app-data": system.parent / "ProgramData"}
 
-        with custody.empty_profile("ChainChat.CodexOffline." + uuid4().hex) as (sid, text):
-            access(system, scratch, runtime, writable, text)
-            with custody.codex_process(binary, workspace, env, sid) as (process, stdin, stdout, stderr):
-                facts = {"stdoutTerminal": None, "stdoutFrameCount": 0, "stderrCategories": [],
-                         "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False,
-                         "stderrStartupContexts": [], "stderrAccessDenials": [], "stderrAccessDenialsCapped": False}
-                messages = Queue(maxsize=65)
-                readers = [Thread(target=drain_stdout, args=(stdout, messages, facts), daemon=True),
-                           Thread(target=drain_stderr, args=(stderr, facts, known_paths), daemon=True)]
+        access(system, scratch, runtime, writable, storage, text)
+        with custody.codex_process(binary, workspace, env, sid) as (process, stdin, stdout, stderr):
+            facts = {"stdoutTerminal": None, "stdoutFrameCount": 0, "stderrCategories": [],
+                     "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False,
+                     "stderrStartupContexts": [], "stderrAccessDenials": [], "stderrAccessDenialsCapped": False}
+            messages = Queue(maxsize=65)
+            readers = [Thread(target=drain_stdout, args=(stdout, messages, facts), daemon=True),
+                       Thread(target=drain_stderr, args=(stderr, facts, known_paths), daemon=True)]
+            for thread in readers:
+                thread.start()
+            try:
+                protocol(stdin, messages, codex_home, workspace, expected, facts)
+                custody.wait_for_success(process)
                 for thread in readers:
-                    thread.start()
-                try:
-                    protocol(stdin, messages, codex_home, workspace, expected, facts)
-                    custody.wait_for_success(process)
+                    thread.join(timeout=3)
+                    need(not thread.is_alive(), "stdio-drain")
+            except Exception as failure:
+                code = custody.observe_native_exit(process)
+                if code is not None:
                     for thread in readers:
-                        thread.join(timeout=3)
-                        need(not thread.is_alive(), "stdio-drain")
-                except Exception as failure:
-                    code = custody.observe_native_exit(process)
-                    if code is not None:
-                        for thread in readers:
-                            thread.join(timeout=0.25)
-                    failure.stdio_facts = {**facts, "nativeExitCode": code,
-                                           "nativeExitKind": NTSTATUS_CATEGORIES.get(code)}
-                    raise
+                        thread.join(timeout=0.25)
+                failure.stdio_facts = {**facts, "nativeExitCode": code,
+                                       "nativeExitKind": NTSTATUS_CATEGORIES.get(code)}
+                raise
         for _, path, original in expected:
             need(path.read_bytes() == original, "synthetic-rollout-mutation")
         need(not (codex_home / "auth.json").exists(), "unexpected-credential-file")
@@ -375,6 +440,7 @@ def main():
                       "zeroCapabilitiesVerifiedBeforeResume": True, "loopbackExemptionAbsent": True,
                       "onlyOneProcessAllowed": True, "stdioInitialization": True, "catalogPages": 2,
                       "syntheticRolloutsUnchanged": True, "processExited": True,
+                      "appContainerOwnedState": True, "appContainerStateRemoved": True,
                       "appContainerProfileRemoved": True, "scratchRemoved": True}))
 
 
