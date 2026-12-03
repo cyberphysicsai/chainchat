@@ -156,16 +156,20 @@ export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, mov
   mark('native-trace-directive-admitted', { onQueryOff: true, separateSessionUnchanged: true, modelRequests: 0 });
 
   moveStage('load-distinct-chat-and-observe-wall-clock-snooze');
-  const route = `/chat/main/${visible.key.split(':').at(-1)}`;
-  const document = await page.goto(origin + route);
-  assert.ok(document?.ok());
-  moveStage('read-selected-native-chat-transcript');
-  await page.locator('.chat-thread-inner:visible').getByText(seeds.visible, { exact: true }).waitFor();
   const sidebar = page.locator('.sidebar-session-content');
   const row = (target) => sidebar.locator(`[data-session-key="${target.key}"]`);
   moveStage('show-seeded-active-sidebar-rows');
   await row(visible).waitFor();
   await row(timer).waitFor();
+  const visibleLink = row(visible).locator('.sidebar-recent-session__link');
+  const ownedRoute = new URL(await visibleLink.getAttribute('href'), origin);
+  assert.equal(ownedRoute.origin, origin);
+  assert.ok(ownedRoute.pathname.startsWith('/chat/'));
+  moveStage('read-selected-native-chat-transcript');
+  await visibleLink.click();
+  await page.locator('.chat-thread-inner:visible').getByText(seeds.visible, { exact: true }).waitFor();
+  const route = new URL(page.url()).pathname;
+  assert.equal(route, ownedRoute.pathname);
   moveStage('observe-wall-clock-snooze');
   const until = Date.now() + 18_000;
   await patch(rpc, timer, { snoozedUntil: until });
