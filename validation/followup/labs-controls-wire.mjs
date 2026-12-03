@@ -56,8 +56,8 @@ const bootstrapOwner = await fs.readFile(path.join(source, 'src/gateway/control-
 assert.match(bootstrapOwner, /cliAgentsEnabled:\s*config\?\.gateway\?\.cliAgents\?\.enabled\s*!==\s*false/u);
 
 const workerId = 'worker:labs-fixture';
-const host = { id: 'gateway', type: 'local', label: 'Fixture Gateway', status: 'available', desktop: false,
-  desktopSetup: { state: 'ready' } };
+const host = { id: 'gateway', type: 'local', label: 'Fixture Gateway', platform: 'linux', status: 'available',
+  desktop: false, desktopSetup: { state: 'managed' } };
 const worker = { id: workerId, type: 'worker', label: 'Fixture Cloud device', status: 'available', desktop: false };
 const desktopOff = { environments: [host, worker] };
 const workerOn = { environments: [host, { ...worker, desktop: true }] };
@@ -88,11 +88,19 @@ const base = {
 const cli = enabled => ({ ...base, terminalEnabled: true, cliAgentsEnabled: enabled,
   methodResponses: { ...base.methodResponses, 'config.get': sourceConfigSnapshot(enabled ? authored :
     applyMergePatch(authored, { gateway: { cliAgents: { enabled: false } } }), 'fixture-cli-config') } });
+const systems = { ...base, methodResponses: { ...base.methodResponses,
+  'config.get': desktopRevisions.hostOff,
+  'system.info': { machineName: host.label, hostname: 'fixture-gateway.invalid', platform: 'linux',
+    release: 'test', arch: 'x64', osLabel: 'Linux', nodeVersion: 'v24', pid: 1, uptimeMs: 1000,
+    cpuCount: 4, loadAverage: [0, 0, 0], memoryTotalBytes: 8192, memoryFreeBytes: 4096 },
+  'backup.status': { targets: [], schedules: [], locations: [] },
+} };
 process.stdout.write(JSON.stringify({
   bootstrap: createControlUiMockBootstrapConfig(base),
   roleBootstraps: { cliDefault: createControlUiMockBootstrapConfig(cli(true)),
     cliOff: createControlUiMockBootstrapConfig(cli(false)) },
   roles: { admin: createControlUiMockGatewayInitScript(base),
+    systems: createControlUiMockGatewayInitScript(systems),
     cliDefault: createControlUiMockGatewayInitScript(cli(true)), cliOff: createControlUiMockGatewayInitScript(cli(false)) },
   initial, mutations, desktopOff, workerOn, desktopRevisions, workerId, nativePolicy, swarm,
   toolOwner: toolOwner.map(({ enabled }) => enabled),
