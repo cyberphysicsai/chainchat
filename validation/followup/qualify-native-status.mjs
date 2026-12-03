@@ -24,7 +24,10 @@ const manifestHash = async () => createHash('sha256').update(await fs.readFile(m
 assert.match(expectedManifestSha256, /^[a-f0-9]{64}$/u);
 assert.equal(await manifestHash(), expectedManifestSha256);
 verify();
-const scratch = path.join(path.dirname(manifestFile), 'cc-ui-' + randomUUID());
+// Chromium appends its ProcessSingleton directory and Unix socket to TMPDIR.
+const scratchParent = await fs.realpath('/tmp');
+const scratch = path.join(scratchParent, 'cc-ui-' + randomUUID());
+assert.ok(Buffer.byteLength(path.join(scratch, 'org.chromium.Chromium.XXXXXX', 'SingletonSocket')) < 108);
 await fs.mkdir(scratch, { mode: 0o700 });
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   /^(?:PATH|DISPLAY|XAUTHORITY|CHAINCHAT_OWNED_XVFB|CHAINCHAT_XVFB_ROOT|CHAINCHAT_STATUS_CAPTURE)$/u.test(name)));
@@ -42,7 +45,7 @@ try {
   verify();
 } finally {
   assert.equal(await fs.realpath(scratch), scratch);
-  assert.equal(path.dirname(scratch), path.dirname(manifestFile));
+  assert.equal(path.dirname(scratch), scratchParent);
   assert.match(path.basename(scratch), /^cc-ui-[a-f0-9-]{36}$/u);
   await fs.rm(scratch, { recursive: true, force: true });
 }
