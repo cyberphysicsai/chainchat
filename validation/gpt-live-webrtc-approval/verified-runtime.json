@@ -1,0 +1,29 @@
+{
+  "source": "d2b560e2b26135dfb32f7e7182d6953b988dd2c4",
+  "tree": "ebd48f4c77e8d15ce4175c3148f8eaef1366be1c",
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "version": "2.0.3",
+  "workflowRun": 47189129628,
+  "artifactId": 15767004310,
+  "artifactZipSha256": "5469e22ecaf201a068e68e1cd98ad292f8b6344ca87317a6b2501b2e2ad3a98e",
+  "installerSha256": "ea8f7edaff0e6585bd577a16ad0bd82d1957e0ab645c332068112ec699a6ddca",
+  "files": {
+    "chainchat/index.js": "a52b481c13f3e213de7de8f0267c6fa2179711f994a83cfd0dc9089a543806a8",
+    "chainchat/skill/proof-of-interaction/timechain.py": "2b67e0b9e4ae8453e88a0ba381467d49a3d38d945c382c0a472701b4fb51953e",
+    "node/node.exe": "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb",
+    "node_modules/openclaw/dist/attempt-CHIWiz0B.mjs": "2a6d16e56ec82466fd3d68737fe4d6cd47244469de2622a1f0f17bf37ca37dee",
+    "node_modules/openclaw/dist/build-info.json": "4bd225cfc2c34d14b779b53bf3bd6c5e8e5bf94a02f295b006b06e5749662419",
+    "node_modules/openclaw/dist/chainchat-desktop-policy-CCp7bK4v.mjs": "c9408b4711d2163fd3928f6bb67dfb3615d9e1a4b7b7085c3da7d4ba49a81325",
+    "node_modules/openclaw/dist/dashboard-session-title-CH1P0kCy.mjs": "1f2131f402e4980a0934748818baaf86bc7c549fb908800f5ff01faec8715896",
+    "node_modules/openclaw/dist/plugin-sdk/file-access-runtime.js": "17e6ebbd41a5ccb2b17687b17e3b9a03fa222a591ca31f2a987f852fe771b044",
+    "node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js": "af3bcc5202ae6e62e37aae5cfb2d03ba6c1a0b35e262f97c5c3a118a4d53d268",
+    "node_modules/openclaw/dist/plugin-sdk/plugin-entry.js": "f823571ce4a5658da335108046733236ed3cbb2ea557a9b7c0af88b813118cbf",
+    "node_modules/openclaw/dist/plugin-sdk/run-command.js": "128b0898ae259805cda14c3fd424866d487a6107c795dc1ea2e273f93a043cbd",
+    "node_modules/openclaw/dist/plugin-sdk/state-paths.js": "fc0c21df925aa5b32e663e035774a450c787f1e5c943ee6216f6cbe21dc51f5f",
+    "node_modules/openclaw/openclaw.mjs": "eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a",
+    "node_modules/openclaw/package.json": "459509883aab926cf28008fac928828cfdef6e68f0f079ea1bbd4a27569757b5",
+    "openclaw-fork.tgz": "83d5526f5e416a7ada767cd0c5945df69273ae56f54cd6c4f2a5e54636470079",
+    "python/python.exe": "d4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd",
+    "release-manifest.json": "da3b011114771a9a31d3fcfcfcc63282f31c00510e1350fd38adf0c1e36b0e2c"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "repository": "cyberphysicsai/chainchat",
+  "workflowRun": 47189129628,
+  "source": "d2b560e2b26135dfb32f7e7182d6953b988dd2c4",
+  "tree": "ebd48f4c77e8d15ce4175c3148f8eaef1366be1c",
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "version": "2.0.3",
+  "monitorSha256": "453c9a6176ac802e3dd5b48c7b86a38734efa97f5d77cec7ef626a466b343fd4",
+  "playwrightSha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd",
+  "chromeSha256": "7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9",
+  "fixtureFiles": {
+    "fixture.mjs": "9ef2d87443ca9c6fc9d2ab7a758873dd3846386aeacb04570533e0205ad13e0e",
+    "loopback.mjs": "599f02c9b5f315d5b8d5ac79836c94ad77c228ded89c8d5ce89c3922a3be02b2",
+    "provider-peer.mjs": "efd361f999ccbb5ff7d5ba87bd8feda92f36abb560f5259831f85c586f18572b",
+    "media-loopback.mjs": "135c23a086a8c25a15926a64cc8366d74c4039f957289b4f08161b7aff036e32",
+    "plugin-load-probe.mjs": "66ad0d994e0d9874e996e60462b520d913ac9ceb45ef94054defcbb1d4630a5e",
+    "make-certificate.py": "49dd4835a911a4a76f37861b6c7c1c86685b9b8d3aee3ce5d76fd6094ca49c7b",
+    "approval-fixture.mjs": "e66bfffc8d169095d2f9e96c57e3e77590585ff0a6fb945b7aa5bceab66df273",
+    "approval-policy.mjs": "284a989f24c8be736de78aba52340e414a9279bf40efe6373b4b2a66bb559f6a"
+  }
+}
