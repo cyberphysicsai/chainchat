@@ -1,4 +1,4 @@
-name: ChainChat Native 2673e058 installer requalification
+name: ChainChat Native 2673e058 Windows installer requalification
 
 on:
   push:
@@ -15,7 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        # Linux and macOS are still qualifying these exact browser/package inputs in run 47105925046.
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -68,9 +69,9 @@ jobs:
         run: |
           set -euo pipefail
           path=chainchat-installer/verify-install.py
-          patch="$PWD/distribution/validation/verify-install.patch"
-          git -C openclaw apply --cached --check "$patch"
-          git -C openclaw apply --cached --include="$path" "$patch"
+          # Read both the patch and its target from Git objects to avoid checkout line-ending conversion.
+          git -C distribution show HEAD:validation/verify-install.patch | git -C openclaw apply --cached --check -
+          git -C distribution show HEAD:validation/verify-install.patch | git -C openclaw apply --cached --include="$path" -
           git -C openclaw checkout-index --force -- "$path"
           test "$(git -C openclaw status --porcelain=v1)" = "M  $path"
       - name: Install, start the native Gateway and verify preservation after reinstall
