@@ -73,7 +73,7 @@ await fs.mkdir(evidence);
 assert.equal(await fs.realpath(evidence), evidence);
 const home = await fs.mkdtemp(path.join(evidence, 'cc-renderer-home-'));
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-  /^(?:PATH|Path|SYSTEMROOT|SystemRoot|WINDIR|SystemDrive|COMSPEC|ComSpec|PATHEXT)$/u.test(name)));
+  /^(?:PATH|Path|SYSTEMROOT|SystemRoot|WINDIR|SystemDrive|COMSPEC|ComSpec|PATHEXT|RUNNER_TRACKING_ID)$/u.test(name)));
 Object.assign(env, {
   HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TEMP: home, TMP: home, TMPDIR: home,
   PLAYWRIGHT_BROWSERS_PATH: browserCache, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',

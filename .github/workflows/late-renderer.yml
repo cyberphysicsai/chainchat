@@ -14,9 +14,10 @@ jobs:
     timeout-minutes: 28
     env:
       CANDIDATE_COMMIT: 1786089a9342a54e95a0a313693e9cc37d254312
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/late-renderer-chromium
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
+      - name: Set the disposable browser cache path
+        run: printf 'PLAYWRIGHT_BROWSERS_PATH=%s/late-renderer-chromium\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           path: distribution
