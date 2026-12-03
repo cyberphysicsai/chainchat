@@ -11,8 +11,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { approvalFixtureConfig, exerciseApprovalFixture, prepareApprovalFixture } from "./approval-fixture.mjs";
-import { markerName, trials } from "./approval-policy.mjs";
+import { approvalFixtureConfig, classifyFixtureWriteResult, describeFixtureMarker, exerciseApprovalFixture,
+  prepareApprovalFixture } from "./approval-fixture.mjs";
+import { isFixtureRunId, markerName, pluginId as approvalPluginId, runPrefixes, trials } from "./approval-policy.mjs";
 import { createLiveProvider, launchMediaPeers } from "./provider-peer.mjs";
 
 const [releaseArg, scratchArg, mode, playwrightArg, chromiumArg, chromiumSha] = process.argv.slice(2);
@@ -182,6 +183,7 @@ const deniedWord = "voice-denied-request-untouched-azalea";
 const state = path.join(scratch, "state");
 const workspace = path.join(scratch, "workspace");
 const note = path.join(workspace, "note.txt");
+const approvalMarkerPath = path.join(workspace, markerName);
 const configPath = path.join(state, "openclaw.json");
 const captured = { modelPosts: 0, received: 0, completed: 0, blockedMethod: 0, proxyDenials: 0, startedWrites: 0 };
 const events = [];
@@ -241,6 +243,7 @@ function captureChainChatLoadError(line) {
 const startupPluginTrace = {
   chainchat: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
   openai: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
+  approvalFixture: { attempted: false, loadFailed: false, registerReached: false, registerFailed: false },
   startupPlanRan: false,
   pluginRegistryPublished: false,
 };
@@ -257,7 +260,7 @@ const allowedBoundary = {
   portClass: ["fixture-port", "other-port", "none"],
 };
 const knownCallers = ["stock-resource-client", "stock-worker-lifecycle", "stock-broker-worker",
-  "openclaw", "node-net", "node-dns", "undici"];
+  "stock-official-plugin-catalog", "stock-ssrf-runtime", "openclaw", "node-net", "node-dns", "undici"];
 const poiRegistryReads = [];
 const poiLoadedModules = new Set();
 
@@ -275,7 +278,7 @@ function collectStartupLine(line) {
     return;
   }
   if (line.startsWith(poiPrefix)) {
-    if (poiRegistryReads.length >= 4) return;
+    if (poiRegistryReads.length >= 5) return;
     let input;
     try { input = JSON.parse(line.slice(poiPrefix.length)); } catch { return; }
     const scopes = ["processRoot", "initialized", "request", "generation"];
@@ -296,7 +299,7 @@ function collectStartupLine(line) {
       reports: Object.fromEntries(scopes.map((scope) => {
         const facts = input.reports[scope];
         return [scope, { status: facts.status, prompt: facts.prompt === true, gate: facts.gate === true,
-          end: facts.end === true }];
+          end: facts.end === true, approvalPolicy: facts.approvalPolicy === true }];
       })) };
     poiRegistryReads.push(record);
     console.log(JSON.stringify({ talkPoiModelDispatchRegistry: record }));
@@ -314,6 +317,9 @@ function collectStartupLine(line) {
       output[field] = parsed[field];
     }
     if (parsed.dnsApi === "lookup" || parsed.dnsApi === "resolver") output.dnsApi = parsed.dnsApi;
+    if (["official-plugin-feed", "npm-registry", "owned-voice-alias", "unclassified"].includes(parsed.dnsTarget)) {
+      output.dnsTarget = parsed.dnsTarget;
+    }
     if (parsed.workerProof && typeof parsed.workerProof === "object") {
       output.workerProof = Object.fromEntries([
         "exactCarrier", "exactCarrierData", "exactResourceStart", "exactResourceAttach", "exactCarrierAttach",
@@ -326,9 +332,9 @@ function collectStartupLine(line) {
     return;
   }
   captureChainChatLoadError(line);
-  const trace = /startup trace: plugins\.gateway-load\.plugin\.(chainchat|openai) /u.exec(line);
+  const trace = /startup trace: plugins\.gateway-load\.plugin\.(chainchat|openai|talk-scratch-approval-fixture) /u.exec(line);
   if (trace) {
-    const facts = startupPluginTrace[trace[1]];
+    const facts = startupPluginTrace[trace[1] === approvalPluginId ? "approvalFixture" : trace[1]];
     facts.attempted = true;
     facts.loadFailed ||= /\bloadFailedCount=1\.0\b/u.test(line);
     facts.registerReached ||= /\bregisterMs=\d{1,9}\.\d\b/u.test(line);
@@ -351,6 +357,7 @@ function collectStartupLine(line) {
     ["chainchat-import-error", /chainchat.*(?:ERR_MODULE_NOT_FOUND|failed to load|cannot find package|import failed)|(?:failed to load|import failed).*chainchat/iu],
     ["chainchat-plugin-ownership-warning", /chainchat.*(?:owner mismatch|untrusted|permission denied|world-writable|blocked suspicious)/iu],
     ["chainchat-disabled", /chainchat.*(?:disabled|not in allowlist|not selected)/iu],
+    ["approval-policy-registration-refused", /plugin must (?:declare contracts\.trustedToolPolicies|be explicitly enabled) (?:for:|to register trusted tool policy:) exact-scratch-marker/u],
     ["node-preload-error", /ERR_INVALID_URL|ERR_MODULE_NOT_FOUND|bad option|not allowed in NODE_OPTIONS/iu],
   ];
   for (const [category, pattern] of patterns) if (pattern.test(line)) gatewayCategories.add(category);
@@ -534,6 +541,18 @@ const peer = createServer(async (request, response) => {
       response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       return sse(response, { content: controlReply }, "stop");
     }
+    if (approvalResult) {
+      const marker = await describeFixtureMarker(approvalMarkerPath).catch(() =>
+        ({ exists: null, kind: "inspection-failed", size: "unknown", hashMatches: null }));
+      const relatedApprovals = events.filter(({ event, payload }) => event === "plugin.approval.requested" &&
+        payload?.request?.toolCallId === approvalTrial.toolCallId);
+      const observedApproval = relatedApprovals.some(({ payload }) =>
+        payload.request.pluginId === approvalPluginId && isFixtureRunId(payload.request.runId, runPrefixes.webrtc));
+      console.log(JSON.stringify({ talkApprovalToolContinuation: approvalTrial.key,
+        outcome: classifyFixtureWriteResult(approvalResult.content), marker,
+        observedRelatedApproval: relatedApprovals.length > 0, observedCorrelatedApproval: observedApproval }));
+      assert.ok(observedApproval, "The native tool continuation arrived without a matching approval request");
+    }
     const writes = names.filter((name) => name === "write");
     assert.equal(writes.length, 1, "One configured workspace write must be available");
     assert.ok(!names.some((name) => /^(exec|process|edit|apply_patch|browser)$/iu.test(name)), "Delegated model gained a forbidden tool");
@@ -620,6 +639,7 @@ try {
   await fs.writeFile(note, readWord + "\n", { flag: "wx" });
   const sourceBytes = await fs.readFile(note);
   const approvalFixture = await prepareApprovalFixture({ scratch, agentId, transport: "webrtc", policySha256 });
+  assert.equal(approvalFixture.markerPath, approvalMarkerPath);
   await once(peer.listen(0, "127.0.0.1"), "listening");
   const peerPort = peer.address().port;
   liveProvider = await createLiveProvider({ key, cert, WebSocketServer, credential: voiceToken, voiceModel });
@@ -896,6 +916,14 @@ try {
   console.log(JSON.stringify({ persistedSelectedTalkModel: true, matchingSessionIncarnation: true,
     differsFromConfiguredDefault: true, beforeVoiceCreate: true }));
 
+  progress("approval-policy-readiness");
+  const approvalRegistration = await waitFor(() => poiRegistryReads[0],
+    "the ordinary model request's stock runtime registry receipt", 4_000);
+  const approvedRegistration = Object.values(approvalRegistration.reports).some(({ approvalPolicy }) => approvalPolicy);
+  console.log(JSON.stringify({ talkApprovalPolicyRegisteredBeforeVoice: approvedRegistration,
+    startup: startupPluginTrace.approvalFixture }));
+  assert.ok(approvedRegistration, "The stock runtime must register the exact trusted policy before voice starts");
+
   progress("create-owned-browser-voice");
   assert.ok(ownerHello?.talkClientAdvertised);
   const voice = await owner("talk.client.create", {
@@ -927,7 +955,7 @@ try {
     client("talk.client.steer", { sessionKey: session.key, text, mode }, 28_000);
   const ownerVoiceStatus = () => controlRequest(owner, "status", "status");
 
-  progress("approval-policy-readiness");
+  progress("approval-start");
   const approval = await exerciseApprovalFixture({
     fixture: approvalFixture, sessionId: session.sessionId, owner, ownerDeviceId: ownerDevice.deviceId,
     noApprovalScope: outsider, otherReviewer, ownerEvents: events, waitFor, ownerVoiceStatus,
@@ -1041,6 +1069,8 @@ try {
           : error?.name === "AbortError" ? "abort" : "runtime",
       failureCode: knownCode.includes(error?.code) ? error.code : undefined,
       boundaryDenials: boundaryRecords.filter(({ category }) => category.startsWith("denied-")),
+      startupPluginTrace: startupPluginTrace.approvalFixture,
+      nativeCategories: [...gatewayCategories],
     }));
     console.error(JSON.stringify({ failedStage: stage, errorName: error?.name, providerFacts: liveProvider?.facts }));
   }

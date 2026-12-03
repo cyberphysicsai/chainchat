@@ -81,19 +81,25 @@ if (gatewayMain) registerHooks({
 // This subscriber reads the already-admitted runtime's scoped registry. It neither loads
 // a plugin nor wraps inference, and sees only this fixture's exact completion route.
 const poiHookNames = ["before_prompt_build", "before_agent_run", "agent_end"];
+function hasFixtureApprovalPolicy(registry) {
+  return registry?.trustedToolPolicies?.some(({ pluginId, policy }) =>
+    pluginId === "talk-scratch-approval-fixture" && policy?.id === "exact-scratch-marker" &&
+    policy.matcher?.length === 1 && policy.matcher[0] === "write" && typeof policy.evaluate === "function") === true;
+}
 function describePoiRegistry(registry) {
-  if (!registry) return { status: "absent", prompt: false, gate: false, end: false };
+  const approvalPolicy = hasFixtureApprovalPolicy(registry);
+  if (!registry) return { status: "absent", prompt: false, gate: false, end: false, approvalPolicy };
   const record = registry.plugins?.find((item) => item.id === "chainchat");
   const owns = (hookName) => registry.typedHooks?.some((hook) =>
     hook.pluginId === "chainchat" && hook.hookName === hookName) === true;
   const status = !record ? "no-chainchat" : ["loaded", "error", "disabled"].includes(record.status)
     ? record.status : "other";
-  return { status, prompt: owns(poiHookNames[0]), gate: owns(poiHookNames[1]), end: owns(poiHookNames[2]) };
+  return { status, prompt: owns(poiHookNames[0]), gate: owns(poiHookNames[1]), end: owns(poiHookNames[2]), approvalPolicy };
 }
 
 let poiDispatches = 0;
 if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
-  if (poiDispatches >= 4 || request?.method !== "POST" || request.path !== "/v1/chat/completions" ||
+  if (poiDispatches >= 5 || request?.method !== "POST" || request.path !== "/v1/chat/completions" ||
       request.origin !== "http://127.0.0.1:" + ports[0]) return;
   poiDispatches++;
   try {
@@ -134,6 +140,11 @@ function callerKinds() {
     if (frame.includes("/dist/resource-client-DY7p-12y.mjs:")) kinds.add("stock-resource-client");
     else if (frame.includes("/dist/worker-native-lifecycle-BGULPPz3.mjs:")) kinds.add("stock-worker-lifecycle");
     else if (frame.includes("/dist/process/spawn-broker/worker.js:")) kinds.add("stock-broker-worker");
+    else if (/\/dist\/(?:official-external-plugin-catalog-source-(?:B4vnE-5M|WW0GK1Kk)|official-external-plugin-catalog-(?:BkSwu5lo|US0YWpun)|management-catalog-(?:MTkhq1Rp|O-rmjGx4)|clawhub-plugin-catalog-(?:pb2E5fRG|XpeUWFUS))\.mjs:/u.test(frame)) {
+      kinds.add("stock-official-plugin-catalog");
+    } else if (/\/dist\/(?:ssrf-BzkUH7oD|ssrf-runtime-Dx9DKr_m|ssrf-runtime-internal-B2DrJUiB)\.mjs:/u.test(frame)) {
+      kinds.add("stock-ssrf-runtime");
+    }
     else if (frame.includes("node:internal/deps/undici/") || frame.includes("/node_modules/undici/lib/")) kinds.add("undici");
     else if (frame.includes("node:net:")) kinds.add("node-net");
     else if (frame.includes("node:dns:") || frame.includes("node:internal/dns/")) kinds.add("node-dns");
@@ -142,7 +153,7 @@ function callerKinds() {
   return [...kinds];
 }
 
-function reportBoundary(category, { shape = "none", host, port, dnsApi, workerProof } = {}) {
+function reportBoundary(category, { shape = "none", host, port, dnsApi, dnsTarget, workerProof } = {}) {
   if (seenCategories.has(category) || seenCategories.size >= 14) return;
   seenCategories.add(category);
   const hostClass = host === "127.0.0.1" ? "fixture-ipv4"
@@ -151,7 +162,7 @@ function reportBoundary(category, { shape = "none", host, port, dnsApi, workerPr
   const number = typeof port === "number" || typeof port === "string" ? Number(port) : undefined;
   const portClass = ports.includes(number) ? "fixture-port" : Number.isInteger(number) ? "other-port" : "none";
   process.stderr.write(boundaryPrefix + JSON.stringify({
-    category, role, shape, hostClass, portClass, dnsApi, kinds: callerKinds(), workerProof,
+    category, role, shape, hostClass, portClass, dnsApi, dnsTarget, kinds: callerKinds(), workerProof,
   }) + "\n");
 }
 
@@ -358,7 +369,10 @@ for (const owner of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Res
           reportBoundary("literal-loopback-lookup", { host, dnsApi: "lookup" });
           return Reflect.apply(original, this, [host, ...args]);
         }
-        reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver" });
+        const knownTarget = host === "clawhub.ai" ? "official-plugin-feed"
+          : host === "registry.npmjs.org" ? "npm-registry"
+          : host === liveAuthority ? "owned-voice-alias" : "unclassified";
+        reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver", dnsTarget: knownTarget });
         throw new Error("Fixture rejected an unexpected Node DNS operation");
       };
     }

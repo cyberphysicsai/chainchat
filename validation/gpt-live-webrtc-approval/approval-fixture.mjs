@@ -32,6 +32,39 @@ async function assertMarkerMatches(markerPath) {
   assert.deepEqual(await fs.readFile(markerPath), Buffer.from(markerText));
 }
 
+export async function describeFixtureMarker(markerPath) {
+  const seen = await fs.lstat(markerPath).catch((error) => {
+    if (error?.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!seen) return { exists: false, kind: "absent", size: "missing", hashMatches: false };
+  const size = seen.size === Buffer.byteLength(markerText) ? "expected" : "different";
+  if (!seen.isFile() || seen.nlink !== 1 || await fs.realpath(markerPath) !== markerPath) {
+    return { exists: true, kind: "unexpected", size, hashMatches: false };
+  }
+  const hashMatches = size === "expected" && sha256(await fs.readFile(markerPath)) === sha256(markerText);
+  return { exists: true, kind: "owned-regular", size, hashMatches };
+}
+
+export function classifyFixtureWriteResult(value) {
+  const text = typeof value === "string" ? value : Array.isArray(value)
+    ? value.filter((part) => part?.type === "text" && typeof part.text === "string")
+      .map(({ text }) => text).join("\n")
+    : "";
+  const categories = [
+    ["fixture-policy-veto", "The Talk fixture permits only its exact owned marker write."],
+    ["reviewer-denied", "Denied by user. The tool call did not run."],
+    ["approval-request-rejected", "Plugin approval request rejected:"],
+    ["approval-no-route", "Plugin approval unavailable (no approval route)"],
+    ["approval-gateway-unavailable", "Plugin approval required (gateway unavailable)"],
+    ["approval-no-longer-available", "Plugin approval no longer available:"],
+    ["approval-timeout", "Approval timed out"],
+    ["approval-cancelled", "Approval cancelled (run aborted)"],
+    ["write-succeeded", "Successfully wrote " + Buffer.byteLength(markerText) + " bytes"],
+  ];
+  return categories.find(([, signature]) => text.includes(signature))?.[0] ?? "other-result";
+}
+
 /** Stage a new fixture-only extension under the same disposable profile as either Talk transport. */
 export async function prepareApprovalFixture({ scratch, agentId, transport, policySha256 }) {
   assert.match(policySha256, /^[a-f0-9]{64}$/u);
@@ -155,11 +188,6 @@ export async function exerciseApprovalFixture({
 }) {
   assert.match(ownerDeviceId, /^[a-f0-9]{64}$/u);
   assert.ok(sessionId);
-  const listed = await owner("plugins.list", {});
-  const rows = listed.plugins.filter(({ id }) => id === pluginId);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].runtime?.state, "active", "Admit only the exact registered test policy");
-
   const approvalIds = new Set();
   const runIds = new Set();
   const observedDecisions = [];

@@ -9,7 +9,7 @@ import registration, {
   runPrefixes,
   trials,
 } from "./approval-policy.mjs";
-import { approvalFixtureConfig } from "./approval-fixture.mjs";
+import { approvalFixtureConfig, classifyFixtureWriteResult } from "./approval-fixture.mjs";
 
 const scratch = path.resolve("cc-talk-delegation-" + "a".repeat(32));
 const config = {
@@ -121,4 +121,9 @@ assert.deepEqual(configured.plugins.load.paths, ["existing-path", root]);
 assert.deepEqual(configured.plugins.entries[pluginId], { enabled: true, config });
 assert.equal(configured.plugins.entries.chainchat, base.plugins.entries.chainchat);
 assert.throws(() => approvalFixtureConfig({ ...base, tools: { ...base.tools, codeMode: true } }, { ...config, root }));
+assert.equal(classifyFixtureWriteResult("The Talk fixture permits only its exact owned marker write."), "fixture-policy-veto");
+assert.equal(classifyFixtureWriteResult("Plugin approval request rejected: [synthetic detail]"), "approval-request-rejected");
+assert.equal(classifyFixtureWriteResult([{ type: "text", text: "Denied by user. The tool call did not run." }]), "reviewer-denied");
+assert.equal(classifyFixtureWriteResult("Successfully wrote " + Buffer.byteLength(markerText) + " bytes"), "write-succeeded");
+assert.equal(classifyFixtureWriteResult("[synthetic unrelated result]"), "other-result");
 console.log(JSON.stringify({ exactRequests, rejectedRequests, onlyNativeWorkspaceWriteAdded: true }));
