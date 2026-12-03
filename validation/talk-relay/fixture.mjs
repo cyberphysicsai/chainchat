@@ -251,9 +251,34 @@ const allowedBoundary = {
 };
 const knownCallers = ["stock-resource-client", "stock-worker-lifecycle", "stock-broker-worker",
   "openclaw", "node-net", "node-dns", "undici"];
+const poiRegistryReads = [];
 
 function collectStartupLine(line) {
   if (line.length > 2048) return;
+  const poiPrefix = "CC_TALK_POI_REGISTRY ";
+  if (line === "CC_TALK_POI_REGISTRY_UNAVAILABLE") {
+    console.log(JSON.stringify({ talkPoiRegistryUnavailable: true }));
+    return;
+  }
+  if (line.startsWith(poiPrefix)) {
+    if (poiRegistryReads.length >= 4) return;
+    let input;
+    try { input = JSON.parse(line.slice(poiPrefix.length)); } catch { return; }
+    const scopes = ["processRoot", "initialized", "request", "generation"];
+    const statuses = ["absent", "no-chainchat", "loaded", "error", "disabled", "other"];
+    if (!allowedBoundary.role.includes(input?.role) || !Array.isArray(input.effective) ||
+        input.effective.length !== 3 || !input.effective.every((value) => typeof value === "boolean") ||
+        !scopes.every((scope) => statuses.includes(input.reports?.[scope]?.status))) return;
+    const record = { role: input.role, effective: input.effective,
+      reports: Object.fromEntries(scopes.map((scope) => {
+        const facts = input.reports[scope];
+        return [scope, { status: facts.status, prompt: facts.prompt === true, gate: facts.gate === true,
+          end: facts.end === true }];
+      })) };
+    poiRegistryReads.push(record);
+    console.log(JSON.stringify({ talkPoiModelDispatchRegistry: record }));
+    return;
+  }
   const prefix = "CC_TALK_STARTUP_BOUNDARY ";
   if (line.startsWith(prefix)) {
     if (boundaryRecords.length >= 16) return;
@@ -766,6 +791,7 @@ try {
     talkPoiPreflight: { ...poiFacts },
     brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
   }));
+  console.log(JSON.stringify({ talkPoiAuthoredConfig: await describeRegistration(), startupPluginTrace }));
 
   progress("ordinary-poi-text-control");
   // Match the installed Chat smoke's normal durable session inside this disposable run root.

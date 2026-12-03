@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +46,43 @@ for (const [file, expected] of [
 const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-worker";
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
+
+// This subscriber reads the already-admitted runtime's scoped registry. It neither loads
+// a plugin nor wraps inference, and sees only this fixture's exact completion route.
+const poiHookNames = ["before_prompt_build", "before_agent_run", "agent_end"];
+function describePoiRegistry(registry) {
+  if (!registry) return { status: "absent", prompt: false, gate: false, end: false };
+  const record = registry.plugins?.find((item) => item.id === "chainchat");
+  const owns = (hookName) => registry.typedHooks?.some((hook) =>
+    hook.pluginId === "chainchat" && hook.hookName === hookName) === true;
+  const status = !record ? "no-chainchat" : ["loaded", "error", "disabled"].includes(record.status)
+    ? record.status : "other";
+  return { status, prompt: owns(poiHookNames[0]), gate: owns(poiHookNames[1]), end: owns(poiHookNames[2]) };
+}
+
+let poiDispatches = 0;
+if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
+  if (poiDispatches >= 4 || request?.method !== "POST" || request.path !== "/v1/chat/completions" ||
+      request.origin !== "http://127.0.0.1:" + ports[0]) return;
+  poiDispatches++;
+  try {
+    const hooks = globalThis[Symbol.for("openclaw.plugins.hook-runner-global-state")];
+    const frame = globalThis[Symbol.for("openclaw.pluginInstanceInvocation")]?.getFrame();
+    const root = globalThis[Symbol.for("openclaw.pluginRegistryState")]?.activeRegistry;
+    const requestRegistry = (() => {
+      try { return frame?.gatewayScope?.pluginRegistry; } catch { return undefined; }
+    })();
+    const reports = {
+      processRoot: describePoiRegistry(root), initialized: describePoiRegistry(hooks?.registry),
+      request: describePoiRegistry(requestRegistry), generation: describePoiRegistry(frame?.generationRegistry),
+    };
+    const effective = poiHookNames.map((name) => hooks?.hookRunner?.hasHooks(name) === true);
+    process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective }) + "\n");
+  } catch {
+    // Diagnostic inspection must not change how the packaged runtime serves the model call.
+    process.stderr.write("CC_TALK_POI_REGISTRY_UNAVAILABLE\n");
+  }
+});
 
 function callerKinds() {
   const kinds = new Set();
