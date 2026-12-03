@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import dns from 'node:dns/promises';
-import { lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isIP, Server, Socket } from 'node:net';
 import { isMainThread } from 'node:worker_threads';
 import path from 'node:path';
@@ -132,7 +132,7 @@ function classifyDenialInput(input, host, port, normalized) {
   };
 }
 
-function deny(reason, operation, input, host, port, normalized = false) {
+function deny(reason, operation, input, host, port, normalized = false, brokerRegistration) {
   const endpoint = endpointOf(input);
   const kind = typeof endpoint === 'string' && brokerPipe.test(endpoint) ? 'broker-pipe'
     : typeof endpoint === 'string' && endpoint.startsWith('\\\\.\\pipe\\') ? 'other-pipe'
@@ -148,9 +148,47 @@ function deny(reason, operation, input, host, port, normalized = false) {
   const shape = input != null && typeof input === 'object' ? 'options'
     : typeof input === 'string' || typeof input === 'number' ? 'positional' : 'other';
   const receipt = { reason, operation, kind, portClass, actor, shape, frames: runtimeFrames(),
-    ...classifyDenialInput(input, host, port, normalized) };
+    ...classifyDenialInput(input, host, port, normalized),
+    ...(brokerRegistration ? { brokerRegistration } : {}) };
   process.stderr.write('CHAINCHAT_FIXTURE_NETWORK_BLOCKED ' + JSON.stringify(receipt) + '\n');
   throw new Error('The fixture permits only its own loopback endpoint and registered broker pipes');
+}
+
+function rejectBrokerRegistration(stage, input, endpointHash, normalized) {
+  return deny('invalid-broker-registration', 'connect', input, undefined, undefined, normalized, {
+    stage,
+    afterOwnedConnect: connectReported,
+    pendingEndpoint: pendingEndpointHash === undefined ? 'none' : pendingEndpointHash === endpointHash ? 'same' : 'different',
+  });
+}
+
+function publishBrokerRegistration(registration, owned) {
+  // A per-endpoint lock serializes the pinned fixture writers. The old marker remains
+  // authoritative until its exact owner retires it. Never replace a marker.
+  const publication = registration + '.publish';
+  mkdirSync(publication, { mode: 0o700 });
+  const staged = path.join(publication, 'owner');
+  assert.equal(realpathSync(publication), publication);
+  try {
+    let missing = false;
+    try {
+      lstatSync(registration);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      missing = true;
+    }
+    assert.ok(missing, 'An owned broker registration already exists');
+    writeFileSync(staged, owned, { flag: 'wx', mode: 0o600 });
+    // The completed file is on the same volume. Readers see absence or a full record.
+    renameSync(staged, registration);
+  } finally {
+    try {
+      unlinkSync(staged);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    rmdirSync(publication);
+  }
 }
 
 function isExpectedStartupRetry(endpointHash) {
@@ -269,7 +307,7 @@ Server.prototype.listen = function (...args) {
     const registration = registrationFor(endpointHash);
     const owned = JSON.stringify({ run: brokerRun, endpointHash, pid: process.pid });
     this.prependOnceListener('listening', () => {
-      writeFileSync(registration, owned, { flag: 'wx', mode: 0o600 });
+      publishBrokerRegistration(registration, owned);
       this.once('close', () => {
         try {
           if (readFileSync(registration, 'utf8') === owned) unlinkSync(registration);
@@ -297,24 +335,45 @@ Socket.prototype.connect = function (...args) {
     const endpointHash = sha(endpoint);
     const registration = registrationFor(endpointHash);
     let record;
+    let fileFailure;
     try {
       const stat = lstatSync(registration);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256 || realpathSync(registration) !== registration) {
-        throw new Error('Invalid owned broker registration');
+      if (!stat.isFile() || stat.nlink !== 1) {
+        fileFailure = 'not-single-file';
+      } else if (stat.size === 0 || stat.size > 256) {
+        fileFailure = stat.size === 0 ? 'empty' : 'oversize';
+      } else if (realpathSync(registration) !== registration) {
+        fileFailure = 'redirected';
+      } else {
+        record = JSON.parse(readFileSync(registration, 'utf8'));
       }
-      record = JSON.parse(readFileSync(registration, 'utf8'));
     } catch (error) {
-      if (error.code !== 'ENOENT') return deny('invalid-broker-registration', 'connect', input);
+      if (error.code !== 'ENOENT') {
+        const stage = error instanceof SyntaxError ? 'invalid-json'
+          : error.code === 'EBUSY' || error.code === 'EAGAIN' ? 'file-busy'
+            : error.code === 'EACCES' || error.code === 'EPERM' ? 'file-access' : 'other-file-error';
+        return rejectBrokerRegistration(stage, input, endpointHash, normalized);
+      }
       if (!isExpectedStartupRetry(endpointHash)) return deny('unregistered-pipe', 'connect', input);
       // The stock client retries asynchronous close within its existing startup deadline.
       // This branch never opens an unregistered endpoint.
       process.nextTick(() => this.destroy(Object.assign(new Error('Owned broker is still starting'), { code: 'ENOENT' })));
       return this;
     }
-    if (record?.run !== brokerRun || record.endpointHash !== endpointHash ||
-        !Number.isSafeInteger(record.pid) || record.pid <= 0 ||
-        (isGatewayCli && pendingEndpointHash !== undefined && pendingEndpointHash !== endpointHash)) {
-      return deny('invalid-broker-registration', 'connect', input);
+    if (fileFailure) {
+      return rejectBrokerRegistration(fileFailure, input, endpointHash, normalized);
+    }
+    if (record?.run !== brokerRun) {
+      return rejectBrokerRegistration('run-mismatch', input, endpointHash, normalized);
+    }
+    if (record.endpointHash !== endpointHash) {
+      return rejectBrokerRegistration('endpoint-mismatch', input, endpointHash, normalized);
+    }
+    if (!Number.isSafeInteger(record.pid) || record.pid <= 0) {
+      return rejectBrokerRegistration('invalid-owner-pid', input, endpointHash, normalized);
+    }
+    if (isGatewayCli && pendingEndpointHash !== undefined && pendingEndpointHash !== endpointHash) {
+      return rejectBrokerRegistration('pending-other-endpoint', input, endpointHash, normalized);
     }
     if (isGatewayCli && !connectReported) {
       this.once('connect', () => {

@@ -166,6 +166,18 @@ function collectGuardDenial(line, stream = 'gateway-pipe') {
       Number.isInteger(frame.line) && frame.line > 0 && frame.line < 10_000_000 &&
       Number.isInteger(frame.column) && frame.column > 0 && frame.column < 10_000_000
       ? [{ name: frame.name, line: frame.line, column: frame.column }] : []);
+  const registration = received.brokerRegistration;
+  if (typed.reason === 'invalid-broker-registration' && registration) {
+    const stages = ['not-single-file', 'empty', 'oversize', 'redirected', 'invalid-json',
+      'file-busy', 'file-access', 'other-file-error', 'run-mismatch', 'endpoint-mismatch',
+      'invalid-owner-pid', 'pending-other-endpoint'];
+    typed.brokerRegistration = {
+      stage: stages.includes(registration.stage) ? registration.stage : 'unknown',
+      afterOwnedConnect: registration.afterOwnedConnect === true,
+      pendingEndpoint: ['none', 'same', 'different'].includes(registration.pendingEndpoint)
+        ? registration.pendingEndpoint : 'unknown',
+    };
+  }
   guardDenials.push(typed);
   mark('fixture-network-guard-denial', typed);
 }
