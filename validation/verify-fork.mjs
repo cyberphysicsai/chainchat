@@ -532,6 +532,24 @@ try {
   const retainedChild = await durableRow(child.key);
   assert.notEqual(retainedChild?.archived, true);
   assert.equal(retainedChild?.sessionId, child.sessionId);
+  stage = 'verify-the-mixed-all-roster-and-its-archived-overview-tile';
+  after = calls.length;
+  await panel('?status=all');
+  const mixed = await browserReceipt(after, 'sessions.list',
+    input => input.archived === 'all' && input.rowMode === 'compact' && input.excludeDock === true);
+  const rows = mixed.result.sessions;
+  assert.equal(rows.find(value => value.key === parentKey)?.archived, true);
+  assert.equal(rows.find(value => value.key === child.key)?.archived, false);
+  assert.equal(rows.filter(value => value.archived).length, 1);
+  await row(renamedLabel).waitFor();
+  await page.locator('tr.session-data-row').filter({
+    has: page.getByRole('button', { name: `Open session menu: ${child.key}`, exact: true }),
+  }).waitFor();
+  const overview = page.locator('.sessions-overview-stats');
+  await overview.locator('dt').nth(4).filter({ hasText: /^Archived$/u }).waitFor();
+  await overview.locator('dd').nth(4).filter({ hasText: /^1$/u }).waitFor();
+  mark('native-threads-mixed-roster-verified', { activeChild: true, archivedParent: true, archivedCount: 1 });
+
   stage = 'restore-the-parent-from-the-archived-roster';
   await panel('?status=archived');
   await openMenu(renamedLabel);
@@ -551,7 +569,8 @@ try {
   assert.equal(guardRejected, false);
   mark('threads-fork-and-management-verified', { exactThreadsForkAndManagement: true, source,
     realGateway: true, packagedControlUi: true, savedPrefixMessages: 2, branchOnlyMessages: 1,
-    renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', restored: true, modelRequests: 0,
+    renamed: true, pinRetainedAfterReload: true, archiveReason: 'manual', mixedRosterArchivedCount: 1,
+    restored: true, modelRequests: 0,
     ownedBrokerConnected: brokerConnected, officialCatalogOffline });
 } catch (error) {
   if (page && forkedKey) {

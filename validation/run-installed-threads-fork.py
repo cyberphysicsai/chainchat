@@ -104,7 +104,8 @@ def verify_browser(scratch, stage, release, playwright, chrome):
     expected = {
         "exactThreadsForkAndManagement": True, "realGateway": True, "packagedControlUi": True,
         "source": SOURCE, "savedPrefixMessages": 2, "branchOnlyMessages": 1, "renamed": True,
-        "pinRetainedAfterReload": True, "archiveReason": "manual", "restored": True, "modelRequests": 0,
+        "pinRetainedAfterReload": True, "archiveReason": "manual", "mixedRosterArchivedCount": 1,
+        "restored": True, "modelRequests": 0,
         "ownedBrokerConnected": True, "officialCatalogOffline": True,
     }
     assert all(receipts[0][key] == value for key, value in expected.items())
