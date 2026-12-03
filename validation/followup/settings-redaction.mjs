@@ -79,14 +79,17 @@ try {
   assert.equal((await requests(formPage, 'config.set')).length, 1);
   await formCase.close();
 
-  stage = 'submit the handwritten Raw orphan through Advanced Settings';
+  stage = 'open Advanced Settings with its Logging schema';
   const rawCase = await openSettings('raw');
   const rawPage = rawCase.page;
+  await rawPage.waitForFunction(() => window.openclawControlUiE2eGateway.findRequests('config.schema').length > 0);
+  stage = 'switch Advanced Settings to the Raw editor';
   await rawPage.getByRole('button', { name: 'Raw', exact: true }).click();
   const editor = rawPage.locator('.config-raw-field textarea');
   await editor.waitFor();
   assert.equal(await editor.inputValue(), wire.original.raw);
   assert.deepEqual(await requests(rawPage, 'config.set'), []);
+  stage = 'submit the handwritten Raw orphan';
   await editor.fill(wire.rawParams.raw);
   await beginPendingSave(rawPage);
   await rawPage.locator('.config-raw-actions').getByRole('button', { name: 'Save', exact: true }).click();

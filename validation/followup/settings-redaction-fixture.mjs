@@ -168,7 +168,7 @@ export async function settingsRedactionFixture() {
       const page = await context.newPage();
       page.on('pageerror', () => errors.push('browser page error'));
       page.setDefaultTimeout(10_000);
-      const route = view === 'form' ? formRoute + '?section=hooks' : rawRoute;
+      const route = view === 'form' ? formRoute + '?section=hooks' : rawRoute + '?section=logging';
       const response = await page.goto(origin + route, { timeout: 14_000 });
       assert.ok(response?.ok());
       assert.equal(sha(await response.body()), manifest.files['control-ui/index.html']);

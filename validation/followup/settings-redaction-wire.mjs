@@ -19,6 +19,7 @@ const renamedId = 'fixture-renamed';
 const original = {
   gateway: { mode: 'local', bind: 'loopback' },
   plugins: { enabled: false },
+  logging: { level: 'info' },
   hooks: { enabled: false, mappings: [
     { id: originalId, sessionKey: 'agent:main:fixture-target-one', action: 'agent' },
     { id: retainedId, sessionKey: 'agent:main:fixture-target-two', action: 'agent' },
@@ -32,7 +33,8 @@ function project(node, keys) {
   }));
   return { ...node, properties, required: node.required?.filter(key => Object.hasOwn(properties, key)) };
 }
-const root = project(fullSchema.schema, ['hooks']);
+const root = project(fullSchema.schema, ['hooks', 'logging']);
+root.properties.logging = project(root.properties.logging, ['level']);
 const hooks = project(root.properties.hooks, ['enabled', 'mappings']);
 const mappings = hooks.properties.mappings;
 assert.equal(mappings.type, 'array');
@@ -40,7 +42,7 @@ root.properties.hooks = { ...hooks,
   properties: { ...hooks.properties, mappings: { ...mappings, items: project(mappings.items, ['id', 'sessionKey']) } } };
 const schema = { schema: root,
   uiHints: Object.fromEntries(Object.entries(fullSchema.uiHints).filter(([key]) =>
-    key === 'hooks' || key.startsWith('hooks.'))),
+    key === 'hooks' || key.startsWith('hooks.') || key === 'logging' || key === 'logging.level')),
   version: fullSchema.version, generatedAt: fullSchema.generatedAt };
 assert.equal(schema.uiHints['hooks.mappings[].sessionKey'].sensitive, true);
 
