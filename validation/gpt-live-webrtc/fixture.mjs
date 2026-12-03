@@ -182,6 +182,7 @@ const latestQuestion = "Read the same disposable note and put the answer under t
 const assistantReply = "I read the local test note. Its test word is " + readWord + ".";
 const ownerReadCall = "fixtureReadOnce";
 const latestReadCall = "fixtureReadAgain";
+const settlingReadCall = "fixtureReadWhileSteeringSettles";
 const state = path.join(scratch, "state");
 const workspace = path.join(scratch, "workspace");
 const note = path.join(workspace, "note.txt");
@@ -191,6 +192,10 @@ const events = [];
 const unrelatedEvents = [];
 let observedVoiceSessionId;
 let newerUtteranceAt;
+let firstNativeSteerErrorAt;
+let signalLatestTranscript;
+const elapsedAfterLatest = (observedAt) => newerUtteranceAt === undefined || observedAt === undefined
+  ? null : Math.min(60_000, Math.round(observedAt - newerUtteranceAt));
 const nativeSteerLogReasons = new Set();
 const nativeSteerReasons = new Map([
   ["OpenClaw could not confirm that input. It was not sent again; check the conversation before retrying.", "delivery-unconfirmed"],
@@ -228,6 +233,7 @@ const modelRequests = new Map();
 const steeringBoundary = {
   ownerAck: "pending", firstReadObserved: false, ordinaryOwnerCanary: false,
   sameSessionBeforeLatest: false, latestSpeechSent: false, secondReadObserved: false, latestCanary: false,
+  transcriptFinalMs: null, secondReadReleaseMs: null, additionalRead: false, sameSessionBeforeFinal: false,
 };
 const discoverableSkillAgents = new Set();
 let gateway, fault, liveProvider, mediaPeers, stage = "initialize";
@@ -315,7 +321,7 @@ function collectStartupLine(line) {
     return;
   }
   if (line.startsWith(poiPrefix)) {
-    if (poiRegistryReads.length >= 4) return;
+    if (poiRegistryReads.length >= 5) return;
     let input;
     try { input = JSON.parse(line.slice(poiPrefix.length)); } catch { return; }
     const scopes = ["processRoot", "initialized", "request", "generation"];
@@ -546,9 +552,11 @@ const peer = createServer(async (request, response) => {
     const toolResults = body.messages.filter(({ role }) => role === "tool");
     const firstReadResults = toolResults.filter(({ tool_call_id }) => tool_call_id === ownerReadCall);
     const secondReadResults = toolResults.filter(({ tool_call_id }) => tool_call_id === latestReadCall);
+    const settlingReadResults = toolResults.filter(({ tool_call_id }) => tool_call_id === settlingReadCall);
     const job = userText.includes(controlQuestion) ? "ordinary-control"
       : userText.includes(positiveQuestion)
-        ? secondReadResults.length ? "latest-read-complete" : firstReadResults.length ? "owner-read-complete" : "read-start"
+        ? settlingReadResults.length ? "settling-read-complete" : secondReadResults.length ? "latest-read-complete"
+          : firstReadResults.length ? "owner-read-complete" : "read-start"
           : "unclassified";
     assert.equal(body.model, selectedModel, "The fixture conversation must use the session-selected model");
     assert.equal(body.stream, true);
@@ -588,18 +596,22 @@ const peer = createServer(async (request, response) => {
     assert.ok(!names.some((name) => /^(exec|process|write|edit|apply_patch|browser)$/iu.test(name)), "Delegated model gained a forbidden tool");
     assert.ok(!modelRequests.has(job), "Duplicate delegated request");
     captured.received++;
-    const exchange = { body, content, read, response, closedEarly: false, released: false };
+    const exchange = { body, content, userText, read, response, closedEarly: false, released: false };
     modelRequests.set(job, exchange);
     response.on("close", () => { exchange.closedEarly = !response.writableFinished; });
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     response.flushHeaders();
-    if (job === "owner-read-complete" || job === "latest-read-complete") {
+    if (job !== "read-start") {
       assert.equal(firstReadResults.length, 1);
       assert.ok(messageText(firstReadResults[0].content).includes(readWord), "The first native read result did not reach its delegated model");
     }
-    if (job === "latest-read-complete") {
+    if (job === "latest-read-complete" || job === "settling-read-complete") {
       assert.equal(secondReadResults.length, 1);
       assert.ok(messageText(secondReadResults[0].content).includes(readWord), "The second native read result did not reach the same delegated run");
+    }
+    if (job === "settling-read-complete") {
+      assert.equal(settlingReadResults.length, 1);
+      assert.ok(messageText(settlingReadResults[0].content).includes(readWord), "The bounded extra native read result is missing");
     }
   } catch (error) {
     fault ??= error;
@@ -664,6 +676,17 @@ async function connect(GatewayClient, endpoint, scopes, sink, observeHello) {
           return;
         }
         sink.push(envelope);
+        if (sink === events && observedVoiceSessionId && newerUtteranceAt !== undefined &&
+            envelope.event === "talk.event" && envelope.payload?.voiceSessionId === observedVoiceSessionId) {
+          const talk = envelope.payload.talkEvent;
+          if (talk?.type === "session.error") firstNativeSteerErrorAt ??= performance.now();
+          if (talk?.type === "transcript.done" && talk.final === true && talk.payload?.role === "user" &&
+              talk.payload.text === latestQuestion && signalLatestTranscript) {
+            steeringBoundary.transcriptFinalMs = elapsedAfterLatest(performance.now());
+            signalLatestTranscript();
+            signalLatestTranscript = undefined;
+          }
+        }
       }
     },
   });
@@ -1022,19 +1045,36 @@ try {
   steeringBoundary.sameSessionBeforeLatest = active.ok && active.active && active.sessionId === status.sessionId &&
     active.sessionKey === status.sessionKey;
   assert.ok(steeringBoundary.sameSessionBeforeLatest && !ownerContinuation.closedEarly);
+  const transcriptDone = new Promise((resolve) => { signalLatestTranscript = () => resolve(true); });
   newerUtteranceAt = performance.now();
   liveProvider.spokenTask(latestQuestion, "fixture_latest", 200);
   steeringBoundary.latestSpeechSent = true;
-  await delay(1650);
+  const transcriptObserved = await Promise.race([transcriptDone, delay(8_000, false, { ref: false })]);
+  signalLatestTranscript = undefined;
+  assert.equal(transcriptObserved, true, "The signed voice owner did not receive the exact newest transcript");
+  steeringBoundary.secondReadReleaseMs = elapsedAfterLatest(performance.now());
   progress("observe-newer-utterance-on-second-continuation");
   releaseFixedRead(ownerContinuation, latestReadCall);
-  const continuation = await waitFor(() => modelRequests.get("latest-read-complete"),
+  let continuation = await waitFor(() => modelRequests.get("latest-read-complete"),
     "same delegated run receiving both exact read results and the newer spoken task");
   steeringBoundary.secondReadObserved = true;
+  const latestOccurrences = ({ userText }) => userText.split("<input>" + latestQuestion + "</input>").length - 1;
+  if (latestOccurrences(continuation) === 0) {
+    steeringBoundary.additionalRead = true;
+    releaseFixedRead(continuation, settlingReadCall);
+    continuation = await waitFor(() => modelRequests.get("settling-read-complete"),
+      "one additional read boundary for the same run to consume the newest speech");
+  }
   assert.equal(continuation.content.split(steerWord).length - 1, 1);
-  steeringBoundary.latestCanary = continuation.content.split("<input>" + latestQuestion + "</input>").length - 1 === 1;
+  steeringBoundary.latestCanary = latestOccurrences(continuation) === 1;
   assert.ok(steeringBoundary.latestCanary);
-  assert.deepEqual([...modelRequests.keys()], ["read-start", "owner-read-complete", "latest-read-complete"]);
+  assert.deepEqual([...modelRequests.keys()], ["read-start", "owner-read-complete", "latest-read-complete",
+    ...(steeringBoundary.additionalRead ? ["settling-read-complete"] : [])]);
+  const activeBeforeFinal = await controlRequest(owner, "status", "status");
+  steeringBoundary.sameSessionBeforeFinal = activeBeforeFinal.ok && activeBeforeFinal.active &&
+    activeBeforeFinal.sessionId === status.sessionId && activeBeforeFinal.sessionKey === status.sessionKey &&
+    !continuation.closedEarly && !ownerContinuation.closedEarly;
+  assert.ok(steeringBoundary.sameSessionBeforeFinal);
 
   progress("verify-final-owned-by-latest-provider-delegation");
   sse(continuation.response, { content: assistantReply }, "stop");
@@ -1065,11 +1105,14 @@ try {
   assert.ok([0, 1].includes(liveProvider.facts.hangup));
   assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")));
   assert.equal(captured.blockedMethod, 0);
-  assert.equal(captured.received, 3);
-  assert.equal(captured.startedRead, 2);
+  const expectedReads = steeringBoundary.additionalRead ? 3 : 2;
+  assert.equal(captured.received, expectedReads + 1);
+  assert.equal(captured.startedRead, expectedReads);
   assert.deepEqual(await fs.readdir(workspace), ["note.txt"]);
   assert.deepEqual(await fs.readFile(note), sourceBytes);
-  assert.equal(captured.modelPosts, 4);
+  assert.equal(captured.modelPosts, expectedReads + 2);
+  assert.equal(poiRegistryReads.length, captured.modelPosts);
+  assert.ok(poiRegistryReads.every(({ effective }) => effective.every(Boolean)));
   progress("verify-canonical-scratch-timechains");
   const chainsRoot = path.join(state, "chainchat", "agents");
   const skillRoot = path.join(pluginRoot, "skill", "proof-of-interaction");
@@ -1098,7 +1141,7 @@ try {
     exactInstalledGptLiveBrowserGateway: true, source, installed: manifest.version,
     realAuthenticatedTalkClientCreate: true, gatewayProviderSideband: true,
     actualChromiumLoopbackAudioBothWays: true, replayDenied: true, providerBoundary: liveProvider.facts,
-    sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: 2, callerSteerDelivered: true,
+    sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeReadContinuations: expectedReads, callerSteerDelivered: true,
     crossConnectionControlDenied: true, newerSpokenTaskRetainedCurrentRun: true,
     finalOnlyOnLatestDelegation: true, retiredSteeringDenied: true,
     verifiedScratchTimechains: 2, modelRequests: captured.modelPosts,
@@ -1130,8 +1173,8 @@ try {
     console.error(JSON.stringify({ failedStage: stage, errorName: error?.name, providerFacts: liveProvider?.facts,
       steeringBoundary, earlyModelClosures: Object.fromEntries([...modelRequests].map(([kind, response]) => [kind, response.closedEarly])),
       nativeVoiceOwnerEvents: describeOwnerSteerEvents(), nativeSteerLogReasons: [...nativeSteerLogReasons],
-      millisecondsFromLatestSpeech: newerUtteranceAt === undefined ? null :
-        Math.min(60_000, Math.round(performance.now() - newerUtteranceAt)),
+      signedErrorMs: elapsedAfterLatest(firstNativeSteerErrorAt),
+      millisecondsFromLatestSpeech: elapsedAfterLatest(performance.now()),
       sidebandCloseSent: liveProvider?.frames.some(({ type }) => type === "session.close") ?? false,
       sidebandRetired: liveProvider?.retired() ?? false }));
   }

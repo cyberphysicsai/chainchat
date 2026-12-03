@@ -93,7 +93,7 @@ function describePoiRegistry(registry) {
 
 let poiDispatches = 0;
 if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
-  if (poiDispatches >= 4 || request?.method !== "POST" || request.path !== "/v1/chat/completions" ||
+  if (poiDispatches >= 5 || request?.method !== "POST" || request.path !== "/v1/chat/completions" ||
       request.origin !== "http://127.0.0.1:" + ports[0]) return;
   poiDispatches++;
   try {
