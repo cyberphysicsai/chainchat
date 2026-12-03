@@ -167,6 +167,17 @@ def prepare(root, archives):
 
 def execute(root):
     verify(os.getuid() >= 1000 and os.getgid() >= 1000, "fixture-non-root")
+    # An inherited process group can belong to the outer PID namespace. Give
+    # this workload a visible session/group before the stock procfs verifier.
+    group_was_visible = os.getpgrp() > 0
+    if not group_was_visible:
+        os.setsid()
+    process_stat = Path("/proc/self/stat").read_text(encoding="ascii")
+    fields = process_stat[process_stat.rindex(")") + 1:].split()
+    verify(os.getpgrp() > 0 and int(fields[2]) == os.getpgrp(), "private-process-group-identity")
+    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    verify(re.fullmatch(r"[a-f0-9-]{36}", boot_id), "private-proc-boot-identity")
+    print(json.dumps({"privateProcessGroupVisible": True, "createdPrivateSession": not group_was_visible}), flush=True)
     plan = json.loads((root / "probe" / "plan.json").read_bytes())
     release, probe, state = root / "install" / "releases" / "2.0.3", root / "probe", root / "state"
     node = release / "node" / "bin" / "node"
