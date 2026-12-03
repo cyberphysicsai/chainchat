@@ -188,7 +188,7 @@ try {
   page.on('pageerror',error=>errors.push(redact(error.message)));
   page.on('websocket',socket=>{
     if (new URL(socket.url()).host!==new URL(origin).host) return;
-    const record={closed:false,connected:false};
+    const record={closed:false,bootId:undefined};
     sockets.push(record);
     socket.on('close',()=>{record.closed=true;});
     const pending=new Map();
@@ -200,7 +200,9 @@ try {
     });
     socket.on('framereceived',({payload})=>{
       const frame=JSON.parse(payload.toString());
-      if (frame.type==='res'&&connectIds.delete(frame.id)&&frame.ok&&frame.payload?.type==='hello-ok') record.connected=true;
+      if (frame.type==='res'&&connectIds.delete(frame.id)&&frame.ok&&frame.payload?.type==='hello-ok') {
+        record.bootId=frame.payload.server?.bootId;
+      }
       if (frame.type==='res'&&pending.has(frame.id)) {
         writes.push({...pending.get(frame.id),ok:frame.ok===true,error:frame.error?.code,
           restartRequired:frame.payload?.sentinel?.payload?.stats?.requiresRestart,hasRestartSchedule:!!frame.payload?.restart});
@@ -208,7 +210,7 @@ try {
       }
     });
   });
-  const connected=(previousCount=0)=>until(()=>sockets.length>previousCount&&sockets.at(-1).connected&&!sockets.at(-1).closed,
+  const connected=(previousCount=0)=>until(()=>sockets.length>previousCount&&sockets.at(-1).bootId&&!sockets.at(-1).closed,
     'an authenticated browser Gateway connection',60_000);
   await page.goto(handoff.browserUrl);
   await connected();
@@ -224,8 +226,10 @@ try {
   const save=page.getByRole('button',{name:'Save',exact:true});
   const apply=page.getByRole('button',{name:'Apply changes',exact:true});
   const original=(await rpc(page,'config.get')).payload;
+  const originalProcess=(await rpc(page,'system.info')).payload;
   assert.equal(original.valid,true);
-  assert.equal((await rpc(page,'system.info')).payload.pid,initialPid);
+  assert.equal(originalProcess.pid,initialPid);
+  assert.match(originalProcess.processInstanceId,/^[A-Za-z0-9_-]{1,96}$/u);
   const raw=JSON.parse(await editor.inputValue());
   const draft=JSON.stringify({...raw,gateway:{...raw.gateway,controlUi:{...raw.gateway.controlUi,root:alternate}}},null,2);
 
@@ -275,18 +279,21 @@ try {
   assert.equal((await json(config)).gateway.controlUi.root,alternate);
   assert.equal(new URL(page.url()).pathname,'/settings/advanced');
   assert.equal(actual.pid,initialPid);
+  assert.equal(actual.processInstanceId,originalProcess.processInstanceId);
   assert.deepEqual(await ownedGateway(),owner);
-  const nativeRestartReported=/restart mode: in-process restart .*win32/iu.test(await fs.readFile(gatewayLog,'utf8'));
   const activeRevisionMatched=current.appliedConfigHash===current.configRevisionHash;
   const sameTabReconnected=socket.closed&&sockets.length>socketCount;
-  const applied=installedRootIsActive.loaded&&activeRevisionMatched&&sameTabReconnected;
+  const gatewayBootChanged=sameTabReconnected&&sockets.at(-1).bootId!==socket.bootId;
+  const applied=installedRootIsActive.loaded&&activeRevisionMatched&&sameTabReconnected&&gatewayBootChanged;
+  console.log(JSON.stringify({stage,liveCanaryServed:installedRootIsActive.loaded,activeRevisionMatched,
+    sameTabReconnected,gatewayBootChanged,nativeProcessUnchanged:true}));
   if (applied) await checkAsset();
   assert.deepEqual(errors,[]);
   assert.equal(accepted.ok,true,'The Settings header operation must have succeeded at the RPC boundary');
   if (expectation==='fixed-candidate') {
     assert.equal(accepted.restartRequired,true);
     assert.equal(accepted.hasRestartSchedule,true);
-    assert.equal(nativeRestartReported,true);
+    assert.equal(gatewayBootChanged,true,'An authenticated connection must report a new Gateway boot');
     assert.equal(applied,true,'Same-tab restart must serve the canary with the saved revision active');
     await apply.waitFor({state:'hidden'});
   } else {
@@ -298,7 +305,7 @@ try {
   proof={release:manifest.version,source:manifest.source,expectation,appHash,launcherHash,packagedWindowsLauncher:true,reloadMode:'off',
     displayedHeaderApplyAndClicked:true,headerNativeConfigApplySent:true,headerBaseHashAndSessionKeyVerified:true,headerAckOk:accepted.ok,
     headerAckError:accepted.error,restartRequiredInAck:accepted.restartRequired,restartScheduledInAck:accepted.hasRestartSchedule,
-    savedSettingOnDisk:true,nativeRestartReported,originalSocketClosed:socket.closed,sameTabReconnected,nativePidPreserved:true,
+    savedSettingOnDisk:true,gatewayBootChanged,originalSocketClosed:socket.closed,sameTabReconnected,nativePidPreserved:true,
     liveCanaryServed:installedRootIsActive.loaded,storedAndAppliedRevisionMatches:activeRevisionMatched,headerApplyStillOffered:await apply.isVisible(),
     applied,defectReproduced:accepted.ok&&!applied,browserErrors:0};
 } catch (error) {
