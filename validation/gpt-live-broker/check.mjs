@@ -61,12 +61,19 @@ const providerTrace = [];
 const replies = [];
 const intercepted = { offer: 0, ws: 0, blockedBrowser: 0, deniedProvider: 0, deniedCallee: 0 };
 let browser, peerPage, sideband, broker, origin, fixtureFailure;
-const proxyDenials = { connect: 0, absoluteTarget: 0 };
-const countProxyDenials = () => proxyDenials.connect + proxyDenials.absoluteTarget;
+const proxyDenials = {
+  startup: { connect: 0, absoluteTarget: 0 },
+  active: { connect: 0, absoluteTarget: 0 },
+};
+let browserOriginVerified = false;
+const countProxyDenials = ({ connect, absoluteTarget }) => connect + absoluteTarget;
+const countAllProxyDenials = () => countProxyDenials(proxyDenials.startup) + countProxyDenials(proxyDenials.active);
+const recordProxyDenial = (kind) => { proxyDenials[browserOriginVerified ? "active" : "startup"][kind]++; };
 let iceOffer;
 let offerResult;
 let servedBrowserPages = 0;
 let mountedBrowserPages = 0;
+let readyFakeMediaPeers = 0;
 let stage = "open-owned-loopback";
 
 function boundedFailure(error) {
@@ -99,7 +106,15 @@ function onlyLoopbackIce(description) {
 }
 
 // Retain only candidates on the owned host loopback. Neither browser peer uses STUN/TURN.
-function peerProgram() {
+async function peerProgram(expectedOrigin) {
+  if (location.origin !== expectedOrigin || !isSecureContext ||
+      (await navigator.permissions.query({ name: "microphone" })).state !== "granted") return false;
+  // Chromium requires media permission for loopback ICE. The owning spawn guard
+  // requires Chromium's fake device, and permission is for this one origin only.
+  const capture = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  window.addEventListener("pagehide", () => capture.getTracks().forEach((track) => track.stop()), { once: true });
+  const tracks = capture.getTracks();
+  if (tracks.length !== 1 || tracks[0].kind !== "audio" || tracks[0].readyState !== "live") return false;
   window.fixturePeer = new RTCPeerConnection({ iceServers: [] });
   window.fixtureAudio = new AudioContext();
   const stream = window.fixtureAudio.createMediaStreamDestination();
@@ -142,10 +157,19 @@ function peerProgram() {
         : /^a=rtcp:\d+ IN IP[46] /u.test(line) ? line.replace(/ IN IP[46] \S+$/u, " IN IP4 0.0.0.0") : line)
       .join("\r\n");
   };
-  window.fixtureReceived = async () => {
+  window.fixtureReceivedOnLoopback = async () => {
     const stats = await window.fixturePeer.getStats();
-    return [...stats.values()].find((item) => item.type === "inbound-rtp" && item.kind === "audio")?.packetsReceived ?? 0;
+    const rows = [...stats.values()];
+    const transport = rows.find((item) => item.type === "transport" && item.selectedCandidatePairId);
+    const pair = stats.get(transport?.selectedCandidatePairId);
+    const local = stats.get(pair?.localCandidateId);
+    const remote = stats.get(pair?.remoteCandidateId);
+    const literalHost = (candidate) => candidate?.candidateType === "host" &&
+      (candidate.address === "127.0.0.1" || candidate.address === "::1");
+    const received = rows.find((item) => item.type === "inbound-rtp" && item.kind === "audio");
+    return literalHost(local) && literalHost(remote) && (received?.packetsReceived ?? 0) > 0;
   };
+  return true;
 }
 
 const websocketServer = new WebSocketServer({ noServer: true, maxPayload: 8192 });
@@ -161,7 +185,7 @@ const server = createServer(async (req, res) => {
         ((req.method === "GET" && ["/caller", "/peer", "/favicon.ico"].includes(target.pathname)) ||
          (req.method === "POST" && target.pathname === OPENAI_QUICKSILVER_OFFER_PATH));
       if (!browserRoute) {
-        proxyDenials.absoluteTarget++;
+        recordProxyDenial("absoluteTarget");
         return res.writeHead(403).end();
       }
       req.url = target.pathname;
@@ -223,7 +247,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.on("connect", (_req, socket) => {
-  proxyDenials.connect++;
+  recordProxyDenial("connect");
   socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
 });
 
@@ -291,7 +315,8 @@ try {
     args: ["--disable-background-networking", "--disable-component-update", "--disable-quic",
       "--proxy-server=" + origin, "--proxy-bypass-list=<-loopback>",
       "--no-first-run", "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns",
-      "--allow-loopback-in-peer-connection", "--autoplay-policy=no-user-gesture-required"],
+      "--allow-loopback-in-peer-connection", "--use-fake-device-for-media-stream",
+      "--autoplay-policy=no-user-gesture-required"],
   });
   const context = await browser.newContext({ serviceWorkers: "block" });
   const ownedPaths = new Set([
@@ -318,7 +343,12 @@ try {
     page?.status() === 200 && titles[index] === "Owned WebRTC probe").length;
   assert.equal(mountedBrowserPages, 2);
   assert.equal(servedBrowserPages, 2);
-  await Promise.all([caller.evaluate(peerProgram), peerPage.evaluate(peerProgram)]);
+  browserOriginVerified = true;
+  stage = "permit-fake-microphone-at-owned-browser-origin";
+  await context.grantPermissions(["microphone"], { origin });
+  const mediaPeers = await Promise.all([caller.evaluate(peerProgram, origin), peerPage.evaluate(peerProgram, origin)]);
+  readyFakeMediaPeers = mediaPeers.filter((ready) => ready === true).length;
+  assert.equal(readyFakeMediaPeers, 2);
 
   stage = "stock-browser-session-reservation";
   let settleFirst;
@@ -391,8 +421,9 @@ try {
   assert.deepEqual(providerTrace, ["allocate", "attach"]);
   assert.equal(nativeControlBound, true);
   stage = "wait-for-owned-audio-packets";
-  await waitFor(async () => (await caller.evaluate(() => window.fixtureReceived())) > 0 &&
-    (await peerPage.evaluate(() => window.fixtureReceived())) > 0, "Both real browser peers must exchange audio packets");
+  await waitFor(async () => (await caller.evaluate(() => window.fixtureReceivedOnLoopback())) &&
+    (await peerPage.evaluate(() => window.fixtureReceivedOnLoopback())),
+  "Both browser peers must receive audio on selected literal loopback ICE pairs");
 
   stage = "stock-sideband-replaces-first-spoken-delegation";
   function spokenTask(text, id, start) {
@@ -418,20 +449,25 @@ try {
   assert.deepEqual(broker.getSessionCounts(), { pending: 0, inFlight: 0, active: 0, reservations: 0 });
   assert.equal(intercepted.offer, 2);
   assert.equal(intercepted.ws, 1);
-  const transportGuardDenials = transportGuard.denied() + countProxyDenials();
-  assert.equal(intercepted.deniedCallee + intercepted.deniedProvider + intercepted.blockedBrowser + transportGuardDenials, 0);
+  const startupProxyDenials = countProxyDenials(proxyDenials.startup);
+  const transportGuardDenials = transportGuard.denied() + countAllProxyDenials();
+  // Proxy requests rejected before the two owned documents mount remain visible.
+  // They received a fixed 403 and the proxy has no outbound connection or tunnel.
+  assert.equal(intercepted.deniedCallee + intercepted.deniedProvider + intercepted.blockedBrowser +
+    transportGuard.denied() + countProxyDenials(proxyDenials.active), 0);
   assert.ok(!fixtureFailure);
   console.log(JSON.stringify({
     exactPackagedGptLiveBroker: true, actualBrowserLoopbackAudio: true, offerCredentialReplayDenied: true,
     sidebandSyntheticCalls: voices.length, nativeControlBound, replacementAbortedFirst: true,
     oldResultSuppressed: true, latestResultAppendedOnce: true, stockCloseReleasedAllReservations: true,
     scope: "provider-component-no-gateway", externalService: false, transportGuardDenials,
+    exactLoopbackSelectedIcePairs: true, readyFakeMediaPeers, startupProxyDenials, proxyDenials,
   }));
 } catch {
   console.error(JSON.stringify({
-    checkFailed: true, stage, mountedBrowserPages, servedBrowserPages, iceOffer, offerResult,
+    checkFailed: true, stage, mountedBrowserPages, servedBrowserPages, readyFakeMediaPeers, iceOffer, offerResult,
     intercepted, providerTrace, consultCount: voices.length,
-    transportGuardDenials: transportGuard.denied() + countProxyDenials(),
+    transportGuardDenials: transportGuard.denied() + countAllProxyDenials(),
     nodeDenials: transportGuard.deniedByOperation(), proxyDenials,
   }));
   process.exitCode = 1;

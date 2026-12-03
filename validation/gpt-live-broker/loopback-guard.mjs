@@ -62,6 +62,7 @@ export function installLoopbackGuard(chrome) {
     if (chromiumStarted || typeof command !== "string" || !path.isAbsolute(command) ||
         path.resolve(command).toLowerCase() !== chrome.toLowerCase() ||
         !Array.isArray(args) || !args.includes("--remote-debugging-pipe") ||
+        !args.includes("--use-fake-device-for-media-stream") ||
         !args.includes("--proxy-server=http://127.0.0.1:" + endpoint)) return refuse("spawn");
     chromiumStarted = true;
     return Reflect.apply(spawn, this, [command, args, ...options]);
