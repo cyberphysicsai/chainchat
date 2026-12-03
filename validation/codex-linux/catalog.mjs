@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { channel } from 'node:diagnostics_channel';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import { registerHooks } from 'node:module';
@@ -31,12 +32,48 @@ async function capabilities(pid) {
   assert.ok(uidMatch?.slice(1).every((value) => Number(value) === process.getuid()));
 }
 
+function observeParentPermissionDenials(root) {
+  const channels = ['fs', 'child', 'worker', 'net', 'inspector', 'wasi', 'addon', 'ffi', 'openssl-store'];
+  const scopes = new Set(['FileSystem', 'FileSystemRead', 'FileSystemWrite', 'ChildProcess', 'WorkerThreads',
+    'Net', 'Inspector', 'WASI', 'Addon', 'FFI', 'OpenSSLStore']);
+  const counters = new Map();
+  let dropped = 0;
+  const receivers = channels.map((kind) => {
+    const observer = channel(`node:permission-model:${kind}`);
+    const capture = (event) => {
+      if (event?.drop === true) return;
+      const scope = scopes.has(event?.permission) ? event.permission : 'other';
+      const location = typeof event?.resource === 'string' ? event.resource : '';
+      const resource = location.startsWith(`${root}/state/`) ? 'fixture-state' :
+        location.startsWith(`${root}/probe/`) ? 'fixture-probe' : location.startsWith(`${root}/install/`) ? 'installed-runtime' :
+        location.startsWith('/proc/') ? 'private-proc' : location.startsWith('/tmp/') ? 'private-tmp' :
+        location.startsWith('/run/') ? 'private-runtime' : location.startsWith('/dev/') ? 'private-device' :
+        location.startsWith('/sys/') ? 'system-kernel' : location.startsWith('/etc/') ? 'system-config' :
+        location.startsWith('/usr/') ? 'system-usr' : location ? 'other' : 'none';
+      const key = `${kind}/${scope}/${resource}`;
+      if (counters.size === 16 && !counters.has(key)) {
+        dropped = Math.min(dropped + 1, 256);
+      } else {
+        counters.set(key, Math.min((counters.get(key) ?? 0) + 1, 256));
+      }
+    };
+    observer.subscribe(capture);
+    return { observer, capture };
+  });
+  return () => {
+    for (const { observer, capture } of receivers) observer.unsubscribe(capture);
+    return { classifiedDenials: Object.fromEntries(counters), dropped };
+  };
+}
+
 function failureFacts(error) {
   const codes = new Set(['ERR_ACCESS_DENIED', 'ERR_MODULE_NOT_FOUND', 'ERR_WORKER_INIT_FAILED', 'ERR_WORKER_PATH',
-    'ERR_SQLITE_ERROR', 'EACCES', 'EPERM', 'ENOENT', 'EAFNOSUPPORT', 'ECONNREFUSED', 'ENETUNREACH']);
-  const names = new Set(['Error', 'TypeError', 'ReferenceError', 'AssertionError', 'ProcessInspectionError']);
+    'ERR_SQLITE_ERROR', 'EACCES', 'EPERM', 'ENOENT', 'EAFNOSUPPORT', 'ECONNREFUSED', 'ENETUNREACH',
+    'PLUGIN_STATE_SQLITE_UNAVAILABLE', 'PLUGIN_STATE_OPEN_FAILED', 'PLUGIN_STATE_WRITE_FAILED',
+    'PLUGIN_STATE_READ_FAILED', 'PLUGIN_STATE_CORRUPT', 'PLUGIN_STATE_LIMIT_EXCEEDED', 'PLUGIN_STATE_INVALID_INPUT']);
+  const names = new Set(['Error', 'TypeError', 'ReferenceError', 'AssertionError', 'ProcessInspectionError', 'PluginStateStoreError']);
   const permissions = new Set(['Net', 'FileSystemRead', 'FileSystemWrite', 'WorkerThreads', 'ChildProcess',
-    'Addons', 'WASI', 'FFI', 'Inspector', 'OpenSSLStore']);
+    'Addon', 'WASI', 'FFI', 'Inspector', 'OpenSSLStore']);
   const result = [];
   for (let current = error; current && result.length < 3; current = current.cause) {
     const message = typeof current.message === 'string' ? current.message : '';
@@ -52,6 +89,8 @@ function failureFacts(error) {
     result.push({ name: names.has(current.name) ? current.name : 'other',
       code: codes.has(current.code) ? current.code : null,
       permission: permissions.has(current.permission) ? current.permission : null,
+      operation: ['load-sqlite', 'open', 'ensure-schema', 'register', 'entries', 'delete', 'probe'].includes(current.operation)
+        ? current.operation : null,
       nativeBrokerFrame: /(?:resource-(?:server|client|socket)|spawn-broker|PipeWrap|createBrokerResourceSocket)/u.test(stack),
       requestsNodeNetFlag: message.includes('--allow-net'),
       inspection: ['deadline', 'permission', 'unavailable'].includes(current.reason) ? current.reason : null,
@@ -62,6 +101,7 @@ function failureFacts(error) {
 
 let client;
 let hooks;
+let parentPermissionBoundary;
 let stage = 'package-and-environment';
 let pass = false;
 try {
@@ -169,7 +209,12 @@ try {
   assert.ok(!invocation.shell);
 
   stage = 'stock-native-start';
-  client = await CodexAppServerClient.start(options);
+  const observe = observeParentPermissionDenials(scratch);
+  try {
+    client = await CodexAppServerClient.start(options);
+  } finally {
+    parentPermissionBoundary = observe();
+  }
   stage = 'verify-native-membership';
   const nativePid = client.getTransportPid();
   assert.ok(Number.isSafeInteger(nativePid) && nativePid > 0 && nativePid !== process.pid);
@@ -220,10 +265,11 @@ try {
   await assert.rejects(fs.stat(`/proc/${nativePid}`), { code: 'ENOENT' });
   client = undefined;
   emit({ type: 'catalog-complete', pages: 2, version: '0.172.0', identityHomeReported,
-    promptInput: false, stockGracefulClose: true, nativeNamespaceIdentityVerified: true });
+    promptInput: false, stockGracefulClose: true, nativeNamespaceIdentityVerified: true, parentPermissionBoundary });
   pass = true;
 } catch (error) {
-  emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError', diagnostics: failureFacts(error) });
+  emit({ type: 'failed', stage, assertion: error?.name === 'AssertionError', diagnostics: failureFacts(error),
+    parentPermissionBoundary });
   process.exitCode = 1;
 } finally {
   try { await client?.closeAndWait({ forceKillDelayMs: 4000, exitTimeoutMs: 6000 }); }
