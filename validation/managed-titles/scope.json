@@ -1,0 +1,16 @@
+{
+  "base": "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0",
+  "candidate": "67386c09e4f642a2b2951ae8bd061146bfbd69ee",
+  "tree": "c873b5dec7d0127d553829db6c68ade4c8d6ded8",
+  "bundleSha256": "20bb88a175f2adcdc29e53362b769336f5fcbf186b64e2f50991cd7e92181961",
+  "files": {
+    "src/gateway/dashboard-session-title.test.ts": {
+      "blob": "ea9a0d29395b9a35e1f8eaa85738cd7da26809ae",
+      "sha256": "98d2b74754b6aee3cb178d16f0a1f0c8c13e2b2712f015930c1a363d5347f075"
+    },
+    "src/gateway/dashboard-session-title.ts": {
+      "blob": "d653ffe81f97f95e7665b3e9a17c9be7a1f49ad9",
+      "sha256": "e07708c59e8860b8529ef50e6933fd733d4ea5c331692d36eeac8ebbb94d4433"
+    }
+  }
+}
