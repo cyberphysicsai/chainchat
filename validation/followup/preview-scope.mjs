@@ -89,11 +89,11 @@ try {
     assert.equal(await link.evaluate(anchor => anchor.href), href);
   };
 
-  stage = 'preserve exact named destination while initial title and module are pending';
+  stage = 'preserve exact named destination before the preview module loads';
   const first = chatLink(cold);
   await first.waitFor();
   await assertDestination(first, cold.href);
-  assert.equal(await first.getAttribute('title'), 'Fixture fallback title');
+  assert.equal(await first.getAttribute('title'), null, 'GitHub link rendering already strips the authored title');
   assert.equal((await matchingPreviews(cold.href)).length, 0);
   await first.focus();
   await page.clock.runFor(450);
