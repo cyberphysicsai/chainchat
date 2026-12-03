@@ -1,8 +1,8 @@
-name: ChainChat Native 2673e058 Windows archive-pressure acceptance
+name: ChainChat Native 2673e058 automatic archive-pressure acceptance
 
 on:
   push:
-    branches: [codex-validation-native-l42-archive-pressure-2673e058]
+    branches: [codex-validation-native-l42-automatic-pressure-2673e058]
 
 permissions:
   actions: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   installed-archive-pressure:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l42-archive-pressure-2673e058'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l42-automatic-pressure-2673e058'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -50,7 +50,7 @@ jobs:
           set -euo pipefail
           python -B distribution/native-distribution/reconstruct.py openclaw
           python -B distribution/validation/verify-source.py openclaw
-      - name: Install in a disposable profile and verify stock sessions cleanup
+      - name: Verify automatic archive pressure after a normal installed writer commit
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -60,13 +60,13 @@ jobs:
           $cache = Join-Path $env:RUNNER_TEMP 'chainchat-2673e058-l42-archive-runtime-cache'
           $receipts = Join-Path $env:RUNNER_TEMP 'chainchat-2673e058-l42-archive-receipts'
           New-Item -ItemType Directory -Path $cache,$receipts | Out-Null
-          python -B distribution/validation/run-installed-archive-pressure.py openclaw candidate --cache-dir $cache 2>&1 |
+          python -B distribution/validation/automatic/run-installed-automatic-archive-pressure.py openclaw candidate --cache-dir $cache 2>&1 |
             Tee-Object -FilePath (Join-Path $receipts 'installed-archive-pressure.log')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chainchat-2673e058-windows-l42-archive-pressure-receipt
+          name: chainchat-2673e058-windows-l42-automatic-archive-pressure-receipt
           path: ${{ runner.temp }}/chainchat-2673e058-l42-archive-receipts
           if-no-files-found: warn
           retention-days: 7
