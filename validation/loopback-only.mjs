@@ -42,9 +42,21 @@ const ssrf = 'ssrf-BzkUH7oD.mjs';
 let pendingEndpointHash;
 let connectReported = false;
 
-function runtimeFrames(limit = 3) {
+function runtimeFrames(limit = 3, extended = false) {
   const found = [];
-  for (const frame of (new Error().stack ?? '').split('\n')) {
+  let stack;
+  const stackLimit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  if (extended && stackLimit?.writable && Number.isInteger(stackLimit.value) && stackLimit.value < 32) {
+    try {
+      Error.stackTraceLimit = 32;
+      stack = new Error().stack;
+    } finally {
+      Error.stackTraceLimit = stackLimit.value;
+    }
+  } else {
+    stack = new Error().stack;
+  }
+  for (const frame of (stack ?? '').split('\n')) {
     const entry = /(file:\/\/\/[^()\r\n]+):(\d{1,7}):(\d{1,7})\)?$/u.exec(frame);
     if (!entry) continue;
     let relative;
@@ -157,11 +169,50 @@ function isExpectedStartupRetry(endpointHash) {
 function isPinnedCatalogLookup(hostname, options, frames) {
   if (hostname !== catalogFeedHost || options === null || typeof options !== 'object' ||
       Object.keys(options).length !== 1 || options.all !== true) return false;
+  return isCatalogStack(frames);
+}
+
+function isCatalogStack(frames) {
   const pinnedLookup = frames.findIndex(frame => frame.name === ssrf && frame.line === 5);
   const dnsOwner = frames.findIndex(frame => frame.name === guardedFetch);
   const hostedCaller = frames.findIndex(frame =>
     frame.name === catalogFeed && frame.line === 3 && frame.column >= 8056 && frame.column <= 8094);
   return pinnedLookup >= 0 && dnsOwner > pinnedLookup && hostedCaller > dnsOwner;
+}
+
+const dnsOptionKeys = ['all', 'family', 'hints', 'order', 'verbatim'];
+const catalogOwners = new Map([
+  [ssrf, 'pinned-lookup'],
+  [guardedFetch, 'guarded-fetch'],
+  [catalogFeed, 'hosted-catalog'],
+]);
+
+function describeCatalogFrames(frames) {
+  return frames.filter(frame => catalogOwners.has(frame.name)).slice(0, 8).map(frame => ({
+    owner: catalogOwners.get(frame.name), line: frame.line, column: frame.column,
+  }));
+}
+
+function describeDeniedLookup(hostname, options, frames) {
+  const optionsKind = options === null ? 'null'
+    : typeof options === 'object' ? Array.isArray(options) ? 'array' : 'object'
+      : typeof options === 'number' ? 'numeric' : options === undefined ? 'omitted' : 'other';
+  const keys = optionsKind === 'object' ? Object.keys(options) : [];
+  const all = optionsKind === 'object' ? Object.getOwnPropertyDescriptor(options, 'all') : undefined;
+  const extended = runtimeFrames(32, true);
+  return {
+    targetClass: classifyAddress(hostname),
+    exactCatalogName: hostname === catalogFeedHost,
+    optionsKind,
+    optionKeys: dnsOptionKeys.filter(key => keys.includes(key)),
+    otherKeyCount: Math.min(9, keys.filter(key => !dnsOptionKeys.includes(key)).length),
+    ownAll: all === undefined ? 'absent'
+      : 'value' in all ? all.value === true ? 'true' : all.value === false ? 'false' : 'other' : 'accessor',
+    defaultOrderedCatalog: isCatalogStack(frames),
+    extendedOrderedCatalog: isCatalogStack(extended),
+    defaultOwners: describeCatalogFrames(frames),
+    extendedOwners: describeCatalogFrames(extended),
+  };
 }
 
 if (isGatewayRun && isMainThread) {
@@ -186,14 +237,20 @@ if (isGatewayRun && isMainThread) {
   let unexpectedLookupReported = false;
   dns.lookup = async function (hostname, options) {
     if (hostname === '127.0.0.1') return originalLookup.call(this, hostname, options);
-    if (isPinnedCatalogLookup(hostname, options, runtimeFrames(10))) {
+    const frames = runtimeFrames(10);
+    if (isPinnedCatalogLookup(hostname, options, frames)) {
       if (!catalogOfflineReported) {
         catalogOfflineReported = true;
         process.stderr.write('CHAINCHAT_FIXTURE_OFFICIAL_CATALOG_OFFLINE\n');
       }
     } else if (!unexpectedLookupReported) {
       unexpectedLookupReported = true;
-      process.stderr.write('CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED\n');
+      try {
+        const receipt = describeDeniedLookup(hostname, options, frames);
+        process.stderr.write('CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED ' + JSON.stringify(receipt) + '\n');
+      } catch {
+        process.stderr.write('CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED\n');
+      }
     }
     // Preserve the ordinary failed-lookup contract without sending a resolver query.
     throw Object.assign(new Error('No external DNS in the installed Fork fixture'), { code: 'ENOTFOUND' });

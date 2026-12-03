@@ -87,6 +87,43 @@ const denialKinds = {
     'github-api', 'github', 'npm-registry', 'clawhub-official-catalog', 'openclaw-catalog', 'openclaw-telemetry', 'unclassified'],
   servicePort: ['https-default', 'http-default', 'other'],
 };
+const allowedDnsOptionKeys = ['all', 'family', 'hints', 'order', 'verbatim'];
+const allowedCatalogOwners = ['pinned-lookup', 'guarded-fetch', 'hosted-catalog'];
+const boundedCoordinate = value => Number.isInteger(value) && value >= 1 && value <= 9_999_999;
+
+function collectDeniedLookup(line) {
+  const marker = 'CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED';
+  if (line !== marker && !line.startsWith(marker + ' ')) return false;
+  unexpectedDnsBlocked = true;
+  guardRejected = true;
+  const encoded = line.slice(marker.length + 1);
+  if (encoded.length === 0 || encoded.length > 1500) return true;
+  let receipt;
+  try { receipt = JSON.parse(encoded); } catch { return true; }
+  if (receipt == null || typeof receipt !== 'object') return true;
+  const enumField = (value, members) => members.includes(value) ? value : 'unknown';
+  const owners = input => Array.isArray(input) ? input.slice(0, 8).filter(frame =>
+    frame && allowedCatalogOwners.includes(frame.owner) &&
+    boundedCoordinate(frame.line) && boundedCoordinate(frame.column)).map(frame => ({
+    owner: frame.owner, line: frame.line, column: frame.column,
+  })) : [];
+  mark('fixture-dns-guard-denial', {
+    program: 'gateway-run',
+    targetClass: enumField(receipt.targetClass, denialKinds.targetClass),
+    exactCatalogName: receipt.exactCatalogName === true,
+    optionsKind: enumField(receipt.optionsKind, ['null', 'object', 'array', 'numeric', 'omitted', 'other']),
+    optionKeys: allowedDnsOptionKeys.filter(key => Array.isArray(receipt.optionKeys) && receipt.optionKeys.includes(key)),
+    otherKeyCount: Number.isInteger(receipt.otherKeyCount) && receipt.otherKeyCount >= 0 &&
+      receipt.otherKeyCount <= 9 ? receipt.otherKeyCount : null,
+    ownAll: enumField(receipt.ownAll, ['absent', 'true', 'false', 'other', 'accessor']),
+    defaultOrderedCatalog: receipt.defaultOrderedCatalog === true,
+    extendedOrderedCatalog: receipt.extendedOrderedCatalog === true,
+    defaultOwners: owners(receipt.defaultOwners),
+    extendedOwners: owners(receipt.extendedOwners),
+  });
+  return true;
+}
+
 function collectGuardDenial(line, stream = 'gateway-pipe') {
   if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_WAIT') brokerWaited = true;
   if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_CONNECTED') brokerConnected = true;
@@ -94,10 +131,7 @@ function collectGuardDenial(line, stream = 'gateway-pipe') {
     officialCatalogOffline = true;
     mark('official-catalog-stayed-offline', { knownSource: 'clawhub-official-catalog', resolverInvoked: false });
   }
-  if (line === 'CHAINCHAT_FIXTURE_UNEXPECTED_DNS_BLOCKED') {
-    unexpectedDnsBlocked = true;
-    guardRejected = true;
-  }
+  if (collectDeniedLookup(line)) return;
   if (line === 'CHAINCHAT_FIXTURE_OFFLINE_FEED_PIN_MISMATCH') {
     offlineFeedPinMismatch = true;
     guardRejected = true;
