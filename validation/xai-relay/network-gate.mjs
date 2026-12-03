@@ -1,6 +1,7 @@
 import "./loopback.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import callbackDns from "node:dns";
 import dns from "node:dns/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -19,6 +20,17 @@ const ownerHashes = {
   [fetchGuard]: "b905b290e513cfe84e7a7baefb4dd4bcf47c8105a030dbafa913e6ac920345a6",
   [ssrf]: "a73e4048c58852ff52eb79d327a125d410e3551c20fe66e6e5c4f52ab410a2dd",
 };
+const knownHosts = new Map([
+  ["clawhub.ai", "clawhub-catalog"],
+  ["catalog.openclaw.ai", "openclaw-catalog"],
+  ["telemetry.openclaw.ai", "openclaw-telemetry"],
+  ["api.github.com", "github-api"],
+  ["github.com", "github"],
+  ["registry.npmjs.org", "npm-registry"],
+  ["api.x.ai", "xai-api"],
+  ["api.openai.com", "openai-api"],
+  ["generativelanguage.googleapis.com", "google-api"],
+]);
 
 function matchesOfficialCatalogLookup(host, options, frames) {
   if (host !== "clawhub.ai" || options === null || typeof options !== "object" ||
@@ -28,6 +40,24 @@ function matchesOfficialCatalogLookup(host, options, frames) {
   const feed = frames.findIndex((frame) =>
     frame.name === catalog && frame.line === 3 && frame.column >= 8056 && frame.column <= 8094);
   return lookup >= 0 && fetch > lookup && feed > fetch;
+}
+
+function describeDeniedLookup(host, options, frames, promiseLookup) {
+  const optionsObject = options !== null && typeof options === "object";
+  return {
+    hostCategory: typeof host === "string" ? (knownHosts.get(host.toLowerCase()) ?? "unclassified") : "unclassified",
+    promiseLookup,
+    exactCatalogHost: host === "clawhub.ai",
+    allOptionTrue: optionsObject && options.all === true,
+    onlyOneOption: optionsObject && Object.keys(options).length === 1,
+    pinnedSsrfOwner: frames.some((frame) => frame.name === ssrf),
+    pinnedSsrfLine: frames.some((frame) => frame.name === ssrf && frame.line === 5),
+    pinnedFetchOwner: frames.some((frame) => frame.name === fetchGuard),
+    pinnedCatalogOwner: frames.some((frame) => frame.name === catalog),
+    pinnedCatalogSpan: frames.some((frame) =>
+      frame.name === catalog && frame.line === 3 && frame.column >= 8056 && frame.column <= 8094),
+    exactCatalogLookup: matchesOfficialCatalogLookup(host, options, frames),
+  };
 }
 
 if (isMainThread && process.argv.length === 4 &&
@@ -57,10 +87,32 @@ if (isMainThread && process.argv.length === 4 &&
   }
 
   let offlineReported = false;
+  let deniedLookupReports = 0;
+  function callGuardedLookup(lookup, receiver, args, frames, promiseLookup) {
+    try {
+      return Reflect.apply(lookup, receiver, args);
+    } catch (error) {
+      if (deniedLookupReports < 4) {
+        deniedLookupReports++;
+        try {
+          const category = describeDeniedLookup(args[0], args[1], frames, promiseLookup);
+          process.stderr.write("CC_XAI_LOOKUP_DIAGNOSTIC " + JSON.stringify(category) + "\n");
+        } catch {
+          // Diagnostics do not change the strict guard's original refusal.
+        }
+      }
+      throw error;
+    }
+  }
+  const guardedCallbackLookup = callbackDns.lookup;
+  callbackDns.lookup = function (...args) {
+    return callGuardedLookup(guardedCallbackLookup, this, args, ownerFrames(), false);
+  };
   const guardedLookup = dns.lookup;
   dns.lookup = async function (host, options) {
-    if (!matchesOfficialCatalogLookup(host, options, ownerFrames())) {
-      return Reflect.apply(guardedLookup, this, [host, options]);
+    const frames = ownerFrames();
+    if (!matchesOfficialCatalogLookup(host, options, frames)) {
+      return callGuardedLookup(guardedLookup, this, [host, options], frames, true);
     }
     if (!offlineReported) {
       offlineReported = true;

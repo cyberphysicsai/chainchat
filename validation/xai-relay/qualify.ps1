@@ -73,8 +73,8 @@ $python = Join-Path $current 'python/python.exe'
 $scenario = Join-Path $PSScriptRoot 'fixture.mjs'
 $loopback = Join-Path $commonFixture 'loopback.mjs'
 $networkGate = Join-Path $PSScriptRoot 'network-gate.mjs'
-$scenarioSha256 = 'e109ce1f58138f063d40e17568edde9243772652209ce235119d389a69af7aae'
-$networkGateSha256 = '516af5d2fc53cd555601989bce5ce67d1b3ee86be0994cfb2bd0e3d4e3cb2e27'
+$scenarioSha256 = '86f68b26aab931ca48c2554385d4c8fe910bc3b0986c96f755359a2f97c04b9a'
+$networkGateSha256 = 'fed59ed06d6daabb0a35da1e666c1153b1bf1cc304fdbfb05f6d21d1422f6c9b'
 Assert-FileDigest $scenario $scenarioSha256
 Assert-FileDigest $loopback $pins.guardSha256
 Assert-FileDigest $networkGate $networkGateSha256

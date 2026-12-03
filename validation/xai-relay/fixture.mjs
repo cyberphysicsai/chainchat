@@ -86,6 +86,16 @@ let rejectedGatewayBoundary = 0;
 let optionalCatalogOffline = 0;
 let catalogOwnerPinRefused = false;
 const gatewayBoundaryDenials = [];
+const deniedLookupDiagnostics = [];
+const lookupHostCategories = new Set([
+  "clawhub-catalog", "openclaw-catalog", "openclaw-telemetry", "github-api", "github",
+  "npm-registry", "xai-api", "openai-api", "google-api", "unclassified",
+]);
+const lookupFlags = [
+  "promiseLookup", "exactCatalogHost", "allOptionTrue", "onlyOneOption",
+  "pinnedSsrfOwner", "pinnedSsrfLine", "pinnedFetchOwner", "pinnedCatalogOwner",
+  "pinnedCatalogSpan", "exactCatalogLookup",
+];
 const gatewayDenialCategories = new Set([
   "denied-broker-listener", "denied-unowned-listener", "denied-broker-client",
   "denied-broker-registration", "denied-broker-unregistered", "denied-broker-worker-association",
@@ -116,6 +126,22 @@ function inspectGatewayBoundaryDenial(line) {
     });
   } catch {
     gatewayBoundaryDenials.push({ stage, category: "invalid" });
+  }
+}
+
+function inspectDeniedLookup(line) {
+  if (deniedLookupDiagnostics.length >= 4) return;
+  const match = /^CC_XAI_LOOKUP_DIAGNOSTIC (\{.*\})$/u.exec(line);
+  if (!match) return;
+  try {
+    const record = JSON.parse(match[1]);
+    deniedLookupDiagnostics.push({
+      stage,
+      hostCategory: lookupHostCategories.has(record.hostCategory) ? record.hostCategory : "unclassified",
+      ...Object.fromEntries(lookupFlags.map((name) => [name, record[name] === true])),
+    });
+  } catch {
+    deniedLookupDiagnostics.push({ stage, hostCategory: "invalid" });
   }
 }
 
@@ -307,6 +333,7 @@ try {
       for (const line of lines) {
         if (line === "CC_XAI_OFFICIAL_PLUGIN_CATALOG_OFFLINE") optionalCatalogOffline++;
         else if (line === "CC_XAI_CATALOG_OWNER_PIN_REFUSED") catalogOwnerPinRefused = true;
+        else if (line.startsWith("CC_XAI_LOOKUP_DIAGNOSTIC ")) inspectDeniedLookup(line);
         else inspectGatewayBoundaryDenial(line);
       }
     });
@@ -481,16 +508,19 @@ try {
   assert.equal(browserErrors.length, 0);
   assert.equal(blockedBrowserHttp, 0);
   assert.equal(unexpectedBrowserSockets, 0);
-  assert.equal(rejectedGatewayBoundary, 0);
-  assert.equal(optionalCatalogOffline, 1, "This isolated run must identify the formerly rejected catalog lookup");
   assert.equal(privateCredentialObservedInBrowser, false, "The browser must never receive the xAI bearer");
   console.log(JSON.stringify({
-    exactInstalledXaiVoiceRelay: true, releaseSource: manifest.source, backendOnlyRelaySelected: true,
+    exactInstalledXaiRelayFunctionallyVerified: true, releaseSource: manifest.source, backendOnlyRelaySelected: true,
     installed: manifest.version, openclaw: manifest.openclaw, exactUiModuleSha256: installedModuleHash,
     nativeBrowserPaired: true, browserTalkStarted: true, relayReady: true, microphoneFrames: outboundMic.length,
     providerPcmReceived: pcmOut.length, browserPlaybackScheduledMuted: true, browserTranscriptRendered: true,
     browserTalkStopped: true, microphoneTracksReleased: true, providerSocketClosed: true,
     modelRequests: httpRequests, pageErrors: browserErrors.length, providerCredentialAbsentFromBrowser: true,
+  }));
+  assert.equal(rejectedGatewayBoundary, 0);
+  assert.equal(optionalCatalogOffline, 1, "This isolated run must identify the formerly rejected catalog lookup");
+  console.log(JSON.stringify({
+    exactInstalledXaiVoiceRelay: true, releaseSource: manifest.source,
     withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets, rejectedGatewayBoundary, optionalCatalogOffline,
   }));
 } catch (error) {
@@ -501,7 +531,7 @@ try {
     browserEvents: [...new Set(events.map(({ type }) => type))],
     withheldBrowserProxyRequests, blockedBrowserHttp, unexpectedBrowserSockets,
     rejectedGatewayBoundary, gatewayBoundaryDenials, optionalCatalogOffline, catalogOwnerPinRefused,
-    privateCredentialObservedInBrowser,
+    deniedLookupDiagnostics, privateCredentialObservedInBrowser,
     talkCatalog: calls.filter(({ method, ok }) => method === "talk.catalog" && ok).map(({ reply }) => ({
       ready: reply?.realtime?.ready, activeProvider: reply?.realtime?.activeProvider,
       providers: reply?.realtime?.providers?.map(({ id, configured, transports }) => ({ id, configured, transports })),
