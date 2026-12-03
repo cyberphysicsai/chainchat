@@ -55,11 +55,35 @@ try {
       assert.equal(calls.filter(call => call.url === link.href).length, expectedInteractiveCounts[index]);
     }
   }
+  async function verifyScopedChipStates() {
+    const tracked = wire.warmLinks.filter(link => link.status);
+    assert.equal(tracked.length, 5);
+    for (const { href, status } of tracked) {
+      const chip = target({ href });
+      assert.equal(await chip.count(), 1);
+      assert.equal(await chip.getAttribute('aria-label'), `${status.repository}#${status.id}`);
+      const appearance = await chip.evaluate((element, colorVariable) => {
+        const style = getComputedStyle(element);
+        return {
+          state: element.getAttribute('aria-description'),
+          tone: element.getAttribute('data-link-reader-tone'),
+          color: style.getPropertyValue('--github-item-tone').trim(),
+          expectedColor: style.getPropertyValue(colorVariable).trim(),
+        };
+      }, status.colorVariable);
+      assert.equal(appearance.state, status.state);
+      assert.equal(appearance.tone, status.tone);
+      assert.ok(appearance.expectedColor);
+      assert.equal(appearance.color, appearance.expectedColor);
+    }
+  }
 
   stage = 'settle the eight-item visible warm budget without touching interactive URLs';
   await target(first).waitFor();
   assert.equal(await target(first).innerText(), first.label);
   await settleWarmBudget(1, [0, 0, 0]);
+  stage = 'render muted and colored chip states by exact repository and item';
+  await verifyScopedChipStates();
 
   stage = 'show the first activated result after a silent pending request';
   await target(first).focus();
@@ -108,6 +132,8 @@ try {
   await page.waitForFunction(() => window.openclawControlUi?.snapshot().gatewayPhase === 'connected');
   await dropFocus(target(disconnected));
   await settleWarmBudget(2, [1, 1, 1]);
+  stage = 'restore scoped chip colors after the reconnect';
+  await verifyScopedChipStates();
   const connection = await page.evaluate(() => {
     const provider = [...document.querySelectorAll('openclaw-link-reader-hovercard-provider')]
       .find(element => element.querySelector('a.markdown-github-link') && element.client?.connected);
@@ -174,7 +200,7 @@ try {
     connectionGenerationAdvanced: true, sameAgent: true,
     initialActivationSilent: true, priorSuccessEnabledLoading: true,
     abandonedActivationStayedClosed: true, retiredSocketCouldNotSettleNewActivation: true,
-    currentResultArrivedWithExactDestination: true, freshConnectionSilent,
+    currentResultArrivedWithExactDestination: true, freshConnectionSilent, scopedChipStates: true,
     laterLoaderAfterFreshSuccess: true, syntheticPublicPreviews: calls.length, realProviderCalls: 0, externalConnections: 0, browserErrors: 0 }));
   if (!freshConnectionSilent) process.exitCode = 1;
 } catch (error) {
