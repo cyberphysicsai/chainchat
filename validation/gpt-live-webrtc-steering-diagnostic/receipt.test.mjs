@@ -72,3 +72,25 @@ test("contains a throwing observer sink", () => {
     stop();
   }
 });
+
+test("records an authority checkpoint as a phase without exposing the underlying error", () => {
+  const observation = Object.freeze({});
+  const lines = [];
+  const stop = installSteeringReporter((line) => lines.push(line));
+  try {
+    diagnostic.publish({ observation, outcome: "deferred-preparation-started" });
+    diagnostic.publish({ observation, outcome: "retained-projection-empty" });
+    diagnostic.publish({ observation, outcome: "deferred-preparation-failed" });
+    diagnostic.publish({ observation, outcome: "control-error-without-acceptance" });
+    diagnostic.publish({ observation, outcome: "operator-assertion-failed: fixture-value" });
+  } finally {
+    stop();
+  }
+  assert.deepEqual(lines.map(parseSteeringReceipt), [
+    { attempt: 1, phase: "deferred-preparation-started" },
+    { attempt: 1, phase: "retained-projection-empty" },
+    { attempt: 1, phase: "deferred-preparation-failed" },
+    { attempt: 1, phase: "control-error-without-acceptance" },
+    { invalid: true },
+  ]);
+});

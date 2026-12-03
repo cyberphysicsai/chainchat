@@ -14,6 +14,20 @@ const phases = new Set([
   "transcript-entry",
   "transcript-no-entry",
   "transcript-failed",
+  "target-signal-aborted",
+  "target-not-current",
+  "target-current-check-threw",
+  "operator-assertion-failed",
+  "retained-owner-not-current",
+  "retained-registration-unavailable",
+  "retained-overlay-read-failed",
+  "retained-overlay-preparation-failed",
+  "retained-projection-threw",
+  "retained-projection-empty",
+  "retained-registration-changed",
+  "control-error-without-acceptance",
+  "control-error-after-refusal",
+  "control-error-after-acceptance",
 ]);
 
 const prefix = "CC_NATIVE_TALK_STEERING";

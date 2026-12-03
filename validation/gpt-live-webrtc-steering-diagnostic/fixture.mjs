@@ -51,8 +51,8 @@ const leaf = new X509Certificate(cert);
 assert.ok(ca.ca && !leaf.ca && ca.checkIssued(ca) && ca.verify(ca.publicKey));
 assert.equal(leaf.checkHost("api.openai.com", { subject: "never", wildcards: false }), "api.openai.com");
 assert.ok(leaf.checkIssued(ca) && leaf.verify(ca.publicKey));
-const source = "e73e8da283ad47853f36f24d0a83f43156b56fef";
-const sourceTree = "20a1d5a7211ae928fc46b63fc19ac5c8233b985e";
+const source = "be7bac238d50c4cdc5c9fae27f09335f4bc642ce";
+const sourceTree = "0e4545ff3db1902d29369de5612efe7e8f2476f5";
 const skillTree = "b74f5d5318e96e0b31efc678ef14753a0787d71b";
 const skillRevision = "7fb41d7087aacc23e390441458e680d63c27d15a";
 const artifact = JSON.parse(await fs.readFile(new URL("./candidate-runtime.json", import.meta.url), "utf8"));
@@ -65,9 +65,9 @@ const requiredFiles = [
   "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
   "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
   "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
-  "node_modules/openclaw/dist/attempt-BqSRBxsJ.mjs",
-  "node_modules/openclaw/dist/chainchat-desktop-policy-DHvQOGk2.mjs",
-  "node_modules/openclaw/dist/dashboard-session-title-YJo4O8lM.mjs",
+  "node_modules/openclaw/dist/attempt-D2RXngSF.mjs",
+  "node_modules/openclaw/dist/chainchat-desktop-policy-DMF6A85o.mjs",
+  "node_modules/openclaw/dist/dashboard-session-title-CSSdFU-P.mjs",
   "chainchat/skill/proof-of-interaction/timechain.py",
   ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
     .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
@@ -339,8 +339,8 @@ function collectStartupLine(line, gatewayStderr) {
         input.effective.length !== 3 || !input.effective.every((value) => typeof value === "boolean") ||
         !scopes.every((scope) => statuses.includes(input.reports?.[scope]?.status))) return;
     const callers = [
-      "attempt-BqSRBxsJ", "runtime-plugins-CXddybk-", "runtime-plugins-qiBG_4-N",
-      "prepared-model-runtime.facts-CKb3fR0j", "prepared-model-runtime.facts-DjrMuyS0", "agent-session-loop",
+      "attempt-D2RXngSF", "runtime-plugins-DXMx1jYM", "runtime-plugins-rR1iCc5Y",
+      "prepared-model-runtime.facts-CTzv3g_X", "prepared-model-runtime.facts-CrkcwUlR", "agent-session-loop",
       "agent-harness", "openai-completions", "undici",
     ];
     const record = { role: input.role, effective: input.effective,

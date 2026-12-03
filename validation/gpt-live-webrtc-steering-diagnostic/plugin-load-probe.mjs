@@ -25,10 +25,10 @@ const python = path.join(release, "python", "python.exe");
 assert.equal(process.env.CHAINCHAT_PLUGIN_DIR, plugin);
 assert.equal(process.env.CHAINCHAT_PYTHON, python);
 const expected = {
-  "release-manifest.json": "52b79c43915cd1912b07ccf46aa79a3e22be5ca8571ced7b7a93d382b6c3147b",
+  "release-manifest.json": "6775786b9fa466c9bea148586b3df5fecb13e41f77e3c19d07074d12579c88f3",
   "chainchat/index.js": "a52b481c13f3e213de7de8f0267c6fa2179711f994a83cfd0dc9089a543806a8",
-  "node_modules/openclaw/dist/loader-runtime-load-DGAJY3et.mjs": "7c4d521fca746a974d1124b0c2d0a398b9b6a98064362098a497674f4c107e5e",
-  "node_modules/openclaw/dist/loader-runtime-load-DcJ3LYfJ.mjs": "cb2c62f2e673fa5f0e04a8beecaeb44ee56cdeeade67844803db1234a51b7d5c",
+  "node_modules/openclaw/dist/loader-runtime-load-Cq-cfpqN.mjs": "4171faad405d3c2588f8d4668260673c30a91f93a98c1f2f6aa32813cae46c1b",
+  "node_modules/openclaw/dist/loader-runtime-load-BNcN6z04.mjs": "7b34df0bb40e19973171a5b9cb1f6b6d6f4060dfe6a44c2548c3a9e7e79b8a34",
 };
 for (const [member, digest] of Object.entries(expected)) {
   assert.match(digest, /^[a-f0-9]{64}$/u, "Installed loader probe requires exact Windows package pins");
@@ -62,8 +62,8 @@ const causes = [
 ];
 const sites = [
   ["chainchat-entry", "/chainchat/index.js"],
-  ["loader-implementation", "/loader-runtime-load-dcj3lyfj.mjs"],
-  ["loader-wrapper", "/loader-runtime-load-dgajy3et.mjs"],
+  ["loader-implementation", "/loader-runtime-load-bncn6z04.mjs"],
+  ["loader-wrapper", "/loader-runtime-load-cq-cfpqn.mjs"],
   ["sdk", "/dist/plugin-sdk/"],
   ["native-fs", "/@openclaw/fs-safe/"],
   ["jiti", "/jiti/"],
@@ -118,7 +118,7 @@ const facts = { trace: [], record: "absent", diagnosticCodes: [], methodOwned: f
 const noop = () => {};
 let calls = 0;
 try {
-  const { loadOpenClawPluginsAsync } = await import(pathToFileURL(path.join(host, "dist", "loader-runtime-load-DGAJY3et.mjs")).href);
+  const { loadOpenClawPluginsAsync } = await import(pathToFileURL(path.join(host, "dist", "loader-runtime-load-Cq-cfpqN.mjs")).href);
   const registry = await loadOpenClawPluginsAsync({
     config, activationSourceConfig: config, env: process.env, workspaceDir: workspace,
     activate: false, runtimeSideEffects: true, cache: false, preferBuiltPluginArtifacts: true,

@@ -1,6 +1,6 @@
 # Installed GPT-Live WebRTC steering diagnostic
 
-This hosted Windows fixture qualifies the diagnostic source at `e73e8da283ad47853f36f24d0a83f43156b56fef` from a no-launch ChainChat Setup. An authenticated connection invokes the native browser-owned Talk RPC. Two actual Chromium WebRTC peers send synthetic audio over literal loopback ICE pairs. The browser caller uses the Gateway's returned native offer route directly.
+This hosted Windows fixture qualifies the diagnostic source at `be7bac238d50c4cdc5c9fae27f09335f4bc642ce` from a no-launch ChainChat Setup. An authenticated connection invokes the native browser-owned Talk RPC. Two actual Chromium WebRTC peers send synthetic audio over literal loopback ICE pairs. The browser caller uses the Gateway's returned native offer route directly.
 
 The only substituted provider operations are the OpenAI Platform session creation, sideband attach and matching optional hangup. The fixture's Gateway process redirects that exact TLS authority to its owned listener without a DNS operation. Node verifies the original hostname against the synthetic issuer through child-scoped CA config. The TLS peer refuses other methods, paths, synthetic credentials or call IDs, and the browser proxy never forwards requests. The cert generation stage removes its fixture CA private key before the runtime stage.
 
@@ -10,6 +10,6 @@ The reporter subscribes in the pinned Gateway main preload only. The receiving p
 
 ## Package admission
 
-The compiled member names and loader hashes were verified against the bundled fork archive from build artifact `15773799081`. Its broker worker, resource client, lifecycle attachment module and worker carrier match the earlier packaged guard byte for byte. The standalone loader probe also pins the Windows release manifest and ChainChat entry.
+The compiled member names and loader hashes were verified against the bundled fork archive from build artifact `15775634242`. Its broker worker, resource client, lifecycle attachment module and worker carrier match the earlier packaged guard byte for byte. The standalone loader probe also pins the Windows release manifest and ChainChat entry.
 
-The workflow admits only Windows Setup artifact `15774591080` from qualification run `47202694087`. `verified-runtime.json` pins installed members. `verified-package.json` ties that receipt to the Windows build and compares its embedded runtime to the separate verified fork archive. The fixture checks the installed diagnostic producer before starting the Gateway. The browser toolchain remains `61e1e2f`.
+The authority checkpoint workflow admits Windows Setup artifact `15775954134` from qualification run `47209365753`. `verified-runtime.json` pins its installed members. `verified-package.json` ties that receipt to the Windows build and compares its embedded runtime to the separate verified fork archive. The fixture checks the installed diagnostic producer before starting the Gateway. The browser toolchain remains `61e1e2f`.

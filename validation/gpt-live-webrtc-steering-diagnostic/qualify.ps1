@@ -14,11 +14,11 @@ $pins = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'candidate-pins.json')
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64' -or
     $env:GITHUB_REPOSITORY -ne $pins.repository -or $env:GITHUB_RUN_ID -notmatch '^\d+$' -or
-    $env:GITHUB_REF -ne 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-steering-diagnostic-e73e8da') {
+    $env:GITHUB_REF -ne 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-steering-authority-be7bac2') {
     throw 'L31 qualification requires the intended disposable GitHub-hosted Windows runner.'
 }
 if ([string]$pins.workflowRun -notmatch '^[1-9][0-9]+$') {
-    throw 'An independently verified e73e8da Windows build must be pinned before qualification.'
+    throw 'An independently verified be7bac2 Windows build must be pinned before qualification.'
 }
 
 function Get-PlainPath([string]$Name) {
@@ -150,7 +150,7 @@ try {
     $certJob = Join-Path $report 'certificate-job.jsonl'
     $cleanupAllowed = $false
     $arguments = @(
-        '--stage', 'windows-e73e8da-gpt-live-owned-ca', '--cwd', $tls, '--env-file', $certEnvPath,
+        '--stage', 'windows-be7bac2-gpt-live-owned-ca', '--cwd', $tls, '--env-file', $certEnvPath,
         '--log', $certLog, '--start-mib', '3328', '--floor-mib', '2304', '--job-cap-mib', '384',
         '--baseline-seconds', '5', '--timeout-seconds', '100', '--',
         $python, '-I', '-B', (Join-Path $code 'make-certificate.py')
@@ -170,7 +170,7 @@ try {
     $job = Join-Path $report 'job.jsonl'
     $cleanupAllowed = $false
     $arguments = @(
-        '--stage', 'windows-e73e8da-installed-gpt-live-steering-observation', '--cwd', $scratch, '--env-file', $envFile,
+        '--stage', 'windows-be7bac2-installed-gpt-live-steering-observation', '--cwd', $scratch, '--env-file', $envFile,
         '--log', $log, '--start-mib', '6400', '--floor-mib', '2304', '--job-cap-mib', '3584',
         '--baseline-seconds', '8', '--timeout-seconds', '290', '--',
         $node, $fixture, $current, $scratch, 'active', $PlaywrightEntry, $Chrome, $pins.chromeSha256

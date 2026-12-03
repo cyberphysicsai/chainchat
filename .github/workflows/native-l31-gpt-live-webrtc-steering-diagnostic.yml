@@ -1,8 +1,8 @@
-name: ChainChat Windows e73e8da GPT-Live WebRTC steering observation
+name: ChainChat Windows be7bac2 GPT-Live WebRTC steering observation
 
 on:
   push:
-    branches: [codex-validation-native-l31-gpt-live-webrtc-steering-diagnostic-e73e8da]
+    branches: [codex-validation-native-l31-gpt-live-webrtc-steering-authority-be7bac2]
 
 permissions:
   actions: read
@@ -10,20 +10,20 @@ permissions:
 
 jobs:
   installed-gpt-live-webrtc-steering-diagnostic:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-steering-diagnostic-e73e8da'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-webrtc-steering-authority-be7bac2'
     runs-on: windows-2025
     timeout-minutes: 45
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      CC_L31_RUNTIME_RECEIPT_SHA256: '6347ad32033b6be6196f2642f779eb5b2c2c89cca8dfeabe1a27933d046984e6'
-      CC_L31_PACKAGE_RECEIPT_SHA256: '705bd9038fac1597bf5f4bd757130eca5a190f157900335423f3abdf3b9d4fb1'
-      CC_L31_FIXTURE_MANIFEST_SHA256: '1229a829ce5dd2962cb5dba3be53c1cf89c34e1c768b73d9a3a945fc94642f43'
-      CC_L31_SOURCE_RUN: '47202694087'
-      CC_L31_ARTIFACT_ID: '15774591080'
-      CC_L31_ARTIFACT_NAME: 'chainchat-talk-steering-observation-windows-qualification-installer'
-      CC_L31_ARTIFACT_SHA256: '60ba5ffe710b3b20e0e8bcd6415eedb3f39cb297401d5ae023cb478315dd7101'
-      CC_L31_BUILD_HEAD: '7d53d01af3edd92c091897dc79ef48c3e6bed2d9'
-      CC_L31_WRAPPER_SHA256: '825966c5a28ded2acb9480e0a5f26a4861d9962828e62ce0c18a71a17f9ca622'
+      CC_L31_RUNTIME_RECEIPT_SHA256: '9b226ff3617da3d8c93ad6b430423dbfaf7dc6d0f9aa775f20e3a4eeb832b7da'
+      CC_L31_PACKAGE_RECEIPT_SHA256: '707d07d9d48126a7964696bec3e64b5114e24cf0035892718b6736a72eca9b05'
+      CC_L31_FIXTURE_MANIFEST_SHA256: 'fff8f69131d8bfed59ddfd32440b0404203d56a18b843cf133c88a48f8971543'
+      CC_L31_SOURCE_RUN: '47209365753'
+      CC_L31_ARTIFACT_ID: '15775954134'
+      CC_L31_ARTIFACT_NAME: 'chainchat-talk-steering-authority-windows-qualification-installer'
+      CC_L31_ARTIFACT_SHA256: '7b3d163c875b898db5b3b687713670705e423dbdd4bd15362845408bf98d17a9'
+      CC_L31_BUILD_HEAD: '39f1fc6a5b0333637bd5c947c2b08fa94483ba3e'
+      CC_L31_WRAPPER_SHA256: '36ec1347b2e1b045ad30572b0812be5726363996122bec92a1f7eda8dae14baf'
     steps:
       - name: Isolate the pinned browser cache
         shell: pwsh
@@ -63,7 +63,7 @@ jobs:
               $env:CC_L31_RUNTIME_RECEIPT_SHA256 -notmatch '^[a-f0-9]{64}$' -or
               $env:CC_L31_PACKAGE_RECEIPT_SHA256 -notmatch '^[a-f0-9]{64}$' -or
               $env:CC_L31_FIXTURE_MANIFEST_SHA256 -notmatch '^[a-f0-9]{64}$') {
-            throw 'The diagnostic is awaiting the independently verified e73e8da Windows package.'
+            throw 'The diagnostic is awaiting the independently verified be7bac2 Windows package.'
           }
           $folder = 'validation/gpt-live-webrtc-steering-diagnostic'
           function Assert-PinnedLf([string]$Relative, [string]$Digest) {
@@ -114,7 +114,7 @@ jobs:
           $package = Get-Content -LiteralPath $packagePinPath -Raw | ConvertFrom-Json -AsHashtable
           $installer = $package.artifacts[$env:CC_L31_ARTIFACT_NAME]
           if ($package.buildHead -cne $env:CC_L31_BUILD_HEAD -or
-              $package.branch -cne 'codex-validation-native-talk-steering-observation' -or
+              $package.branch -cne 'codex-validation-native-talk-steering-authority-package' -or
               $package.workflowRun -ne [long]$env:CC_L31_SOURCE_RUN -or
               $package.source -cne $candidate.source -or $package.tree -cne $candidate.tree -or
               $package.skillTree -cne $candidate.skillTree -or
@@ -125,7 +125,7 @@ jobs:
               $installer.digest -cne ('sha256:' + $env:CC_L31_ARTIFACT_SHA256)) {
             throw 'The independent package receipt refers to another Windows build.'
           }
-          if ($candidate.source -cne 'e73e8da283ad47853f36f24d0a83f43156b56fef' -or
+          if ($candidate.source -cne 'be7bac238d50c4cdc5c9fae27f09335f4bc642ce' -or
               $candidate.workflowRun -ne [long]$env:CC_L31_SOURCE_RUN -or $candidate.artifactId -ne [long]$env:CC_L31_ARTIFACT_ID -or
               $candidate.artifactZipSha256 -cne $env:CC_L31_ARTIFACT_SHA256) {
             throw 'The fixed Windows candidate has not been independently attested.'
@@ -135,7 +135,7 @@ jobs:
           if ($metadata.name -cne $env:CC_L31_ARTIFACT_NAME -or
               $metadata.size_in_bytes -ne $installer.size_in_bytes -or
               $metadata.digest -cne ('sha256:' + $env:CC_L31_ARTIFACT_SHA256) -or $metadata.expired -ne $false -or
-              $metadata.workflow_run.head_branch -cne 'codex-validation-native-talk-steering-observation' -or
+              $metadata.workflow_run.head_branch -cne 'codex-validation-native-talk-steering-authority-package' -or
               $metadata.workflow_run.id -ne [long]$env:CC_L31_SOURCE_RUN -or
               $metadata.workflow_run.head_sha -cne $env:CC_L31_BUILD_HEAD) {
             throw 'The Windows build does not match the reviewed installer artifact.'
@@ -208,7 +208,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.browser.outputs.webrtc_receipts != '' }}
         with:
-          name: chainchat-e73e8da-windows-gpt-live-steering-observation-receipts
+          name: chainchat-be7bac2-windows-gpt-live-steering-authority-receipts
           path: ${{ steps.browser.outputs.webrtc_receipts }}
           if-no-files-found: error
           retention-days: 7

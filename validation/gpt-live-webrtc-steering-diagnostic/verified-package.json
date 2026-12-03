@@ -1,46 +1,46 @@
 {
   "artifacts": {
-    "chainchat-talk-steering-observation-fork-runtime": {
-      "digest": "sha256:6860678b8d5380938aa4c89f5f2d6e3e2b3c498e5a99bcb8bed8fa53f862e151",
-      "expires_at": "2026-12-05T21:12:56Z",
-      "id": 15773799081,
-      "name": "chainchat-talk-steering-observation-fork-runtime",
-      "size_in_bytes": 222669044
+    "chainchat-talk-steering-authority-fork-runtime": {
+      "digest": "sha256:1500189fc10bdaafa6bdf0099b694496c02c62c48fb6cd76e9846009c7d21d41",
+      "expires_at": "2026-12-05T21:50:01Z",
+      "id": 15775634242,
+      "name": "chainchat-talk-steering-authority-fork-runtime",
+      "size_in_bytes": 222669380
     },
-    "chainchat-talk-steering-observation-windows-qualification-installer": {
-      "digest": "sha256:60ba5ffe710b3b20e0e8bcd6415eedb3f39cb297401d5ae023cb478315dd7101",
-      "expires_at": "2026-12-05T21:22:40Z",
-      "id": 15774591080,
-      "name": "chainchat-talk-steering-observation-windows-qualification-installer",
-      "size_in_bytes": 147587493
+    "chainchat-talk-steering-authority-windows-qualification-installer": {
+      "digest": "sha256:7b3d163c875b898db5b3b687713670705e423dbdd4bd15362845408bf98d17a9",
+      "expires_at": "2026-12-05T21:54:06Z",
+      "id": 15775954134,
+      "name": "chainchat-talk-steering-authority-windows-qualification-installer",
+      "size_in_bytes": 138875040
     }
   },
-  "branch": "codex-validation-native-talk-steering-observation",
-  "buildHead": "7d53d01af3edd92c091897dc79ef48c3e6bed2d9",
+  "branch": "codex-validation-native-talk-steering-authority-package",
+  "buildHead": "39f1fc6a5b0333637bd5c947c2b08fa94483ba3e",
   "canonicalPnpmLockSha256": "2238edfe2d35a6488c7ba7d858be64acd33a24014d68e89dc97ee365f8bcbed3",
-  "embeddedForkSha256": "38205d40b3e9de453e8f4a79da59d0881ee379b8b643f42f02ce08f71ca3a8e9",
+  "embeddedForkSha256": "73802848de731993963b2d5f18e5a2ca88abdc92720bec1f11b05219947d923f",
   "embeddedPortableBinaryHashesEstablishedByUnchangedLock": true,
-  "guardInventorySha256": "734eec7c74214c0d7b3c6d282b213bdc5d66f2528d3f7e5fd0f10e0df7729b98",
+  "guardInventorySha256": "d8b9871ce539831e3091eb7a016777f4e40f7dd35520976e05ebaded05d845ce",
   "installerLockEntries": 600,
-  "installerLockSha256": "815f46336d2bde7045792921dc38b7cea8c87017f561166a6bc7ea23c56e4b89",
-  "installerSha256": "6efa4bba0a2cb617c6ac0432946f4c2296e0d396b1b6cc5c3b4499c4cbf81773",
+  "installerLockSha256": "5da2b3c1ab5a0f98910f5e59a165f214a470977f3bfecc43fcd784b29b211049",
+  "installerSha256": "96861076e3d0d88169879716fe8ad0da5af98e2b85915233b05eb676c6bac60c",
   "jobs": {
-    "Build the disposable observation-only Windows x64 installer": 144603932216,
-    "Build the pinned observation-only fork archive": 144598369763
+    "Build the disposable authority diagnostic Windows x64 installer": 144627661320,
+    "Build the pinned authority diagnostic fork archive": 144622304245
   },
   "officialOpenClawSha256": "2fae5b891a0bafa93fcd9b293d1ea09eaf282b099a44c2cfdbf0587ac169ce84",
-  "originalForkSha256": "584317808626f2d76e322d0915c399e2bfb2d12b2f2af52b5e1147c17cf7c48f",
-  "publisherManifestSha256": "348a374315214f720d183b74acd7596e03ed34803486bc9089f9f8d9be5ab4ce",
-  "releaseManifestSha256": "52b79c43915cd1912b07ccf46aa79a3e22be5ca8571ced7b7a93d382b6c3147b",
+  "originalForkSha256": "ae4569e641f4794c8462a8d23471473d78b854938ee67c344345cbf67a579bb6",
+  "publisherManifestSha256": "95f11707173c9bd8f4bd58c0bc8e9a6a026b89b61d447c98dde8774824f306dc",
+  "releaseManifestSha256": "6775786b9fa466c9bea148586b3df5fecb13e41f77e3c19d07074d12579c88f3",
   "runtimeLockSha256": "e48bf8f359f7ed91f6d0f0eca2cb9060b2faaff850ce5407ce117c3aa6b8349e",
-  "runtimePinsSha256": "6347ad32033b6be6196f2642f779eb5b2c2c89cca8dfeabe1a27933d046984e6",
-  "setupPayloadSha256": "377227e8c3e9330d71a68b28a2690001c3b2116577a3018d789369ff8b016506",
+  "runtimePinsSha256": "9b226ff3617da3d8c93ad6b430423dbfaf7dc6d0f9aa775f20e3a4eeb832b7da",
+  "setupPayloadSha256": "e85d60df5730e1ef984fa8e5b61aa260a775ab25ed9ffa37ddbc3c9a64139e2e",
   "skillCommit": "7fb41d7087aacc23e390441458e680d63c27d15a",
   "skillFiles": 69,
   "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
-  "source": "e73e8da283ad47853f36f24d0a83f43156b56fef",
-  "tree": "20a1d5a7211ae928fc46b63fc19ac5c8233b985e",
+  "source": "be7bac238d50c4cdc5c9fae27f09335f4bc642ce",
+  "tree": "0e4545ff3db1902d29369de5612efe7e8f2476f5",
   "unchangedBundledDependencyFiles": 723,
   "unchangedForkFiles": 20780,
-  "workflowRun": 47202694087
+  "workflowRun": 47209365753
 }

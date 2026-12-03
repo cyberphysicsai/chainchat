@@ -54,13 +54,13 @@ const role = gatewayMain ? "gateway-main" : isMainThread ? "node-main" : "node-w
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
 const watchedRuntimeModules = new Map([
-  ["attempt-BqSRBxsJ.mjs", "embedded-attempt"],
-  ["chainchat-desktop-policy-DHvQOGk2.mjs", "desktop-policy"],
-  ["builtin-openclaw-BmYAvJ1l.mjs", "builtin-harness"],
-  ["builtin-openclaw-qjyYX8I5.mjs", "builtin-harness"],
-  ["embedded-agent-BHFKm6tH.mjs", "embedded-agent"],
-  ["embedded-agent-mi3cV3qV.mjs", "embedded-agent"],
-  ["selection-DbPPqAdX.mjs", "harness-selection"],
+  ["attempt-D2RXngSF.mjs", "embedded-attempt"],
+  ["chainchat-desktop-policy-DMF6A85o.mjs", "desktop-policy"],
+  ["builtin-openclaw-BbhJSDRl.mjs", "builtin-harness"],
+  ["builtin-openclaw-DrApgssz.mjs", "builtin-harness"],
+  ["embedded-agent-BkBC0rTX.mjs", "embedded-agent"],
+  ["embedded-agent-Bx5IpuEe.mjs", "embedded-agent"],
+  ["selection-DEcpeJ_i.mjs", "harness-selection"],
   ["selection-Cf5OW3kV.mjs", "harness-selection"],
 ]);
 const loadedRuntimeModules = new Set();
@@ -117,8 +117,8 @@ if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
     };
     const stack = (new Error().stack ?? "").replaceAll("\\", "/");
     const callers = [
-      "attempt-BqSRBxsJ", "runtime-plugins-CXddybk-", "runtime-plugins-qiBG_4-N",
-      "prepared-model-runtime.facts-CKb3fR0j", "prepared-model-runtime.facts-DjrMuyS0", "agent-session-loop",
+      "attempt-D2RXngSF", "runtime-plugins-DXMx1jYM", "runtime-plugins-rR1iCc5Y",
+      "prepared-model-runtime.facts-CTzv3g_X", "prepared-model-runtime.facts-CrkcwUlR", "agent-session-loop",
       "agent-harness", "openai-completions", "undici",
     ].filter((kind) => stack.includes(kind));
     process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective, desktopEnv, callers }) + "\n");
