@@ -387,9 +387,11 @@ const peer = createServer(async (request, response) => {
     const normalize = (value) => value.replaceAll("\\", "/").replace(/\/{2,}/gu, "/");
     const canonicalSkillPath = /proof-of-interaction[\\/]+SKILL\.md/iu.test(system);
     const ownAgentChain = normalize(system).includes(normalize(ownChain));
+    const chainFilePresent = await fs.stat(path.join(ownChain, "chain", "rings.jsonl"))
+      .then((entry) => entry.isFile() && entry.size > 0, () => false);
     console.log(JSON.stringify({ talkPoiProviderBoundary: job, selectedModel: true,
       taggedContext: markers === 1, unexpectedMarkerMultiplicity: markers > 1,
-      canonicalSkillPath, ownAgentChain }));
+      canonicalSkillPath, ownAgentChain, chainFilePresent }));
     assert.notEqual(job, "unclassified", "The observed provider call was not a known Talk or ordinary text request");
     assert.equal(markers, 1, "The classified model call must carry one native PoI context");
     assert.ok(canonicalSkillPath && ownAgentChain, "The loaded PoI context must refer to its own disposable agent");
@@ -766,8 +768,9 @@ try {
   }));
 
   progress("ordinary-poi-text-control");
+  // Match the installed Chat smoke's normal durable session inside this disposable run root.
   const control = await owner("sessions.create", {
-    agentId: controlAgentId, incognito: true, model: providerRef(selectedModel),
+    agentId: controlAgentId, model: providerRef(selectedModel),
   });
   assert.ok(control.key.startsWith("agent:" + controlAgentId + ":") && control.sessionId);
   const controlRun = await owner("chat.send", {
@@ -784,7 +787,7 @@ try {
   assert.equal(captured.relayConnections, 0, "No voice socket before the ordinary text control");
   console.log(JSON.stringify({ talkPoiOrdinaryControl: { ...poiFacts } }));
 
-  const session = await owner("sessions.create", { agentId, incognito: true, model: providerRef(selectedModel) });
+  const session = await owner("sessions.create", { agentId, model: providerRef(selectedModel) });
   assert.ok(session.key.startsWith("agent:" + agentId + ":") && session.runStarted !== true);
 
   progress("gateway-relay-ready");
