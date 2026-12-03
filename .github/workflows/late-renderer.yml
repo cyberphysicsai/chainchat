@@ -54,7 +54,7 @@ jobs:
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify canonical production renderer and three browser features
+      - name: Verify the canonical renderer through the isolated browser fixtures
         run: |
           set -euo pipefail
           node distribution/validation/late-renderer/qualify.mjs openclaw "$CANDIDATE_COMMIT" \
