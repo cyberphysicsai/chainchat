@@ -9,8 +9,9 @@ from stage_diagnostics import MAX_DIAGNOSTIC_BYTES, StageQualificationError
 STAGES = frozenset({
     "driver-input", "installed-manifests", "predecessor-owner", "predecessor-asset", "dashboard-handoff",
     "browser-launch", "browser-guard", "dashboard-navigation", "dashboard-connection", "updates-navigation",
-    "updates-connection", "update-check", "activation-offer", "cancel-apply", "confirm-apply", "successor-owner",
-    "operation-reconnect", "ready-display", "durable-status", "successor-readiness", "transport-postconditions",
+    "updates-connection", "predecessor-identity", "update-check", "activation-offer", "cancel-apply", "confirm-apply",
+    "successor-owner", "operation-reconnect", "successor-identity", "ready-display", "durable-status",
+    "successor-readiness", "transport-postconditions",
 })
 CATEGORIES = frozenset({"timeout", "assertion", "invalid-json", "missing-input", "child-exit", "unclassified"})
 SIGNALS = (

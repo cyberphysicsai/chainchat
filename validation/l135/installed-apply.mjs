@@ -13,6 +13,8 @@ const successor = "2.0.4";
 const skill = "7fb41d7087aacc23e390441458e680d63c27d15a";
 const settingsAsset = "control-ui/assets/updates-page-iVAcH_ZM.js";
 const settingsDigest = "2fc5cc49c8c94916c40ed52238a8ab98b110b000f895a2c6346c89e0c3e6c16d";
+const handoffModule = "node_modules/openclaw/dist/control-ui-handoff-BhhE2JMV.mjs";
+const handoffDigest = "89d8971f5b8abd792f47549e95a656f338008135f1eeeed563a93b480961f24a";
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const readJson = async (name) => JSON.parse(await fs.readFile(name, "utf8"));
 const fileHash = async (name) => hash(await fs.readFile(name));
@@ -105,6 +107,13 @@ try {
   const configPath = path.join(state, "openclaw.json");
   const stagedPath = path.join(root, "staged-updates", previous + "-to-" + successor + ".json");
   const selected = async () => (await fs.readFile(current, "utf8")).trim();
+  assert.equal(await fs.realpath(process.execPath), path.join(release(previous), "node/node.exe"));
+  assert.equal(await fs.realpath(state), state);
+  assert.equal(await fs.realpath(configPath), configPath);
+  assert.equal(process.env.OPENCLAW_STATE_DIR, state);
+  assert.equal(process.env.OPENCLAW_CONFIG_PATH, configPath);
+  assert.equal(process.env.OPENCLAW_PROFILE, "chainchat-native");
+  assert.equal(process.env.CHAINCHAT_RELEASE, previous);
 
   async function launcher(version, command) {
     const folder = release(version);
@@ -142,8 +151,11 @@ try {
   assert.deepEqual(oldManifest.forkRuntime, successorManifest.forkRuntime);
   const config = await readJson(configPath);
   assert.equal(config.gateway.bind, "loopback");
+  assert.equal(config.gateway.auth.mode, "token");
+  assert.ok(!config.gateway.controlUi?.basePath && !config.gateway.tls?.enabled);
   assert.ok(Number.isInteger(config.gateway.port) && config.gateway.port > 1024 && config.gateway.port < 65536);
   const origin = "http://127.0.0.1:" + config.gateway.port;
+  const wsOrigin = "ws://127.0.0.1:" + config.gateway.port;
   const configHash = await fileHash(configPath);
   const checkedUi = async () => {
     const res = await fetch(origin + "/" + settingsAsset.replace(/^control-ui\//u, ""), {
@@ -162,8 +174,24 @@ try {
   begin("predecessor-asset");
   await checkedUi();
   begin("dashboard-handoff");
-  const handoff = await launcher(previous, ["dashboard", "--json"]);
-  assert.equal(new URL(handoff.browserUrl).origin, origin);
+  const installedHandoff = path.join(release(previous), handoffModule);
+  assert.equal(await fs.realpath(installedHandoff), installedHandoff);
+  assert.equal(await fileHash(installedHandoff), handoffDigest);
+  // This is the exact issuer called by dashboard. The supervisor receipt and served asset
+  // already verified readiness, so there is no need to inspect Windows background services.
+  const { n: issueControlUiBrowserHandoff } = await import(pathToFileURL(installedHandoff).href);
+  assert.equal(typeof issueControlUiBrowserHandoff, "function");
+  const handoff = await withDeadline(issueControlUiBrowserHandoff({ httpUrl: `${origin}/`, wsUrl: wsOrigin }), 25_000);
+  const browserUrl = new URL(handoff.browserUrl);
+  const fragment = new URLSearchParams(browserUrl.hash.slice(1));
+  assert.equal(browserUrl.origin, origin);
+  assert.equal(browserUrl.pathname, "/");
+  assert.ok(!browserUrl.username && !browserUrl.password && !browserUrl.search);
+  assert.ok(fragment.size === 3 && Boolean(fragment.get("bootstrapToken")));
+  assert.equal(fragment.get("bootstrapProfile"), "owner");
+  assert.equal(fragment.get("gatewayUrl"), wsOrigin);
+  assert.ok(Number.isSafeInteger(handoff.expiresAtMs) && handoff.expiresAtMs > Date.now());
+  assert.deepEqual(await owner(previous), before);
   begin("browser-launch");
   const { chromium } = await import(pathToFileURL(path.join(playwright, "index.mjs")).href);
   browser = await chromium.launch({ executablePath: chrome, headless: true, timeout: 25_000,
@@ -176,54 +204,95 @@ try {
     return route.abort();
   });
   await context.routeWebSocket("**/*", (socket) => {
-    if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) return socket.connectToServer();
-    external.push("websocket");
-    return socket.close();
+    if (new URL(socket.url()).origin !== wsOrigin) {
+      external.push("websocket");
+      return socket.close();
+    }
+    const upstream = socket.connectToServer();
+    const id = sockets.length;
+    const pending = new Map();
+    const record = { closed: false, authenticated: false, identities: new Map() };
+    sockets.push(record);
+    const forwardClose = (peer) => (code, reason) => {
+      if (record.closed) return;
+      record.closed = true;
+      return peer.close({ code, reason });
+    };
+    socket.onClose(forwardClose(upstream));
+    upstream.onClose(forwardClose(socket));
+    socket.onMessage((payload) => {
+      const frame = decodeFrame(payload);
+      if (frame?.type === "req") {
+        const method = frame.method;
+        if (method === "chainchat.update.apply") apply.push({ socket: id, params: frame.params });
+        if (method === "chainchat.update.check") checks++;
+        if (method === "chainchat.update.status") reads.push({ socket: id, operation: frame.params?.operationId });
+        if (["connect", "system.info", "chainchat.update.check", "chainchat.update.status"].includes(method)) pending.set(frame.id, method);
+      }
+      upstream.send(payload);
+    });
+    upstream.onMessage((payload) => {
+      const frame = decodeFrame(payload);
+      if (frame?.type === "res" && pending.has(frame.id)) {
+        const method = pending.get(frame.id);
+        pending.delete(frame.id);
+        if (!frame.ok) {
+          rejectedRpcs++;
+        } else {
+          if (method === "connect" && frame.payload?.type === "hello-ok") {
+            const { auth, server, features } = frame.payload;
+            record.authenticated = true;
+            record.admin = auth?.role === "operator" && auth.scopes?.includes("operator.admin");
+            record.authMethod = auth?.method;
+            record.bootId = server?.bootId;
+            record.applyAdvertised = features?.methods?.includes("chainchat.update.apply");
+          }
+          if (method === "system.info") record.identities.set(frame.id, { pid: frame.payload?.pid });
+          if (method === "chainchat.update.check") offers.push(frame.payload);
+          if (method === "chainchat.update.status") status.push({ socket: id, receipt: frame.payload });
+        }
+      }
+      socket.send(payload);
+    });
   });
+  await context.addInitScript((host) => {
+    const NativeSocket = window.WebSocket;
+    window.WebSocket = class extends NativeSocket {
+      constructor(...args) {
+        super(...args);
+        if (new URL(this.url).origin === host) window.qualificationGateway = this;
+      }
+    };
+  }, wsOrigin);
   page = await context.newPage();
   page.setDefaultTimeout(20_000);
   page.on("pageerror", () => errors.push(true));
-  page.on("websocket", (socket) => {
-    if (new URL(socket.url()).origin !== origin.replace("http:", "ws:")) return;
-    const id = sockets.length;
-    const pending = new Map();
-    sockets.push({ closed: false, authenticated: false });
-    socket.on("close", () => { sockets[id].closed = true; });
-    socket.on("framesent", ({ payload }) => {
-      const frame = decodeFrame(payload);
-      if (frame?.type !== "req") return;
-      const method = frame.method;
-      if (method === "chainchat.update.apply") apply.push({ socket: id, params: frame.params });
-      if (method === "chainchat.update.check") checks++;
-      if (method === "chainchat.update.status") reads.push({ socket: id, operation: frame.params?.operationId });
-      if (["connect", "chainchat.update.check", "chainchat.update.status"].includes(method)) pending.set(frame.id, method);
+  const ownerSocket = (socket, method) => socket?.authenticated && socket.admin && socket.authMethod === method;
+  const verifyBrowserOwner = async (socket, pid) => {
+    const id = await page.evaluate(() => {
+      const request = crypto.randomUUID();
+      window.qualificationGateway.send(JSON.stringify({ type: "req", id: request, method: "system.info", params: {} }));
+      return request;
     });
-    socket.on("framereceived", ({ payload }) => {
-      const frame = decodeFrame(payload);
-      if (frame?.type !== "res" || !pending.has(frame.id)) return;
-      const method = pending.get(frame.id);
-      pending.delete(frame.id);
-      if (!frame.ok) {
-        rejectedRpcs++;
-        return;
-      }
-      if (method === "connect" && frame.payload?.type === "hello-ok") sockets[id].authenticated = true;
-      if (method === "chainchat.update.check") offers.push(frame.payload);
-      if (method === "chainchat.update.status") status.push({ socket: id, receipt: frame.payload });
-    });
-  });
-  const connected = () => page.waitForFunction(() => {
-    const view = window.openclawControlUi?.snapshot();
-    return view?.gatewayPhase === "connected" && view.routeReady;
-  }, undefined, { timeout: 55_000 });
+    const identity = await waitFor(() => socket.identities.get(id), "authenticated Gateway identity", 15_000);
+    assert.equal(identity.pid, pid);
+  };
   begin("dashboard-navigation");
-  await page.goto(handoff.browserUrl);
+  await page.goto(browserUrl.href);
   begin("dashboard-connection");
-  await connected();
+  const bootstrap = await waitFor(() => sockets.find((socket) => ownerSocket(socket, "bootstrap-token")), "one-time owner bootstrap", 55_000);
+  assert.match(bootstrap.bootId, /^[A-Za-z0-9_-]{1,96}$/u);
+  await waitFor(() => sockets.find((socket) => !socket.closed && ownerSocket(socket, "device-token")), "durable dashboard owner", 30_000);
+  const dashboardSocketCount = sockets.length;
   begin("updates-navigation");
   await page.goto(origin + "/settings/updates");
   begin("updates-connection");
-  await connected();
+  const updatesSocket = await waitFor(() => sockets.slice(dashboardSocketCount).find((socket) =>
+    !socket.closed && ownerSocket(socket, "device-token")), "authenticated Updates owner", 55_000);
+  assert.equal(updatesSocket.bootId, bootstrap.bootId);
+  assert.equal(updatesSocket.applyAdvertised, true);
+  begin("predecessor-identity");
+  await verifyBrowserOwner(updatesSocket, before.gatewayPid);
 
   begin("update-check");
   await page.getByRole("button", { name: "Check for ChainChat updates", exact: true }).click();
@@ -246,6 +315,9 @@ try {
   await button.click();
   await dialog.getByRole("button", { name: "Restart to apply", exact: true }).click();
   const action = await waitFor(() => apply[0], "exact Apply request", 20_000);
+  const applyingSocket = sockets[action.socket];
+  assert.ok(ownerSocket(applyingSocket, "device-token"));
+  assert.equal(applyingSocket.bootId, updatesSocket.bootId);
   const operationId = action.params.operationId;
   assert.match(operationId, /^[a-f0-9-]{36}$/u);
   assert.deepEqual(action.params, { current: previous, version: successor, stagedReceiptSha256: stagedSha, operationId });
@@ -255,16 +327,26 @@ try {
   assert.equal(after.supervisorId, before.supervisorId);
   assert.notEqual(after.gatewayPid, before.gatewayPid);
   begin("operation-reconnect");
-  await waitFor(() => sockets[action.socket].closed &&
-    reads.find((read) => read.socket !== action.socket && read.operation === operationId),
-  "same operation read over a replacement connection", 110_000);
+  const replacementRead = await waitFor(() => applyingSocket.closed && reads.find((read) => {
+    const socket = sockets[read.socket];
+    return !socket.closed && socket.bootId !== applyingSocket.bootId &&
+      read.operation === operationId && ownerSocket(socket, "device-token");
+  }), "same operation read over a replacement owner connection", 110_000);
+  const replacementSocket = sockets[replacementRead.socket];
+  assert.match(replacementSocket.bootId, /^[A-Za-z0-9_-]{1,96}$/u);
+  assert.notEqual(replacementSocket.bootId, updatesSocket.bootId);
+  begin("successor-identity");
+  await verifyBrowserOwner(replacementSocket, after.gatewayPid);
   begin("ready-display");
   await page.getByText("ChainChat " + successor + " is ready.", { exact: false }).waitFor({ timeout: 60_000 });
   await page.getByText("Running release " + successor + ".", { exact: false }).waitFor({ timeout: 15_000 });
   const durable = { operationId, current: previous, version: successor, status: "ready", selected: successor, running: successor };
   begin("durable-status");
-  const accepted = status.find((entry) => entry.socket !== action.socket &&
-    entry.receipt?.operationId === operationId && entry.receipt.status === "ready");
+  const accepted = status.find((entry) => {
+    const socket = sockets[entry.socket];
+    return socket.bootId === replacementSocket.bootId && ownerSocket(socket, "device-token") &&
+      entry.receipt?.operationId === operationId && entry.receipt.status === "ready";
+  });
   assert.deepEqual(accepted?.receipt, durable);
   assert.deepEqual(await readJson(path.join(control, "status.json")), { schemaVersion: 1, ...durable });
   assert.equal(apply.length, 1);
@@ -284,7 +366,7 @@ try {
   result = {
     source, previousVersion: previous, successorVersion: successor, originalPid: before.gatewayPid,
     successorPid: after.gatewayPid, cancelledWithoutDispatch: true, oneApply: true,
-    reconciledAfterReconnect: true, nativeReadyAndServing: true,
+    reconciledAfterReconnect: true, nativeReadyAndServing: true, packagedOwnerHandoff: true,
   };
 } catch (error) {
   process.exitCode = 1;

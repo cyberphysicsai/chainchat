@@ -261,10 +261,11 @@ def run_case(args, scratch):
                     driver = Path(__file__).with_name("installed-apply.mjs")
                     phase = "browser-driver"
                     result = browser_command([prior / "node/node.exe", driver, root, args.playwright, args.chromium],
-                                             root, child_env, 500)
+                                             root, environment, 500)
                     phase = "serial-replacement-proof"
                     assert result["originalPid"] == owner["gatewayPid"] and result["source"] == SOURCE
                     assert result["oneApply"] and result["reconciledAfterReconnect"] and result["nativeReadyAndServing"]
+                    assert result["packagedOwnerHandoff"] is True
                     with GatewayLifetime(result["successorPid"]) as replacement:
                         _, exit_time = predecessor.times()
                         creation, _ = replacement.times()
