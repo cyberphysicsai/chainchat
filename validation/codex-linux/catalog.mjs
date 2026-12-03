@@ -35,18 +35,25 @@ function failureFacts(error) {
   const codes = new Set(['ERR_ACCESS_DENIED', 'ERR_MODULE_NOT_FOUND', 'ERR_WORKER_INIT_FAILED', 'ERR_WORKER_PATH',
     'ERR_SQLITE_ERROR', 'EACCES', 'EPERM', 'ENOENT', 'EAFNOSUPPORT', 'ECONNREFUSED', 'ENETUNREACH']);
   const names = new Set(['Error', 'TypeError', 'ReferenceError', 'AssertionError', 'ProcessInspectionError']);
+  const permissions = new Set(['Net', 'FileSystemRead', 'FileSystemWrite', 'WorkerThreads', 'ChildProcess',
+    'Addons', 'WASI', 'FFI', 'Inspector', 'OpenSSLStore']);
   const result = [];
   for (let current = error; current && result.length < 3; current = current.cause) {
     const message = typeof current.message === 'string' ? current.message : '';
     const resource = typeof current.resource === 'string' ? current.resource : '';
-    const resourceScope = resource.startsWith('/proc/') ? 'private-proc' :
+    const resourceScope = /\/oc-br-[0-9a-f]{32}\/resource\.sock$/u.test(resource) ? 'native-resource-socket' :
+      resource.startsWith('/proc/') ? 'private-proc' :
       resource.startsWith('/opt/') ? 'fixture-opt' : resource.startsWith('/usr/') ? 'system-usr' :
       resource.startsWith('/dev/') ? 'private-device' : resource.startsWith('/tmp/') ? 'private-temp' : 'unclassified';
     const kind = /Cannot inspect Codex processes/u.test(message) ? 'process-inspection' :
       /Cannot register the Codex child/u.test(message) ? 'process-registration' : /sqlite|state store/iu.test(message) ? 'state-store' :
       /worker|broker/iu.test(message) ? 'worker' : /permission|access denied/iu.test(message) ? 'permission' : 'unclassified';
+    const stack = typeof current.stack === 'string' ? current.stack : '';
     result.push({ name: names.has(current.name) ? current.name : 'other',
       code: codes.has(current.code) ? current.code : null,
+      permission: permissions.has(current.permission) ? current.permission : null,
+      nativeBrokerFrame: /(?:resource-(?:server|client|socket)|spawn-broker|PipeWrap|createBrokerResourceSocket)/u.test(stack),
+      requestsNodeNetFlag: message.includes('--allow-net'),
       inspection: ['deadline', 'permission', 'unavailable'].includes(current.reason) ? current.reason : null,
       kind, resourceScope });
   }
