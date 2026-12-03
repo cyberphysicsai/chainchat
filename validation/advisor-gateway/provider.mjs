@@ -19,9 +19,12 @@ const caseNames = Object.keys(prompts);
 const text = (value) => typeof value === 'string' ? value
   : Array.isArray(value) ? value.map((part) => part?.text ?? '').join('\n') : '';
 const prohibited = new Set(['exec', 'process', 'write', 'edit', 'apply_patch', 'browser']);
-function boundary(condition, code) {
+// Unowned OpenAI-compatible routes normalize continuation IDs to alphanumeric.
+const readCallId = (phase, note) => 'calladvisor' + phase + note;
+function boundary(condition, code, shape) {
   if (!condition) throw Object.assign(new Error('The synthetic Advisor wire failed a fixed boundary'), {
     advisorBoundary: code,
+    ...(shape ? { advisorReadShape: shape } : {}),
   });
 }
 
@@ -109,8 +112,9 @@ export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey
       boundary(Array.isArray(body.messages), 'provider-transcript-shape');
       const kind = owningPrompt(body.messages);
       boundary(kind, 'unclassified-provider-work');
-      const byTool = new Map(body.messages.filter((row) => row.role === 'tool' && typeof row.tool_call_id === 'string')
-        .map((row) => [row.tool_call_id, text(row.content)]));
+      const toolResults = body.messages.filter((row) => row.role === 'tool' && typeof row.tool_call_id === 'string');
+      const toolCalls = body.messages.filter((row) => row.role === 'assistant' && Array.isArray(row.tool_calls))
+        .flatMap((row) => row.tool_calls);
       const reviewed = body.messages.some((row) => row.role === 'user' && text(row.content).includes(reviewPrefix));
       const schemas = body.tools ?? [];
       boundary(Array.isArray(schemas) && schemas.every((tool) => tool?.type === 'function' &&
@@ -131,7 +135,7 @@ export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey
           'fork-provider-tools-not-disabled');
       }
       calls.set(exchangeKey, {
-        response, body, kind, reviewed, tools, schemas, observed, latestInput, byTool, released: false,
+        response, body, kind, reviewed, tools, schemas, observed, latestInput, toolCalls, toolResults, released: false,
       });
     } catch (error) {
       fault ??= error;
@@ -188,15 +192,33 @@ export function createAdvisorPeer({ selectedModel, defaultModel, key, gatewayKey
       const tool_calls = allowed.map((entry, index) => ({
         ...(exchange.body.stream ? { index } : {}),
         type: 'function',
-        id: 'call_' + exchange.kind + '_' + entry,
+        id: readCallId(exchange.kind, entry),
         function: { name: read, arguments: JSON.stringify({ path: notes[entry].file }) },
       }));
       writeCompletion(exchange, { content: null, tool_calls }, 'tool_calls');
     },
     assertReadsObserved(exchange, phase, expected) {
       for (const note of expected) {
-        boundary(exchange.byTool.get('call_' + phase + '_' + note)?.includes(notes[note].value),
-          exchange.reviewed ? 'review-read-result-missing' : 'parent-read-result-missing');
+        const id = readCallId(phase, note);
+        const canary = notes[note].value;
+        const calls = exchange.toolCalls.filter((call) => call?.id === id);
+        const results = exchange.toolResults.filter((row) => row.tool_call_id === id);
+        const name = calls[0]?.function?.name;
+        const matchedRead = calls.length === 1 && typeof name === 'string' && name.toLowerCase() === 'read';
+        const matchedCanary = results.length === 1 && text(results[0].content).includes(canary);
+        if (!matchedRead || !matchedCanary) {
+          boundary(false, exchange.reviewed ? 'review-read-result-missing' : 'parent-read-result-missing', {
+            phase, note,
+            toolCallCount: Math.min(exchange.toolCalls.length, 16),
+            toolResultCount: Math.min(exchange.toolResults.length, 16),
+            matchingCalls: Math.min(calls.length, 16),
+            matchingResults: Math.min(results.length, 16),
+            matchedRead, matchedCanary,
+            canaryInOtherToolResult: exchange.toolResults.some((row) =>
+              row.tool_call_id !== id && text(row.content).includes(canary)),
+            canaryInTranscript: exchange.observed.includes(canary),
+          });
+        }
       }
     },
     assertSettled(expected) {

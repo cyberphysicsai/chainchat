@@ -253,6 +253,7 @@ try {
       'fork-provider-tools-not-disabled', 'fork-replayed-different-tool-schemas',
       'workspace-read-not-exposed', 'review-read-result-missing', 'parent-read-result-missing',
     ].find((value) => value === failure?.advisorBoundary),
+    readWireShape: failure?.advisorReadShape,
     reason: failure?.code === 'ERR_ASSERTION' ? 'assertion'
       : typeof failure?.message === 'string' && failure.message.startsWith('Timed out waiting for ') ? 'timeout'
       : 'runtime',
