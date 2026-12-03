@@ -1,0 +1,11 @@
+{
+  "version": null,
+  "openclaw": "2026.11.13",
+  "upstreamCommit": "4325eea797d92cc7782964e0c4a6f1c48a9b0ab0",
+  "forkCommit": "2673e05884b414e26b7fa37e7466c235c3e90192",
+  "forkRef": "refs/heads/qualification/desktop-integrated-usage-tests-20261203",
+  "forkTree": "ec11f82cb9c1be124111da77c551e734bc671792",
+  "skillCommit": "7fb41d7087aacc23e390441458e680d63c27d15a",
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "bundleSha256": "3ca2a866c6a200bcab87b8fa402a54aa29355358c152299c42c65eaafa1d5ba5"
+}
