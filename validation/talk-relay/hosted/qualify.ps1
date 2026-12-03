@@ -1,7 +1,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Release,
-    [Parameter(Mandatory)][string]$JobMonitor
+    [Parameter(Mandatory)][string]$JobMonitor,
+    [Parameter(Mandatory)][string]$RuntimePins,
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$RuntimePinsSha256,
+    [Parameter(Mandatory)][ValidateSet('active', 'enforcement-unavailable')][string]$Mode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +32,16 @@ function Assert-FileDigest([string]$Name, [string]$Expected) {
 }
 
 $tmp = (Get-PlainPath $env:RUNNER_TEMP).TrimEnd('\')
+$runtimePinPath = Get-PlainPath $RuntimePins
+Assert-FileDigest $runtimePinPath $RuntimePinsSha256
+$runtime = Get-Content -LiteralPath $runtimePinPath -Raw | ConvertFrom-Json -AsHashtable
+if ((!$runtimePinPath.StartsWith($tmp + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+    $runtime.source -ne $pins.source -or $runtime.tree -ne $pins.tree -or
+    $runtime.skillTree -ne $pins.skillTree -or $runtime.workflowRun -ne $pins.workflowRun -or
+    $runtime.version -ne $pins.version -or $runtime.artifactId -le 0 -or
+    $runtime.artifactZipSha256 -notmatch '^[a-f0-9]{64}$' -or $runtime.installerSha256 -notmatch '^[a-f0-9]{64}$') {
+    throw 'The independently verified Windows installer receipt does not identify this candidate.'
+}
 $current = Get-PlainPath $Release
 $releases = Split-Path -Parent $current
 $installRoot = Split-Path -Parent $releases
@@ -49,22 +62,12 @@ $python = Join-Path $current 'python/python.exe'
 $parentFixture = Split-Path -Parent $PSScriptRoot
 $scenario = Join-Path $parentFixture 'fixture.mjs'
 $loopback = Join-Path $parentFixture 'loopback.mjs'
-$probe = Join-Path $parentFixture 'plugin-load-probe.mjs'
-Assert-FileDigest $probe $pins.probeSha256
 Assert-FileDigest $scenario $pins.fixtureSha256
 Assert-FileDigest $loopback $pins.guardSha256
 Assert-FileDigest $monitor $pins.monitorSha256
-Assert-FileDigest $node $pins.nodeSha256
-Assert-FileDigest $python $pins.pythonSha256
-Assert-FileDigest (Join-Path $current 'openclaw-fork.tgz') $pins.desktopForkSha256
-
-$source = Get-Content -LiteralPath $scenario -Raw
-foreach ($base in $pins.replacements.Keys) {
-    if ([regex]::Matches($source, [regex]::Escape($base)).Count -ne 1) {
-        throw 'The shared Talk fixture changed its fixed admission block.'
-    }
-    $source = $source.Replace($base, $pins.replacements[$base])
-}
+Assert-FileDigest $node $runtime.files['node/node.exe']
+Assert-FileDigest $python $runtime.files['python/python.exe']
+Assert-FileDigest (Join-Path $current 'openclaw-fork.tgz') $runtime.files['openclaw-fork.tgz']
 
 $name = 'cc-l31-' + [Guid]::NewGuid().ToString('N')
 $folder = (New-Item -ItemType Directory -Path (Join-Path $tmp $name)).FullName
@@ -73,10 +76,12 @@ $code = (New-Item -ItemType Directory -Path (Join-Path $folder 'fixture-code')).
 $scratchName = 'cc-talk-delegation-' + [Guid]::NewGuid().ToString('N')
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $folder $scratchName)).FullName
 $fixture = Join-Path $code 'fixture.mjs'
-[IO.File]::WriteAllText($fixture, $source, [Text.UTF8Encoding]::new($false))
+Copy-Item -LiteralPath $scenario -Destination $fixture
+Assert-FileDigest $fixture $pins.fixtureSha256
 Copy-Item -LiteralPath $loopback -Destination (Join-Path $code 'loopback.mjs')
-Copy-Item -LiteralPath $probe -Destination (Join-Path $code 'plugin-load-probe.mjs')
-Assert-FileDigest (Join-Path $code 'plugin-load-probe.mjs') $pins.probeSha256
+$copiedRuntimePins = Join-Path $code 'candidate-runtime.json'
+Copy-Item -LiteralPath $runtimePinPath -Destination $copiedRuntimePins
+Assert-FileDigest $copiedRuntimePins $RuntimePinsSha256
 Assert-FileDigest (Join-Path $code 'loopback.mjs') $pins.guardSha256
 
 $system = Get-PlainPath $env:SystemRoot
@@ -97,13 +102,16 @@ $environment | ConvertTo-Json | Set-Content -LiteralPath $envFile -Encoding utf8
 $receipt = Join-Path $report 'qualification.json'
 [ordered]@{
     artifactSourceRun = $pins.workflowRun
-    installerArtifactId = $pins.artifactId
-    expectedArtifactSha256 = $pins.artifactSha256
-    expectedInstallerSha256 = $pins.installerSha256
-    inspectedDesktopForkSha256 = $pins.desktopForkSha256
-    sharedScenarioSha256 = $pins.fixtureSha256
-    hostedScenarioSha256 = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant()
+    releaseSource = $pins.source
+    releaseSourceTree = $pins.tree
+    installerArtifactId = $runtime.artifactId
+    expectedArtifactSha256 = $runtime.artifactZipSha256
+    expectedInstallerSha256 = $runtime.installerSha256
+    inspectedDesktopForkSha256 = $runtime.files['openclaw-fork.tgz']
+    scenarioSha256 = $pins.fixtureSha256
+    runtimePinsSha256 = $RuntimePinsSha256
     installedCandidate = $pins.version
+    poiMode = $Mode
 } | ConvertTo-Json -Compress | Set-Content -LiteralPath $receipt -Encoding utf8NoBOM
 if ($env:GITHUB_OUTPUT) {
     "l31_receipts=$report" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -111,9 +119,9 @@ if ($env:GITHUB_OUTPUT) {
 
 $log = Join-Path $report 'talk-relay-delegation.log'
 $job = Join-Path $report 'job.jsonl'
-& $python -I -B $monitor --stage 'hosted-windows-61e1e2f-talk-relay-delegation' `
+& $python -I -B $monitor --stage ('hosted-windows-33c4a142-poi-' + $Mode) `
     --cwd $scratch --env-file $envFile --log $log --start-mib 4608 --floor-mib 2304 `
-    --job-cap-mib 2048 --baseline-seconds 6 --timeout-seconds 245 -- $node $fixture $current $scratch |
+    --job-cap-mib 2048 --baseline-seconds 6 --timeout-seconds 245 -- $node $fixture $current $scratch $Mode |
     Tee-Object -FilePath $job
 $exitCode = $LASTEXITCODE
 if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 14 }
@@ -131,8 +139,8 @@ foreach ($child in @($scratch, $code)) {
 }
 [ordered]@{ scratchRemoved = !(Test-Path -LiteralPath $scratch); privateCodeRemoved = !(Test-Path -LiteralPath $code) } |
     ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding utf8NoBOM
-if ($terminal.state -eq 'completed' -and
-    @(Select-String -LiteralPath $log -SimpleMatch '"exactInstalledTalkRelayDelegation":true').Count -ne 1) {
-    throw 'L31 qualification did not record the unique full relay-delegation pass marker.'
+$marker = if ($Mode -eq 'active') { '"exactInstalledTalkRelayDelegation":true' } else { '"exactInstalledPoiUnavailableRefused":true' }
+if ($terminal.state -eq 'completed' -and @(Select-String -LiteralPath $log -SimpleMatch $marker).Count -ne 1) {
+    throw 'Installed PoI qualification did not record the unique pass marker for this case.'
 }
 exit $exitCode

@@ -9,11 +9,13 @@ import { createRequire } from "node:module";
 import { createServer as claimTcpPort } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-const [releaseArg, scratchArg] = process.argv.slice(2);
-assert.ok(releaseArg && scratchArg && process.argv.length === 4);
+const [releaseArg, scratchArg, mode] = process.argv.slice(2);
+assert.ok(releaseArg && scratchArg && process.argv.length === 5);
+assert.ok(mode === "active" || mode === "enforcement-unavailable");
+const enforcementUnavailable = mode === "enforcement-unavailable";
 const [release, scratch] = await Promise.all([fs.realpath(releaseArg), fs.realpath(scratchArg)]);
 assert.equal(process.platform, "win32");
 assert.match(path.basename(scratch), /^cc-talk-delegation-[0-9a-f]{32}$/u);
@@ -27,20 +29,31 @@ async function hashFile(file) {
   for await (const chunk of createReadStream(file)) digest.update(chunk);
   return digest.digest("hex");
 }
-const pins = {
-  "release-manifest.json": "e1369552439b1eabf2c828f50fba78e185b51f4e16a60ea3674df33547e06dcb",
-  "node/node.exe": "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb",
-  "python/python.exe": "d4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd",
-  "node_modules/openclaw/openclaw.mjs": "eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a",
-  "node_modules/openclaw/dist/build-info.json": "1f9bcb28812b30280c3622634ebb4d6cf559340255c7d76c008c48a484198d20",
-  "node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js": "cedbc7a75f8da6d33ff9867212e28385af0e9f8a9c2c47d95b091cb351c0aa15",
-  "node_modules/openclaw/dist/talk-DioM6xS-.mjs": "2082c81fd14d3960b56146b26def92f0175732a934008cc8de00dda9eb7e8f57",
-  "chainchat/index.js": "52d541d1409bdbc748c62b34110ccce1eedd9248640a95d5f78af6937e3ff1b3",
-};
+const source = "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0";
+const sourceTree = "8e1f6060ff93f51aeab3937e194869c2836c045b";
+const skillTree = "b74f5d5318e96e0b31efc678ef14753a0787d71b";
+const skillRevision = "7fb41d7087aacc23e390441458e680d63c27d15a";
+const artifact = JSON.parse(await fs.readFile(new URL("./candidate-runtime.json", import.meta.url), "utf8"));
+assert.equal(artifact.source, source);
+assert.equal(artifact.tree, sourceTree);
+assert.equal(artifact.skillTree, skillTree);
+assert.equal(artifact.workflowRun, 47165500997);
+assert.ok(Number.isSafeInteger(artifact.artifactId) && artifact.artifactId > 0);
+const requiredFiles = [
+  "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
+  "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
+  "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
+  "chainchat/skill/proof-of-interaction/timechain.py",
+  ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
+    .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
+];
+assert.deepEqual(Object.keys(artifact.files).sort(), requiredFiles.sort());
+for (const digest of Object.values(artifact.files)) assert.match(digest, /^[a-f0-9]{64}$/u);
+const pins = artifact.files;
 for (const [name, digest] of Object.entries(pins)) {
   const full = path.join(release, name);
   assert.equal(await fs.realpath(full), full, "Pinned fixture member redirected");
-  assert.equal(await hashFile(full), digest, "Pinned fixture member differs");
+  assert.equal(await hashFile(full), digest, "Pinned fixture member differs: " + name);
 }
 assert.equal((await fs.realpath(process.execPath)).toLowerCase(), path.join(release, "node", "node.exe").toLowerCase());
 const runtime = path.join(release, "node_modules", "openclaw");
@@ -49,8 +62,9 @@ const pluginRoot = path.join(release, "chainchat");
 const pythonPath = path.join(release, "python", "python.exe");
 const manifest = JSON.parse(await fs.readFile(path.join(release, "release-manifest.json"), "utf8"));
 const build = JSON.parse(await fs.readFile(path.join(runtime, "dist", "build-info.json"), "utf8"));
-assert.equal(manifest.version, "2.0.2");
-assert.equal(manifest.source, "5e770ac7461276369d7e21d907409c60f3382202");
+assert.equal(manifest.version, artifact.version);
+assert.equal(manifest.source, source);
+assert.equal(manifest.canonicalSkillTree, skillTree);
 assert.equal(build.commit, manifest.source);
 assert.equal(build.version, "2026.11.13");
 for (const name of ["chainchat/openclaw.plugin.json", "chainchat/package.json", "chainchat/skill/provenance.json"]) {
@@ -63,20 +77,16 @@ const declaration = JSON.parse(await fs.readFile(path.join(pluginRoot, "openclaw
 const extension = JSON.parse(await fs.readFile(path.join(pluginRoot, "package.json"), "utf8"));
 assert.equal(declaration.id, "chainchat");
 assert.equal(declaration.activation?.onStartup, true);
+assert.deepEqual(declaration.activation?.onCapabilities, ["hook"]);
 assert.equal(declaration.enabledByDefault, true);
 assert.deepEqual(extension.openclaw?.extensions, ["./index.js"]);
 console.log(JSON.stringify({ stockTalkPluginDeclarationVerified: true }));
 
-// The 61e1e2f installer was rehashed against the hosted installer pin. These are the
-// exact SDK exports referenced by its byte-pinned ChainChat entry. This preflight only
-// resolves module identifiers and reads the expected package files. It evaluates none.
-const chainChatSdkMembers = {
-  "file-access-runtime": "17e6ebbd41a5ccb2b17687b17e3b9a03fa222a591ca31f2a987f852fe771b044",
-  "gateway-runtime": "61e78632365cd8d0361d1cfc87876ed3bd05974a51df4413218625d41a74d9bb",
-  "plugin-entry": "f823571ce4a5658da335108046733236ed3cbb2ea557a9b7c0af88b813118cbf",
-  "run-command": "128b0898ae259805cda14c3fd424866d487a6107c795dc1ea2e273f93a043cbd",
-  "state-paths": "fc0c21df925aa5b32e663e035774a450c787f1e5c943ee6216f6cbe21dc51f5f",
-};
+// Read the exact package-attested SDK bytes from the same installed plugin boundary.
+const chainChatSdkMembers = Object.fromEntries(
+  ["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"].map((name) =>
+    [name, pins["node_modules/openclaw/dist/plugin-sdk/" + name + ".js"]]),
+);
 const knownLoadCodes = [
   "ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED",
   "ERR_UNSUPPORTED_ESM_URL_SCHEME", "ERR_UNKNOWN_FILE_EXTENSION", "ERR_INVALID_PACKAGE_CONFIG",
@@ -89,7 +99,7 @@ const knownLoadCodes = [
 async function verifyChainChatSdkResolution() {
   const packageFile = path.join(runtime, "package.json");
   const exactPackage = (await fs.realpath(packageFile)) === packageFile &&
-    (await hashFile(packageFile)) === "459509883aab926cf28008fac928828cfdef6e68f0f079ea1bbd4a27569757b5";
+    (await hashFile(packageFile)) === pins["node_modules/openclaw/package.json"];
   if (!exactPackage) return { exactPackage, checks: {} };
   const fromEntry = createRequire(path.join(pluginRoot, "index.js"));
   const checks = {};
@@ -107,48 +117,12 @@ async function verifyChainChatSdkResolution() {
   return { exactPackage, checks };
 }
 
-const probeNames = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError",
-  "AssertionError", "AbortError", "FsSafeError", "PluginLoadFailureError"];
-const probeCodes = [...knownLoadCodes, "ENOSPC", "ERR_INVALID_STATE", "ERR_ASSERTION"];
-const probeCauses = ["boundary-denied", "native-capture-owner", "native-source-digest", "native-file-boundary",
-  "module-not-found", "sdk-export", "esm-url-scheme", "module-syntax", "initialization-order",
-  "plugin-module-loading", "artifact-capture", "native-addon", "path-length", "permissions"];
-const probeSites = ["chainchat-entry", "loader-implementation", "loader-wrapper", "sdk", "native-fs", "jiti",
-  "node-esm", "node-cjs"];
-const probeOperations = ["open", "stat", "lstat", "realpath", "mkdir", "rename", "readlink", "copyfile", "spawn"];
-
-function safeProbeReceipt(facts) {
-  const enumValue = (value, allowed) => allowed.includes(value) ? value : "other";
-  const list = (value, allowed) => allowed.filter((item) => Array.isArray(value) && value.includes(item));
-  const error = (value) => value && typeof value === "object" ? {
-    valueType: enumValue(value.valueType, ["object", "string", "boolean", "undefined", "number", "bigint", "symbol", "function"]),
-    inspected: Array.isArray(value.inspected) ? value.inspected.slice(0, 4).map((entry) => ({
-      name: enumValue(entry?.name, probeNames),
-      code: enumValue(entry?.code, [...probeCodes, "absent"]),
-      operation: enumValue(entry?.operation, [...probeOperations, "absent"]),
-      causes: list(entry?.causes, probeCauses),
-      sites: list(entry?.sites, probeSites),
-    })) : [],
-  } : undefined;
-  assert.ok(facts && Array.isArray(facts.trace), "The private loader proof returned no structured facts");
-  return {
-    record: enumValue(facts.record, ["absent", "loaded", "disabled", "error"]),
-    methodOwned: facts.methodOwned === true,
-    diagnosticCodes: list(facts.diagnosticCodes, probeCodes),
-    trace: facts.trace.slice(0, 4).map((entry) => ({
-      phase: enumValue(entry?.phase, ["prepare", "evaluate", "register"]),
-      outcome: enumValue(entry?.outcome, ["returned", "error", "uninspectable-error"]),
-      error: error(entry?.error),
-    })),
-    topError: error(facts.topError),
-  };
-}
-
 const sdkResolution = await verifyChainChatSdkResolution().catch((error) => ({
   exactPackage: false,
   code: knownLoadCodes.includes(error?.code) ? error.code : "other-error",
 }));
 console.log(JSON.stringify({ talkPoiSdkResolution: sdkResolution }));
+assert.ok(sdkResolution.exactPackage && Object.values(sdkResolution.checks).every((result) => result === "exact"));
 const { WebSocketServer } = createRequire(path.join(runtime, "package.json"))("ws");
 
 const gatewayToken = randomUUID();
@@ -158,6 +132,7 @@ const agentId = "talk-delegation-fixture";
 const controlAgentId = "talk-poi-text-control";
 const controlQuestion = "Reply briefly for the isolated Talk PoI text control. Do not use tools.";
 const controlReply = "The isolated PoI text control completed.";
+const unavailableMessage = "ChainChat could not verify Proof of Interaction for this agent turn. The model request was stopped.";
 const poiFacts = { status: false, readiness: false, malformedReadinessDenied: false,
   talkOnlyScopeDenied: false, controlWire: false, ordinaryTextFinal: false };
 const textProvider = "talkfixture";
@@ -176,7 +151,7 @@ const state = path.join(scratch, "state");
 const workspace = path.join(scratch, "workspace");
 const note = path.join(workspace, "note.txt");
 const configPath = path.join(state, "openclaw.json");
-const captured = { received: 0, completed: 0, blockedMethod: 0, relayConnections: 0, startedRead: 0 };
+const captured = { modelPosts: 0, received: 0, completed: 0, blockedMethod: 0, relayConnections: 0, startedRead: 0 };
 const voiceOutputs = [];
 const events = [];
 const unrelatedEvents = [];
@@ -392,6 +367,8 @@ const peer = createServer(async (request, response) => {
       response.writeHead(404).end();
       return;
     }
+    captured.modelPosts++;
+    assert.equal(enforcementUnavailable, false, "An unavailable PoI turn reached model inference");
     assert.ok(request.headers.authorization === "Bearer " + modelToken, "The synthetic model credential did not match");
     const raw = await readBody(request);
     assert.ok(![gatewayToken, voiceToken, modelToken, deniedWord].some((value) => raw.includes(value)), "An unauthorized value entered inference");
@@ -410,16 +387,20 @@ const peer = createServer(async (request, response) => {
     const selectedOwner = job === "ordinary-control" ? controlAgentId : agentId;
     const ownChain = path.join(state, "chainchat", "agents", "agent-" + selectedOwner);
     const normalize = (value) => value.replaceAll("\\", "/").replace(/\/{2,}/gu, "/");
-    const canonicalSkillPath = /proof-of-interaction[\\/]+SKILL\.md/iu.test(system);
+    const canonicalSkillPath = normalize(system).includes(normalize(
+      path.join(pluginRoot, "skill", "proof-of-interaction", "SKILL.md"),
+    ));
+    const canonicalRevision = system.includes("Your installed canonical skill revision is " + skillRevision + ".");
     const ownAgentChain = normalize(system).includes(normalize(ownChain));
     const chainFilePresent = await fs.stat(path.join(ownChain, "chain", "rings.jsonl"))
       .then((entry) => entry.isFile() && entry.size > 0, () => false);
     console.log(JSON.stringify({ talkPoiProviderBoundary: job, selectedModel: true,
       taggedContext: markers === 1, unexpectedMarkerMultiplicity: markers > 1,
-      canonicalSkillPath, ownAgentChain, chainFilePresent }));
+      canonicalSkillPath, canonicalRevision, ownAgentChain, chainFilePresent }));
     assert.notEqual(job, "unclassified", "The observed provider call was not a known Talk or ordinary text request");
     assert.equal(markers, 1, "The classified model call must carry one native PoI context");
-    assert.ok(canonicalSkillPath && ownAgentChain, "The loaded PoI context must refer to its own disposable agent");
+    assert.ok(canonicalSkillPath && canonicalRevision && ownAgentChain && chainFilePresent,
+      "The loaded PoI context must match the exact installed skill and its own existing disposable chain");
     if (job === "ordinary-control") {
       assert.equal(poiFacts.controlWire, false);
       poiFacts.controlWire = true;
@@ -615,7 +596,9 @@ try {
       enabled: true, allow: ["chainchat", "openai"], slots: { memory: "none" },
       load: { paths: ["${CHAINCHAT_PLUGIN_DIR}"] },
       entries: {
-        chainchat: { enabled: true, hooks: { allowPromptModification: true, allowConversationAccess: true }, config: { pythonBin: "${CHAINCHAT_PYTHON}" } },
+        chainchat: { enabled: true, hooks: {
+        allowPromptModification: !enforcementUnavailable, allowConversationAccess: true,
+      }, config: { pythonBin: "${CHAINCHAT_PYTHON}" } },
         openai: { enabled: true },
       },
     },
@@ -646,37 +629,12 @@ try {
     OPENCLAW_HOME: scratch, OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: configPath,
     OPENCLAW_PROFILE: "chainchat-native", CHAINCHAT_RELEASE: manifest.version,
     CHAINCHAT_PLUGIN_DIR: pluginRoot, CHAINCHAT_PYTHON: pythonPath,
+    CHAINCHAT_UI_DIR: path.join(release, "control-ui"),
+    PATH: [path.dirname(process.execPath), path.dirname(pythonPath), isolatedEnv.PATH].join(path.delimiter),
     OPENCLAW_NO_RESPAWN: "1", OPENCLAW_SKIP_CRON: "1", OPENCLAW_SKIP_CHANNELS: "1", OPENCLAW_NO_AUTO_UPDATE: "1",
     OPENCLAW_GATEWAY_STARTUP_TRACE: "1",
   };
   const guardUrl = new URL("./loopback.mjs", import.meta.url).href;
-  progress("stock-chainchat-loader-preflight");
-  const probeRoot = await fs.realpath(await fs.mkdtemp(path.join(scratch, "loader-probe-")));
-  assert.equal(path.dirname(probeRoot), scratch);
-  const probeState = path.join(probeRoot, "state");
-  const probeHomeEnv = Object.fromEntries(
-    ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR"].map((name) => [name, probeRoot]),
-  );
-  const probePath = fileURLToPath(new URL("./plugin-load-probe.mjs", import.meta.url));
-  let probeOutput;
-  try {
-    probeOutput = await promisify(execFile)(process.execPath, ["--max-old-space-size=768", probePath, release, probeRoot], {
-      cwd: probeRoot, windowsHide: true, timeout: 35_000, maxBuffer: 65_536, encoding: "utf8",
-      env: {
-        ...isolatedEnv, ...stateEnv, ...guarded, ...probeHomeEnv,
-        OPENCLAW_HOME: probeRoot, OPENCLAW_STATE_DIR: probeState,
-        OPENCLAW_CONFIG_PATH: path.join(probeState, "openclaw.json"),
-        NODE_OPTIONS: "--import=" + guardUrl,
-      },
-    });
-  } catch (error) {
-    console.log(JSON.stringify({ talkStockLoaderProbeStopped: error?.killed === true ? "bounded-stop" : "no-clean-exit" }));
-    throw new Error("The private loader diagnostic did not retire cleanly");
-  }
-  const probeLines = probeOutput.stdout.split(/\r?\n/u)
-    .filter((line) => line.startsWith('{"talkStockLoaderProbe":') && line.length <= 8192);
-  assert.equal(probeLines.length, 1, "Expected one private native loader receipt");
-  console.log(JSON.stringify({ talkStockLoaderProbe: safeProbeReceipt(JSON.parse(probeLines[0]).talkStockLoaderProbe) }));
   progress("gateway-start");
   gateway = spawn(process.execPath, [path.join(runtime, "openclaw.mjs"), "gateway", "run"], {
     cwd: scratch,
@@ -771,7 +729,7 @@ try {
     const ready = await owner("chainchat.readiness", {});
     assert.ok(ready.ready === true && ready.skill === "proof-of-interaction");
     assert.equal(ready.pid, gateway.pid);
-    assert.equal(ready.revision, "7fb41d7087aacc23e390441458e680d63c27d15a");
+    assert.equal(ready.revision, skillRevision);
     assert.equal(ready.release, manifest.version);
     poiFacts.readiness = true;
   } catch (error) {
@@ -791,7 +749,65 @@ try {
     talkPoiPreflight: { ...poiFacts },
     brokerConnected: boundaryRecords.some((entry) => entry.category === "owned-broker-connected"),
   }));
-  console.log(JSON.stringify({ talkPoiAuthoredConfig: await describeRegistration(), startupPluginTrace }));
+  const registration = await describeRegistration();
+  assert.ok(registration.read && registration.valid && registration.ownedConfig);
+  const runtimePlugin = registration.runtime;
+  assert.ok(runtimePlugin.pluginsEnabled && runtimePlugin.chainChatAllowed && runtimePlugin.chainChatEnabled &&
+    runtimePlugin.conversationHookAllowed && runtimePlugin.configuredPath === "owned" && runtimePlugin.python === "owned");
+  assert.equal(runtimePlugin.promptHookAllowed, !enforcementUnavailable);
+  console.log(JSON.stringify({ talkPoiAuthoredConfig: registration, startupPluginTrace }));
+
+  if (enforcementUnavailable) {
+    progress("poi-unavailable-ordinary-chat");
+    const control = await owner("sessions.create", { agentId: controlAgentId, model: providerRef(selectedModel) });
+    assert.ok(control.key.startsWith("agent:" + controlAgentId + ":") && control.sessionId);
+    const blockedChat = await owner("chat.send", {
+      sessionKey: control.key, sessionId: control.sessionId, message: controlQuestion,
+      idempotencyKey: randomUUID(), deliver: false,
+    });
+    assert.ok(blockedChat.runId);
+    const waitForPoIBlock = (runId, sessionKey) => waitFor(() => {
+      const terminal = events.find(({ event, payload }) => event === "chat" &&
+        payload?.sessionKey === sessionKey && payload.runId === runId &&
+        ["error", "final", "aborted"].includes(payload.state))?.payload;
+      if (!terminal) return false;
+      const detail = terminal.state === "error" ? terminal.errorMessage : messageText(terminal.message?.content);
+      assert.ok(typeof detail === "string" && detail.includes(unavailableMessage), "The correlated turn did not report the desktop PoI fault");
+      assert.equal(captured.modelPosts, 0);
+      return true;
+    }, "correlated native PoI refusal", 30_000);
+    await waitForPoIBlock(blockedChat.runId, control.key);
+    assert.equal(captured.relayConnections, 0);
+
+    progress("poi-unavailable-delegated-talk");
+    const session = await owner("sessions.create", { agentId, model: providerRef(selectedModel) });
+    assert.ok(session.key.startsWith("agent:" + agentId + ":") && session.sessionId);
+    const relay = await owner("talk.session.create", {
+      sessionKey: session.key, provider: "openai", model: voiceModel,
+      mode: "realtime", transport: "gateway-relay", brain: "agent-consult",
+    });
+    relayId = relay.sessionId;
+    assert.ok(relayId && relayId === relay.voiceSessionId && relay.transport === "gateway-relay");
+    await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.ready"), "unavailable-skill synthetic relay ready");
+    const blockedTalk = await beginConsult(owner, session, "poi-unavailable", positiveQuestion);
+    await waitForPoIBlock(blockedTalk.runId, session.key);
+    assert.deepEqual(await owner("talk.session.close", { sessionId: relayId }), { ok: true });
+    await waitFor(() => ownedEvent(({ talkEvent }) => talkEvent?.type === "session.closed"), "terminal relay event");
+    await waitFor(() => socket.readyState === socket.CLOSED, "unavailable-skill voice socket closed");
+    assert.equal(captured.relayConnections, 1);
+    assert.equal(captured.modelPosts, 0);
+    assert.equal(captured.blockedMethod, 0);
+    assert.equal(unrelatedEvents.filter(({ event }) => event === "talk.event").length, 0);
+    assert.equal(await fs.lstat(path.join(state, "chainchat", "agents")).then(() => true, (error) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }), false, "Early admission must leave no agent Timechain");
+    assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")));
+    console.log(JSON.stringify({ exactInstalledPoiUnavailableRefused: true,
+      installed: manifest.version, releaseSource: manifest.source, ordinaryChatStopped: true,
+      delegatedTalkStopped: true, modelPosts: captured.modelPosts, healthyPluginReadiness: true,
+      malformedReadinessDenied: true, talkOnlyScopeDenied: true, configuredPromptAuthority: false }));
+  } else {
 
   progress("ordinary-poi-text-control");
   // Match the installed Chat smoke's normal durable session inside this disposable run root.
@@ -899,14 +915,41 @@ try {
   assert.equal(captured.startedRead, 1);
   assert.deepEqual(await fs.readdir(workspace), ["note.txt"]);
   assert.deepEqual(await fs.readFile(note), sourceBytes);
+  assert.equal(captured.modelPosts, 4, "Exactly one ordinary and three delegated model requests are expected");
+  progress("verify-canonical-scratch-timechains");
+  const chainsRoot = path.join(state, "chainchat", "agents");
+  const skillRoot = path.join(pluginRoot, "skill", "proof-of-interaction");
+  const verifier = path.join(skillRoot, "timechain.py");
+  for (const id of [controlAgentId, agentId]) {
+    const chain = path.join(chainsRoot, "agent-" + id);
+    const rings = path.join(chain, "chain", "rings.jsonl");
+    assert.equal(await fs.realpath(chain), chain);
+    assert.equal(await fs.realpath(rings), rings);
+    const ringFile = await fs.lstat(rings);
+    assert.ok(ringFile.isFile() && ringFile.nlink === 1 && ringFile.size > 0 && ringFile.size < 65536);
+    const before = await fs.readFile(rings);
+    const genesis = JSON.parse(before.toString("utf8").split("\n")[0]);
+    assert.equal(genesis.ring_type, "genesis");
+    assert.equal(genesis.index, 0);
+    assert.equal(genesis.payload.name, id);
+    const proof = await promisify(execFile)(pythonPath, ["-B", "-E", verifier, "verify", "--root", chain], {
+      cwd: skillRoot, env: { ...isolatedEnv, PATH: stateEnv.PATH },
+      windowsHide: true, timeout: 12_000, maxBuffer: 65536, encoding: "utf8",
+    });
+    assert.equal(proof.stderr, "");
+    assert.ok(proof.stdout.trimEnd().endsWith("VERIFY: PASS"));
+    assert.deepEqual(await fs.readFile(rings), before, "Read-only verification must preserve each native chain");
+  }
   console.log(JSON.stringify({
-    exactInstalledTalkRelayDelegation: true,
+    exactInstalledTalkRelayDelegation: true, canonicalScratchTimechainsVerified: 2,
+    modelPosts: captured.modelPosts,
     installed: manifest.version, openclaw: build.version, releaseSource: manifest.source,
     sessionSelectedModel: true, automaticPoI: true, ordinaryTextControlInference: 1, poiFacts, permissionProjection: true, fixedWorkspaceReads: 1,
     ownerSteeringDeliveredOnce: true, crossConnectionControlDenied: true,
     matchingRunAborted: true, providerStreamClosed: true, retiredRunSteeringRefused: true,
     nativeProviderToolResult: true, completedConsults: captured.completed, syntheticTextRequests: captured.received,
   }));
+  }
 } catch (error) {
   if (stage === "gateway-start" || stage === "gateway-authenticate") {
     if (gateway && !gatewayClosed && (gateway.exitCode !== null || gateway.signalCode !== null)) {
@@ -920,7 +963,10 @@ try {
       nativeCategories: [...gatewayCategories], boundaryCategories: boundaryRecords,
     }));
   } else {
-    console.error("Bounded Talk fixture failed at " + stage + "\n" + redact(error.stack ?? error));
+    console.error(JSON.stringify({ installedPoiAcceptanceFailed: true, mode, stage, modelPosts: captured.modelPosts,
+      failureKind: error?.code === "ERR_ASSERTION" ? "assertion" : "runtime",
+    }));
+    if (!enforcementUnavailable) console.error("Bounded Talk fixture failed at " + stage + "\n" + redact(error.stack ?? error));
   }
   process.exitCode = 1;
 } finally {

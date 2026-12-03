@@ -2,3 +2,4 @@
 /validation/talk-relay/fixture.mjs text eol=lf
 /validation/talk-relay/loopback.mjs text eol=lf
 /validation/talk-relay/plugin-load-probe.mjs text eol=lf
+/validation/talk-relay/hosted/verified-runtime.json text eol=lf
