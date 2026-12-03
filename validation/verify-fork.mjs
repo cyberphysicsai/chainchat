@@ -44,7 +44,7 @@ const gatewayRuntime = path.join(packageRoot, 'dist', 'plugin-sdk', 'gateway-run
 const broker = path.join(packageRoot, 'dist', 'process', 'spawn-broker', 'worker.js');
 const html = await checked(path.join(installedUi, 'index.html'), manifest.files['control-ui/index.html']);
 await checked(cli, 'eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a');
-await checked(gatewayRuntime, '61e78632365cd8d0361d1cfc87876ed3bd05974a51df4413218625d41a74d9bb');
+await checked(gatewayRuntime, '00f7f0bd3a746ebc7469ad5206feb41872c6b86a171cc989c67ecc0ca5b65a80');
 await checked(broker, '03105e4edb9a32530ee8b044ef0a50a6291cab6a337b8e88a61affbcbf9c6a5c');
 await checked(path.join(playwright, 'index.mjs'), '3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd');
 const { chromium } = await import(pathToFileURL(path.join(playwright, 'index.mjs')).href);
