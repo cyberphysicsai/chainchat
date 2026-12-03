@@ -8,21 +8,29 @@ let stage = 'hold the verified hovercard runtime';
 const gate = Promise.withResolvers();
 const entered = Promise.withResolvers();
 const modulePath = required.find(name => name.startsWith('assets/link-reader-hovercard-'));
-const moduleUrl = origin + '/' + modulePath;
+assert.ok(modulePath, 'The manifest must identify the hovercard runtime');
+// Match the same nested asset paths as the fixture server while holding only the pinned module.
+const moduleRequest = url => url.origin === origin &&
+  url.pathname.replace(/^.*\/assets\//u, '/assets/') === '/' + modulePath;
+const hovercardDefined = () => page.evaluate(() =>
+  Boolean(customElements.get('openclaw-link-reader-hovercard-provider')));
 let moduleHits = 0;
+let nestedModuleRequest = false;
 let capturedRoutes = 0;
 const hold = async route => {
+  if (route.request().method() !== 'GET') return route.fallback();
   moduleHits++;
+  nestedModuleRequest ||= new URL(route.request().url()).pathname !== '/' + modulePath;
   entered.resolve();
   await gate.promise;
-  await route.continue();
+  return route.fallback();
 };
 
 try {
   // A loader can only be measured before background warming owns that target.
   // Freeze the warmer's visibility input and keep the application page active for focus and Activity reads.
   await page.addInitScript(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
-  await page.route(moduleUrl, hold);
+  await page.route(moduleRequest, hold);
   const { cold, afterCancel, shared, alternate, retired, reconnected } = wire.samples;
   await page.clock.setFixedTime(new Date(wire.epoch));
   const document = await page.goto(origin + cold.pathname, { timeout: 15_000 });
@@ -95,19 +103,30 @@ try {
   await assertDestination(first, cold.href);
   assert.equal(await first.getAttribute('title'), null, 'GitHub link rendering already strips the authored title');
   assert.equal((await matchingPreviews(cold.href)).length, 0);
+  assert.equal(await hovercardDefined(), false, 'Preview runtime is still cold before native focus');
+  await first.evaluate(anchor => { anchor.title = 'Fixture competing title'; });
+  assert.equal(await first.getAttribute('title'), 'Fixture competing title');
   await first.focus();
   await page.clock.runFor(450);
   await Promise.race([entered.promise, delay(8000, undefined, { ref: false }).then(() => {
     throw new Error('The exact hovercard module was not requested');
   })]);
   assert.ok(moduleHits >= 1, 'The manifest-verified optional renderer is still held');
-  assert.equal(await page.evaluate(() => Boolean(customElements.get('openclaw-link-reader-hovercard-provider'))), false);
-  assert.equal((await first.getAttribute('title')) ?? '', '', 'The competing native title should be suppressed');
+  assert.equal(assets.has(modulePath), false);
+  assert.equal(await hovercardDefined(), false);
+  assert.equal((await matchingPreviews(cold.href)).length, 0);
+  assert.equal(await first.getAttribute('title'), '', 'The competing native title should be suppressed');
   assert.equal(await popup.count(), 0);
+  assert.equal(await card.count(), 0);
   await assertDestination(first, cold.href);
   gate.resolve();
-  await page.unroute(moduleUrl, hold);
   await awaitRequests(cold.href);
+  assert.equal(await hovercardDefined(), true);
+  assert.ok(assets.has(modulePath), 'The held module was served by the manifest verifier');
+  await page.unroute(moduleRequest, hold);
+  assert.equal(await first.getAttribute('title'), '');
+  assert.equal(await popup.count(), 0);
+  await assertDestination(first, cold.href);
   assert.equal(await card.count(), 0);
 
   stage = 'retire the cold Chat activation before its settled result returns';
@@ -220,7 +239,8 @@ try {
     verifiedAssets: assets.size, capturedRoutes, separateNativeProviders: ['Activity', 'Chat'],
     accessRateAndTimeoutWithCachedDetails: true, cachedFailuresReused: true,
     crossProviderLoader: true, agentReset: true, connectionReset: true, pageReloadReset: true,
-    initialTitleSuppressed: true, originalAccessibleNameAndNavigableHref: true,
+    initialTitleSuppressed: true, preModuleTitleSuppressed: true, pendingResponseTitleSuppressed: true,
+    originalAccessibleNameAndNavigableHref: true, moduleHits, nestedModuleRequest,
     lateAndRetiredResultsNeverShown: true, focusTestWithWarmingPaused: true,
     realProviderCalls: 0, unexpectedNetwork: 0, writes: 0 }));
 } catch (error) {
@@ -229,8 +249,10 @@ try {
     loading: document.querySelectorAll('.link-reader-hovercard[data-loading="true"]').length,
     activityPullRows: document.querySelectorAll('.activity-feed__pr').length,
     previews: window.openclawControlUiE2eGateway?.findRequests('github.preview').length ?? 0,
+    hovercardDefined: Boolean(customElements.get('openclaw-link-reader-hovercard-provider')),
   })).catch(() => null);
-  console.error(JSON.stringify({ previewScopeStage: stage, facts, moduleHits, browserErrors: errors.length,
+  console.error(JSON.stringify({ previewScopeStage: stage, facts, moduleHits, nestedModuleRequest,
+    verifiedModuleServed: assets.has(modulePath), browserErrors: errors.length,
     verifiedAssets: assets.size, blockedRequests: blocked.length, missingLocalAssets: missingAssets.size }));
   throw error;
 } finally {
