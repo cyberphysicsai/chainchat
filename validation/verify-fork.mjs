@@ -79,8 +79,12 @@ const denialKinds = {
   portClass: ['fixture-port', 'ephemeral', 'other-port', 'unspecified'],
   actor: ['gateway-cli', 'spawn-broker', 'other'],
   shape: ['options', 'positional', 'other'],
+  program: ['gateway-run', 'dashboard-json', 'spawn-broker', 'other'],
+  targetClass: ['missing', 'explicit-loopback', 'bind-wildcard', 'other-loopback-notation', 'other-ip-literal',
+    'github-api', 'github', 'npm-registry', 'openclaw-catalog', 'openclaw-telemetry', 'unclassified'],
+  servicePort: ['https-default', 'http-default', 'other'],
 };
-function collectGuardDenial(line) {
+function collectGuardDenial(line, stream = 'gateway-pipe') {
   if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_WAIT') brokerWaited = true;
   if (line === 'CHAINCHAT_FIXTURE_OWNED_PIPE_CONNECTED') brokerConnected = true;
   const marker = 'CHAINCHAT_FIXTURE_NETWORK_BLOCKED ';
@@ -93,7 +97,17 @@ function collectGuardDenial(line) {
   let received;
   try { received = JSON.parse(encoded); } catch { return; }
   if (received == null || typeof received !== 'object') return;
-  const typed = {};
+  const typed = {
+    stream,
+    mainThread: received.mainThread === true,
+    normalized: received.normalized === true,
+    fields: ['host', 'hostname', 'port', 'path', 'socketPath', 'localAddress', 'lookup',
+      'servername', 'family', 'autoSelectFamily', 'ALPNProtocols']
+      .filter(value => Array.isArray(received.fields) && received.fields.includes(value)),
+    stackFamilies: ['node-undici', 'package-undici', 'package-ws', 'node-tls', 'node-net',
+      'package-openclaw', 'other-dependency', 'node-internal']
+      .filter(value => Array.isArray(received.stackFamilies) && received.stackFamilies.includes(value)),
+  };
   for (const [key, values] of Object.entries(denialKinds)) {
     if (!values.includes(received[key])) return;
     typed[key] = received[key];
@@ -209,13 +223,24 @@ try {
   assert.deepEqual(transcript(parentHistory), [first, second]);
   mark('parent-transcript-committed', { savedAssistantMessages: 2 });
 
-  stage = 'pair-fresh-browser-with-the-exact-native-control-ui';
-  const { stdout } = await promisify(execFile)(process.execPath, [cli, 'dashboard', '--json'], {
-    env: guardedEnv, cwd: scratch, timeout: 50_000, windowsHide: true,
-  });
-  const handoff = JSON.parse(stdout);
+  stage = 'pair-fresh-browser-dashboard-cli';
+  let dashboard;
+  try {
+    dashboard = await promisify(execFile)(process.execPath, [cli, 'dashboard', '--json'], {
+      env: guardedEnv, cwd: scratch, timeout: 50_000, windowsHide: true,
+    });
+  } catch (error) {
+    const tail = typeof error.stderr === 'string' ? error.stderr.slice(-8192) : '';
+    for (const line of tail.split(/\r?\n/u)) {
+      if (line.startsWith('CHAINCHAT_FIXTURE_NETWORK_BLOCKED ')) collectGuardDenial(line, 'dashboard-captured-stderr');
+    }
+    throw new Error('The isolated dashboard command did not complete.');
+  }
+  const handoff = JSON.parse(dashboard.stdout);
   assert.equal(handoff.ok, true);
   assert.equal(new URL(handoff.browserUrl).origin, origin);
+  mark('stock-browser-handoff-issued');
+  stage = 'pair-fresh-browser-launch-chromium';
   browser = await chromium.launch({ executablePath: chrome, headless: true,
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
@@ -262,6 +287,7 @@ try {
   const browserReceipt = (offset, method, check = () => true) => waitFor(() =>
     calls.slice(offset).find(call => call.method === method && call.ok && check(call.params)));
   const panel = suffix => page.goto(origin + '/sessions' + suffix);
+  stage = 'pair-fresh-browser-authenticate';
   await page.goto(handoff.browserUrl);
   await waitFor(() => UI.hello > 0);
   await panel('');

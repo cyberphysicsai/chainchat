@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
-import { Server, Socket } from 'node:net';
+import { isIP, Server, Socket } from 'node:net';
+import { isMainThread } from 'node:worker_threads';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,7 +57,62 @@ function runtimeFrames() {
   return found;
 }
 
-function deny(reason, operation, input, host, port) {
+
+const knownServices = new Map([
+  ['api.github.com', 'github-api'],
+  ['github.com', 'github'],
+  ['registry.npmjs.org', 'npm-registry'],
+  ['catalog.openclaw.ai', 'openclaw-catalog'],
+  ['telemetry.openclaw.ai', 'openclaw-telemetry'],
+]);
+
+function classifyAddress(host) {
+  if (typeof host !== 'string') return 'missing';
+  if (host === '127.0.0.1' || host === '::1' || host === 'localhost') return 'explicit-loopback';
+  if (host === '0.0.0.0' || host === '::') return 'bind-wildcard';
+  if (/^127\./u.test(host) && isIP(host) === 4) return 'other-loopback-notation';
+  if (/^::ffff:127\./iu.test(host) && isIP(host) === 6) return 'other-loopback-notation';
+  if (isIP(host)) return 'other-ip-literal';
+  if (host.length > 253) return 'unclassified';
+  return knownServices.get(host.toLowerCase()) ?? 'unclassified';
+}
+
+function classifyStackFamilies() {
+  const families = new Set();
+  for (const raw of (new Error().stack ?? '').split('\n').slice(1, 13)) {
+    const frame = raw.replaceAll('\\', '/').toLowerCase();
+    if (frame.includes('node:internal/deps/undici/')) families.add('node-undici');
+    else if (frame.includes('/node_modules/undici/lib/')) families.add('package-undici');
+    else if (frame.includes('/node_modules/ws/lib/')) families.add('package-ws');
+    else if (frame.includes('node:internal/tls/') || frame.includes('node:_tls_wrap:')) families.add('node-tls');
+    else if (frame.includes('node:net:')) families.add('node-net');
+    else if (frame.includes('/node_modules/openclaw/')) families.add('package-openclaw');
+    else if (frame.includes('/node_modules/')) families.add('other-dependency');
+    else if (frame.includes('node:internal/')) families.add('node-internal');
+  }
+  return [...families];
+}
+
+function classifyDenialInput(input, host, port, normalized) {
+  const options = input !== null && typeof input === 'object' ? input : undefined;
+  const fields = [
+    'host', 'hostname', 'port', 'path', 'socketPath', 'localAddress', 'lookup',
+    'servername', 'family', 'autoSelectFamily', 'ALPNProtocols',
+  ].filter((key) => options && Object.hasOwn(options, key));
+  const program = isBroker ? 'spawn-broker'
+    : isGatewayCli && process.argv[2] === 'gateway' && process.argv[3] === 'run' ? 'gateway-run'
+    : isGatewayCli && process.argv[2] === 'dashboard' && process.argv[3] === '--json' ? 'dashboard-json'
+    : 'other';
+  const number = typeof port === 'number' || typeof port === 'string' ? Number(port) : undefined;
+  return {
+    program, mainThread: isMainThread, normalized,
+    targetClass: classifyAddress(host),
+    servicePort: number === 443 ? 'https-default' : number === 80 ? 'http-default' : 'other',
+    fields, stackFamilies: classifyStackFamilies(),
+  };
+}
+
+function deny(reason, operation, input, host, port, normalized = false) {
   const endpoint = endpointOf(input);
   const kind = typeof endpoint === 'string' && brokerPipe.test(endpoint) ? 'broker-pipe'
     : typeof endpoint === 'string' && endpoint.startsWith('\\\\.\\pipe\\') ? 'other-pipe'
@@ -71,7 +127,8 @@ function deny(reason, operation, input, host, port) {
   const actor = isGatewayCli ? 'gateway-cli' : isBroker ? 'spawn-broker' : 'other';
   const shape = input != null && typeof input === 'object' ? 'options'
     : typeof input === 'string' || typeof input === 'number' ? 'positional' : 'other';
-  const receipt = { reason, operation, kind, portClass, actor, shape, frames: runtimeFrames() };
+  const receipt = { reason, operation, kind, portClass, actor, shape, frames: runtimeFrames(),
+    ...classifyDenialInput(input, host, port, normalized) };
   process.stderr.write('CHAINCHAT_FIXTURE_NETWORK_BLOCKED ' + JSON.stringify(receipt) + '\n');
   throw new Error('The fixture permits only its own loopback endpoint and registered broker pipes');
 }
@@ -160,7 +217,7 @@ Socket.prototype.connect = function (...args) {
   const port = typeof input === 'object' ? input?.port : input;
   const host = typeof input === 'object' ? input?.host : (normalized ? args[0][1] : args[1]);
   if (Number(port) !== expectedPort || host !== '127.0.0.1') {
-    return deny('unexpected-tcp-connection', 'connect', input, host, port);
+    return deny('unexpected-tcp-connection', 'connect', input, host, port, normalized);
   }
   return connect.apply(this, args);
 };
