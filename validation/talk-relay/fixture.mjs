@@ -84,7 +84,7 @@ const boundaryRecords = [];
 const gatewayCategories = new Set();
 const readinessObserved = { socketError: false, nonReadyHttp: false };
 const allowedBoundary = {
-  category: ["preload-ready", "denied-stock-pipe-shape", "denied-other-pipe", "denied-tcp",
+  category: ["preload-ready", "literal-loopback-lookup", "denied-stock-pipe-shape", "denied-other-pipe", "denied-tcp",
     "denied-unknown-socket", "denied-dns", "denied-datagram"],
   role: ["gateway-main", "node-main", "node-worker"],
   shape: ["none", "normalized", "options", "positional"],

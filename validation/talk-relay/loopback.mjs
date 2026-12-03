@@ -77,8 +77,14 @@ for (const owner of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Res
     "resolveCname", "resolveMx", "resolveNaptr", "resolveNs", "resolvePtr", "resolveSoa", "resolveSrv",
     "resolveTlsa", "resolveTxt", "reverse",
   ]) {
-    if (typeof owner[name] === "function") {
-      owner[name] = function denyResolution(host) {
+    const original = owner[name];
+    if (typeof original === "function") {
+      owner[name] = function denyResolution(host, ...args) {
+        // Node's exact IPv4 literal lookup returns the address without using the DNS resolver.
+        if (name === "lookup" && host === "127.0.0.1") {
+          reportBoundary("literal-loopback-lookup", { host, dnsApi: "lookup" });
+          return Reflect.apply(original, this, [host, ...args]);
+        }
         reportBoundary("denied-dns", { host, dnsApi: name === "lookup" ? "lookup" : "resolver" });
         throw new Error("Fixture rejected an unexpected Node DNS operation");
       };
