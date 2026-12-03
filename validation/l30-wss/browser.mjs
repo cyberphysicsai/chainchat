@@ -8,6 +8,14 @@ import { fixtureIdentities } from './github-fixture-data.mjs';
 
 export const controlHost = 'cc-control.test';
 export const gatewayHost = 'cc-gateway.test';
+const gatewayRejections = new Set([
+  'AUTH_REQUIRED', 'AUTH_UNAUTHORIZED', 'AUTH_TOKEN_MISSING', 'AUTH_TOKEN_MISMATCH', 'AUTH_RATE_LIMITED',
+  'CONTROL_UI_ORIGIN_NOT_ALLOWED', 'CONTROL_UI_DEVICE_IDENTITY_REQUIRED', 'DEVICE_IDENTITY_REQUIRED',
+  'DEVICE_AUTH_INVALID', 'DEVICE_AUTH_NONCE_REQUIRED', 'DEVICE_AUTH_NONCE_MISMATCH',
+  'DEVICE_AUTH_SIGNATURE_INVALID', 'PROTOCOL_MISMATCH', 'PAIRING_REQUIRED', 'PAIRING_REJECTED', 'PAIRING_EXPIRED',
+]);
+const networkFailures = ['ERR_CERT_AUTHORITY_INVALID', 'ERR_CERT_COMMON_NAME_INVALID', 'ERR_SSL_PROTOCOL_ERROR',
+  'ERR_CONNECTION_REFUSED', 'ERR_NAME_NOT_RESOLVED', 'ERR_PROXY_CONNECTION_FAILED', 'ERR_BLOCKED_BY_CLIENT'];
 
 async function until(check, label, timeoutMs = 35_000) {
   const deadline = Date.now() + timeoutMs;
@@ -65,6 +73,11 @@ function observeRemoteWebSocket(page, cdp, endpoint, origin) {
   cdp.on('Network.webSocketHandshakeResponseReceived', event => {
     get(event.requestId).upgrade = event.response.status === 101;
   });
+  cdp.on('Network.webSocketClosed', event => { get(event.requestId).closed = true; });
+  cdp.on('Network.webSocketFrameError', event => {
+    const description = String(event.errorMessage);
+    get(event.requestId).transportError = networkFailures.find(code => description.includes(code)) ?? 'other';
+  });
   // Read challenge, connect, and preview frames from the same Network request ID.
   cdp.on('Network.webSocketFrameSent', event => {
     const socket = get(event.requestId);
@@ -74,7 +87,7 @@ function observeRemoteWebSocket(page, cdp, endpoint, origin) {
     if (frame.type !== 'req') return;
     if (frame.method === 'connect') {
       socket.connect = { id: frame.id, client: frame.params?.client?.id, mode: frame.params?.client?.mode,
-        deviceId: frame.params?.device?.id };
+        deviceId: frame.params?.device?.id, sharedAuthPresent: typeof frame.params?.auth?.token === 'string' };
     } else if (frame.method === 'github.preview') {
       socket.previewRequests ??= new Map();
       socket.previewRequests.set(frame.id, { agent: frame.params?.agentId, url: frame.params?.url });
@@ -85,9 +98,16 @@ function observeRemoteWebSocket(page, cdp, endpoint, origin) {
     if (!socket.remote || event.response.opcode !== 1) return;
     let frame;
     try { frame = JSON.parse(event.response.payloadData); } catch { return; }
+    if (frame.type === 'event' && frame.event === 'connect.challenge') socket.challenge = true;
     if (frame.type === 'res') {
-      if (frame.id === socket.connect?.id && frame.ok === true && frame.payload?.type === 'hello-ok') {
-        socket.connected = frame.payload.auth?.scopes?.includes('operator.read') === true;
+      if (frame.id === socket.connect?.id) {
+        if (frame.ok === true && frame.payload?.type === 'hello-ok') {
+          socket.hello = true;
+          socket.connected = frame.payload.auth?.scopes?.includes('operator.read') === true;
+        } else if (frame.ok === false) {
+          const code = frame.error?.details?.code;
+          socket.connectError = gatewayRejections.has(code) ? code : 'other';
+        }
       }
       const request = socket.previewRequests?.get(frame.id);
       if (request) {
@@ -104,11 +124,22 @@ function observeRemoteWebSocket(page, cdp, endpoint, origin) {
     handshakes,
     socketFacts,
     denied: () => denied,
+    summarize: () => {
+      const remote = [...handshakes.values()].filter(socket => socket.remote);
+      const count = predicate => Math.min(16, remote.filter(predicate).length);
+      return { remoteCreated: Math.min(16, remote.length), approvedOrigin: count(socket => socket.approvedOrigin),
+        upgraded: count(socket => socket.upgrade), challenged: count(socket => socket.challenge),
+        connectSent: count(socket => socket.connect), deviceIdSent: count(socket => socket.connect?.deviceId),
+        sharedAuthPresent: count(socket => socket.connect?.sharedAuthPresent), hello: count(socket => socket.hello),
+        readScope: count(socket => socket.connected), closed: count(socket => socket.closed),
+        transportErrors: [...new Set(remote.map(socket => socket.transportError).filter(Boolean))].sort(),
+        connectErrors: [...new Set(remote.map(socket => socket.connectError).filter(Boolean))].sort() };
+    },
   };
 }
 
 export async function verifyBrowser({
-  port, certificate, token, admin, browserFence, playwright, chrome, chromeEnv, references, manifestFiles, stage,
+  port, certificate, token, admin, browserFence, playwright, chrome, chromeEnv, references, manifestFiles, stage, mark,
 }) {
   const origin = 'https://' + controlHost + ':' + port;
   const endpoint = 'wss://' + gatewayHost + ':' + port;
@@ -154,7 +185,8 @@ export async function verifyBrowser({
     const wire = observeRemoteWebSocket(page, cdp, endpoint, origin);
 
     stage('read the owned pairing queue before navigating Chromium');
-    assert.equal((await admin.request('device.pair.list')).pending.length, 0);
+    const initialPairings = await admin.request('device.pair.list');
+    assert.equal(initialPairings.pending.length, 0);
     const routeFor = reference => {
       const url = new URL(reference.pathname, origin);
       url.hash = new URLSearchParams({ gatewayUrl: endpoint, token }).toString();
@@ -175,22 +207,39 @@ export async function verifyBrowser({
     await page.waitForFunction(() => !location.hash.includes('token=') && !location.search.includes('token='));
 
     stage('approve only the observed remote browser device');
-    const request = await until(async () => {
-      const ids = new Set([...wire.handshakes.values()].filter(socket => socket.remote)
-        .map(socket => socket.connect?.deviceId).filter(Boolean));
-      const pending = (await admin.request('device.pair.list')).pending;
-      if (!pending.length) return null;
-      assert.equal(pending.length, 1);
-      const candidate = pending[0];
-      if (!ids.has(candidate.deviceId)) return null;
-      assert.equal(candidate.clientId, 'openclaw-control-ui');
-      assert.equal(candidate.clientMode, 'webchat');
-      assert.equal(candidate.role, 'operator');
-      assert.ok(candidate.scopes.includes('operator.read'));
-      return candidate;
-    }, 'The browser pairing request did not reach the normal device queue');
-    assert.ok(![...wire.handshakes.values()].some(socket => socket.connected));
+    const secureContext = await page.evaluate(() => ({ secureContext: globalThis.isSecureContext,
+      deviceCrypto: typeof globalThis.crypto?.getRandomValues === 'function', subtle: Boolean(globalThis.crypto?.subtle) }));
+    let queue = { pendingCount: 0, pairedDeviceObserved: false, pendingDeviceObserved: false };
+    let request;
+    try {
+      request = await until(async () => {
+        const ids = new Set([...wire.handshakes.values()].filter(socket => socket.remote)
+          .map(socket => socket.connect?.deviceId).filter(Boolean));
+        const { pending, paired } = await admin.request('device.pair.list');
+        queue = { pendingCount: Math.min(16, pending.length),
+          pairedDeviceObserved: paired.some(device => ids.has(device.deviceId)),
+          pendingDeviceObserved: pending.some(device => ids.has(device.deviceId)) };
+        assert.ok(!queue.pairedDeviceObserved && wire.summarize().hello === 0,
+          'Browser acquired a durable device grant before approval');
+        if (!pending.length) return null;
+        assert.equal(pending.length, 1);
+        const candidate = pending[0];
+        if (!queue.pendingDeviceObserved) return null;
+        assert.equal(candidate.clientId, 'openclaw-control-ui');
+        assert.equal(candidate.clientMode, 'webchat');
+        assert.equal(candidate.role, 'operator');
+        assert.ok(candidate.scopes.includes('operator.read'));
+        return candidate;
+      }, 'The browser pairing request did not reach the normal device queue');
+    } catch (error) {
+      mark('packagedWssBrowserPairing', { requestObserved: false, ...secureContext, ...queue, ...wire.summarize(),
+        blockedHttp, browserErrors, proxyDenials: browserFence.denied() });
+      throw error;
+    }
+    mark('packagedWssBrowserPairing', { requestObserved: true, ...secureContext, ...queue, ...wire.summarize() });
+    assert.ok(secureContext.secureContext && secureContext.deviceCrypto);
     const approval = await admin.request('device.pair.approve', { requestId: request.requestId });
+    assert.equal(approval.requestId, request.requestId);
     assert.equal(approval.device.deviceId, request.deviceId);
     const connected = socket => socket.remote && socket.approvedOrigin && socket.upgrade &&
       socket.connected && socket.connect?.deviceId === request.deviceId;

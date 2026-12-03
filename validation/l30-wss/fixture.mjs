@@ -204,7 +204,8 @@ try {
       tls: { enabled: true, autoGenerate: false, certPath, keyPath },
       controlUi: { enabled: true, root: uiRoot, allowedOrigins: [`https://${controlHost}:${port}`],
         github: { token: fixtureIdentities.service.token } },
-      reload: { mode: 'off' }, nodes: { pairing: { autoApproveLocal: true, sshVerify: false } } },
+      // The browser routes distinct TLS names over loopback. Require explicit pairing on that socket.
+      reload: { mode: 'off' }, nodes: { pairing: { autoApproveLocal: false, sshVerify: false } } },
     agents: { ownership: 'explicit', defaults: { workspace, skipBootstrap: true, utilityModel: '' },
       entries: { main: {}, research: { tools: { github: { profileId: fixtureIdentities.research.profileId } } } } },
     plugins: { allow: ['github'], slots: { memory: 'none' }, entries: { github: { enabled: true } } },
@@ -299,7 +300,8 @@ try {
   const admitted = new Promise((resolve, reject) => { resolveAdmin = resolve; rejectAdmin = reject; });
   admin = new GatewayClient({
     url: endpoint, deviceAuthScope: endpoint, tlsFingerprint: leaf.fingerprint256, token,
-    role: 'operator', clientName: 'cli', mode: 'backend', sharedStateMode: 'read-only',
+    // Native backend calls authenticate by the pinned local TLS endpoint and shared token.
+    role: 'operator', clientName: 'gateway-client', mode: 'backend', sharedStateMode: 'read-only',
     scopes: ['operator.admin', 'operator.read', 'operator.write'],
     deviceIdentity: {
       deviceId: sha(publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)),
@@ -328,7 +330,7 @@ try {
   const chromeEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     /^(?:SystemRoot|SYSTEMDRIVE|WINDIR|COMSPEC|PATH|PATHEXT|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|CI|NO_COLOR)$/iu.test(name)));
   const proof = await verifyBrowser({ port, certificate, token, admin, browserFence, playwright, chrome, chromeEnv,
-    references, manifestFiles: manifest.files, stage: value => { stage = value; } });
+    references, manifestFiles: manifest.files, stage: value => { stage = value; }, mark });
   stage = 'validate admitted identity, exact provider trace and unchanged configuration';
   const calls = await traces();
   for (const role of ['research', 'system']) {
