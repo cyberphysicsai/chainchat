@@ -1,0 +1,52 @@
+diff --git a/ui/src/pages/chat/components/chat-transcript-invalidation.test.ts b/ui/src/pages/chat/components/chat-transcript-invalidation.test.ts
+index 7aa74f0940ff34b8cc72aed8227013a186f62b45..b848ffe1724376c1e28f7de3952db33202b2442d 100644
+--- a/ui/src/pages/chat/components/chat-transcript-invalidation.test.ts
++++ b/ui/src/pages/chat/components/chat-transcript-invalidation.test.ts
+@@ -104,6 +104,34 @@ describe("chat transcript invalidation", () => {
+   beforeEach(installTranscriptDomMocks);
+   afterEach(resetTranscriptTestDom);
+ 
++  it("updates settled GitHub links when the checkout context arrives and retires", async () => {
++    const props = threadProps("pane-github-context", "agent:main:github-context", [
++      msg("user", "Original PR #1471"),
++      msg("assistant", "Original PR **#1471**", 2_000),
++    ]);
++    const { container, transcript, rerender } = updatingThread(props);
++    const links = () => [...container.querySelectorAll<HTMLAnchorElement>("a[data-github-kind]")];
++    onTestFinished(() => {
++      render(null, container);
++      transcript.dispose();
++    });
++
++    rerender();
++    await waitForSolid(() => expect(container.querySelector(".chat-group.assistant")).not.toBeNull());
++    expect(links()).toEqual([]);
++
++    props.githubReferences = { checkout: { owner: "example", repo: "fork" }, aliases: [] };
++    rerender();
++    await waitForSolid(() => {
++      expect(links().map((link) => link.href)).toEqual(["https://github.com/example/fork/pull/1471"]);
++      expect(links()[0]?.closest(".chat-group.assistant")).not.toBeNull();
++    });
++
++    props.githubReferences = undefined;
++    rerender();
++    await waitForSolid(() => expect(links()).toEqual([]));
++  });
++
+   it.each(["ready", "delayed"])(
+     "updates settled avatars when only the theme hat changes with a %s palette",
+     async (palette) => {
+diff --git a/ui/src/pages/chat/components/chat-transcript-projection.ts b/ui/src/pages/chat/components/chat-transcript-projection.ts
+index 1554674cdbd28e3b792ba87b68939759b155debb..469b3a71d6a0a964af15fc7691e0a54dee0ff40b 100644
+--- a/ui/src/pages/chat/components/chat-transcript-projection.ts
++++ b/ui/src/pages/chat/components/chat-transcript-projection.ts
+@@ -442,6 +442,8 @@ export function projectChatTranscript(
+     recovery.revision,
+     ...actionDependencies,
+     props.sessionKey,
++    // Settled assistant rows must update when checkout or project authorization changes.
++    JSON.stringify(props.githubReferences),
+     // Invalidate settled rows when spawn metadata arrives, not on activity/title patches.
+     avatarPlacement,
+     props.boardProvider,

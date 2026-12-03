@@ -1,17 +1,17 @@
-name: ChainChat Models and Labs browser qualification
+name: ChainChat settled checkout link qualification
 
 on:
   push:
-    branches: [codex-validation-native-model-labs-823e60f]
+    branches: [codex-validation-native-checkout-refresh-707c374]
 
 permissions:
   contents: read
 
 jobs:
   bundled-renderer:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-model-labs-823e60f'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-checkout-refresh-707c374'
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 37
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
@@ -47,11 +47,11 @@ jobs:
         working-directory: openclaw
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 823e60fcb418a5edbb139d0f3b54ae087a865ac4
+          test "$(git rev-parse HEAD)" = 707c374812113d973a6a60bc1c535aed5e97f196
           test "$(pnpm --version)" = 12.15.0
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir ui exec playwright install --only-shell --with-deps chromium
-      - name: Verify packaged Models spend and Labs controls
+      - name: Verify settled and retired checkout links in bundled Chat and Gateway
         run: |
           set -euo pipefail
           node distribution/validation/followup/qualify.mjs openclaw \
