@@ -27,6 +27,19 @@ VERSION = "0.172.0"
 PREVIEW = "Synthetic offline catalog checkpoint."
 FRAME_LIMIT = 131072
 STDERR_LIMIT = 65536
+DENIAL_LIMIT = 8
+DENIAL_WORDS = re.compile(r"\b(?:access is denied|access denied|permission denied|permissiondenied|os error 5)\b")
+STARTUP_CONTEXTS = {
+    "codex-home-metadata": ("failed to read codex_home",),
+    "codex-home-canonicalize": ("failed to canonicalize codex_home",),
+    "arg0-alias-preparation": ("could not create path aliases", "could not update path"),
+    "arg0-stale-cleanup": ("failed to clean up stale arg0 temp dirs",),
+    "config-load": ("error loading default config", "configuration is unavailable", "managed configuration",
+                    "error loading config", "error reading config"),
+    "sqlite-state-runtime": ("failed to initialize sqlite state runtime",),
+    "installation-id": ("installation_id", "installation id"),
+    "app-server-stdio": ("failed to initialize in-process app-server", "failed to start stdio", "stdio connection"),
+}
 STDERR_CATEGORIES = {
     "filesystem-access": (b"access is denied", b"permission denied", b"access denied", b"os error 5"),
     "file-not-found": (b"file not found", b"cannot find the path", b"os error 2", b"os error 3"),
@@ -144,28 +157,62 @@ def drain_stdout(pipe, messages, facts):
             pass
 
 
-def drain_stderr(pipe, facts):
-    categories = set()
-    tail = b""
-    scanned = 0
+def normalize_log_path(value):
+    return re.sub(r"/+", "/", value.casefold().replace("\\", "/"))
+
+
+def classify_denial_paths(line, known_paths):
+    normalized = normalize_log_path(line)
+    matches = {}
+    for path_class, path in known_paths.items():
+        literal = normalize_log_path(str(path))
+        for result in re.finditer(r"(?<![\w:])" + re.escape(literal) + r"(?=$|[/\s\"'<>),}:;\]])", normalized):
+            match = matches.get(result.start())
+            if match is None or len(literal) > match[0]:
+                matches[result.start()] = (len(literal), path_class)
+    if not matches and re.search(r"(?<![\w:])[a-z]:/", normalized):
+        return ["unclassified-windows-path"]
+    return sorted({path_class for _, path_class in matches.values()})
+
+
+def stderr_summary(captured, known_paths):
+    folded = captured.lower()
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", captured.decode("utf-8", errors="replace")).casefold()
+    reported = []
+    total = 0
+    for line in plain.splitlines():
+        if not DENIAL_WORDS.search(line):
+            continue
+        total += 1
+        if len(reported) >= DENIAL_LIMIT:
+            continue
+        header = line.lstrip()
+        severity = "warning" if header.startswith("warning:") else "error" if header.startswith("error:") else "detail"
+        contexts = [name for name, patterns in STARTUP_CONTEXTS.items() if any(pattern in line for pattern in patterns)]
+        reported.append({"level": severity, "contexts": contexts, "pathClasses": classify_denial_paths(line, known_paths)})
+    return {
+        "stderrCategories": sorted(name for name, patterns in STDERR_CATEGORIES.items() if any(pattern in folded for pattern in patterns)),
+        "stderrStartupContexts": [name for name, patterns in STARTUP_CONTEXTS.items() if any(pattern in plain for pattern in patterns)],
+        "stderrAccessDenials": reported,
+        "stderrAccessDenialsCapped": total > DENIAL_LIMIT,
+    }
+
+
+def drain_stderr(pipe, facts, known_paths):
+    captured = bytearray()
     try:
         while chunk := pipe.read(8192):
-            if scanned >= STDERR_LIMIT:
+            remaining = STDERR_LIMIT - len(captured)
+            if remaining == 0:
                 facts["stderrScanCapped"] = True
                 continue
-            part = chunk[:STDERR_LIMIT - scanned]
-            scanned += len(part)
-            facts["stderrScanCapped"] = facts["stderrScanCapped"] or len(part) != len(chunk)
-            window = tail + part.lower()
-            for category, patterns in STDERR_CATEGORIES.items():
-                if any(pattern in window for pattern in patterns):
-                    categories.add(category)
-            tail = window[-128:]
+            captured.extend(chunk[:remaining])
+            facts["stderrScanCapped"] = facts["stderrScanCapped"] or len(chunk) > remaining
     except OSError:
         facts["stderrReadError"] = True
     finally:
-        facts["stderrBytesScanned"] = scanned
-        facts["stderrCategories"] = sorted(categories)
+        facts["stderrBytesScanned"] = len(captured)
+        facts.update(stderr_summary(captured, known_paths))
 
 
 def write_message(pipe, method, request_id=None, params=None):
@@ -286,15 +333,23 @@ def main():
                "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp), "RUST_LOG": "warn",
                "CODEX_HOME": str(codex_home), "CODEX_APP_SERVER_MANAGED_CONFIG_PATH": str(codex_home / "managed_config.toml"),
                "OPENCLAW_HOME": str(openclaw), "OPENCLAW_STATE_DIR": str(openclaw)}
+        known_paths = {"owned-codex-home": codex_home, "owned-config": codex_home / "config.toml",
+                       "owned-managed-config": codex_home / "managed_config.toml",
+                       "owned-codex-arg0": codex_home / "tmp" / "arg0-windows",
+                       "owned-workspace": workspace, "owned-runtime": runtime, "owned-home": local_home,
+                       "owned-temp": temp, "owned-app-data": data, "owned-writable-root": writable,
+                       "owned-fixture-root": scratch, "runner-temp-ancestor": runner_temp,
+                       "windows-system-root": system, "windows-common-app-data": system.parent / "ProgramData"}
 
         with custody.empty_profile("ChainChat.CodexOffline." + uuid4().hex) as (sid, text):
             access(system, scratch, runtime, writable, text)
             with custody.codex_process(binary, workspace, env, sid) as (process, stdin, stdout, stderr):
                 facts = {"stdoutTerminal": None, "stdoutFrameCount": 0, "stderrCategories": [],
-                         "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False}
+                         "stderrBytesScanned": 0, "stderrScanCapped": False, "stderrReadError": False,
+                         "stderrStartupContexts": [], "stderrAccessDenials": [], "stderrAccessDenialsCapped": False}
                 messages = Queue(maxsize=65)
                 readers = [Thread(target=drain_stdout, args=(stdout, messages, facts), daemon=True),
-                           Thread(target=drain_stderr, args=(stderr, facts), daemon=True)]
+                           Thread(target=drain_stderr, args=(stderr, facts, known_paths), daemon=True)]
                 for thread in readers:
                     thread.start()
                 try:
