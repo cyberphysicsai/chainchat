@@ -10,22 +10,31 @@ check_root() {
 }
 
 if [[ ${1:-} == --namespace ]]; then
+  stage=namespace-arguments
+  trap 'printf "Hosted sandbox check failed at %s\n" "$stage" >&2' ERR
   [[ $# == 6 && $(id -u) == 0 ]]
   root=$2 account=$3 unit=$4 host_net=$5 host_pid=$6
   check_root
+  stage=namespace-identities
   [[ $(readlink /proc/self/ns/net) != "$host_net" && $(readlink /proc/self/ns/pid) != "$host_pid" ]]
+  stage=cgroup-limits
   [[ $(awk -F: '$1==0 {print $3}' /proc/self/cgroup) == "/system.slice/$unit.service" ]]
   group_path="/sys/fs/cgroup/system.slice/$unit.service"
   [[ $(< "$group_path/memory.max") == 1073741824 && $(< "$group_path/memory.swap.max") == 0 &&
      $(< "$group_path/pids.max") == 64 ]]
+  stage=network-disconnected
   [[ $(ip -o link show | awk -F ': ' '{print $2}') == lo ]]
   ip link set lo down
   [[ -z $(ip -o link show up) && -z $(ip route show default) && -z $(ip -6 route show default) ]]
-  for immutable in "$root/install" "$root/probe"; do
+  stage=immutable-mounts
+  [[ $(findmnt --mountpoint /run --noheadings --output FSTYPE) == tmpfs &&
+     ! -S /run/docker.sock && ! -S /run/dbus/system_bus_socket && ! -S /run/systemd/private ]]
+  for immutable in /run "$root/install" "$root/probe"; do
     findmnt --target "$immutable" --noheadings --output options | grep -Eq '(^|,)ro(,|$)'
   done
+  stage=unprivileged-identity
   [[ $(id -u "$account") -ge 1000 && $(id -g "$account") -ge 1000 ]]
-  printf '%s\n' '{"privateNetwork":true,"externalInterfaces":0,"loopbackUp":false,"privatePidNamespace":true,"installedAndProbeBytesReadOnly":true,"memoryLimitMiB":1024,"processLimit":64}'
+  printf '%s\n' '{"privateNetwork":true,"externalInterfaces":0,"loopbackUp":false,"privatePidNamespace":true,"privateRuntimeTmpfs":true,"installedAndProbeBytesReadOnly":true,"memoryLimitMiB":1024,"processLimit":64}'
   exec /usr/bin/setpriv --reuid "$account" --regid "$account" --clear-groups --no-new-privs \
     --inh-caps=-all --ambient-caps=-all --bounding-set=-all \
     /usr/bin/python3 -I -B "$root/probe/inputs.py" execute "$root"
@@ -107,7 +116,7 @@ host_pid=$(readlink /proc/self/ns/pid)
 
 sudo -n systemd-run --unit="$prefix-probe" --wait --pipe --collect --service-type=exec \
   -p PrivateNetwork=yes -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes \
-  -p InaccessiblePaths=/run -p "ReadWritePaths=$root/state" -p NoNewPrivileges=yes \
+  -p 'TemporaryFileSystem=/run:ro,nosuid,nodev,noexec,size=8M' -p "ReadWritePaths=$root/state" -p NoNewPrivileges=yes \
   -p 'RestrictAddressFamilies=AF_UNIX AF_NETLINK' -p MemoryMax=1024M -p MemorySwapMax=0 -p TasksMax=64 \
   -p RuntimeMaxSec=150s -p TimeoutStopSec=10s -p KillMode=control-group \
   /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
