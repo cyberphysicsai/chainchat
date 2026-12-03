@@ -10,6 +10,7 @@ $prefix = "ChainChat.CodexCatalog.$RunNonce"
 $owner = "ChainChat hosted Codex catalog $RunNonce"
 $directions = @('Inbound', 'Outbound')
 $activeRuleFacts = $null
+$activeFilterFacts = $null
 $enforcementClasses = @(
     'Invalid', 'Full', 'FirewallOffInProfile', 'CategoryOff', 'DisabledObject', 'InactiveProfile',
     'LocalAddressResolutionEmpty', 'RemoteAddressResolutionEmpty', 'LocalPortResolutionEmpty',
@@ -112,6 +113,44 @@ function Get-ActiveRuleFacts($Rule, [string]$Direction) {
     }
 }
 
+function Get-FilterValueClass($Value) {
+    if ($null -eq $Value) { return 'Null' }
+    if ($Value -is [array]) {
+        if ($Value.Count -eq 0) { return 'EmptyArray' }
+        if ($Value.Count -gt 1) { return 'Multiple' }
+        $Value = $Value[0]
+        if ($null -eq $Value) { return 'Null' }
+    }
+    if ($Value -is [uint16] -or $Value -is [uint32] -or $Value -is [int]) {
+        if ($Value -eq 0) { return 'Zero' }
+        if ($Value -eq 1) { return 'One' }
+        if ($Value -eq 256) { return 'ProtocolAny256' }
+        return 'OtherNumber'
+    }
+    $valueClass = Get-EnumClass $Value @('Any', 'All', '*', 'None', 'NotConfigured', 'NotApplicable',
+                                       'NotRequired', 'Required', 'NoEncap', 'Wired', 'Wireless', 'RemoteAccess')
+    if ($valueClass -eq 'Missing') { return 'EmptyString' }
+    $valueClass
+}
+
+function Get-FilterFact([object[]]$Items, [string]$Property, [string]$CimProperty,
+                        [string]$Expected, [switch]$Scalar) {
+    if ($Items.Count -ne 1) {
+        return @{ matched = $false; displayClass = 'Unavailable'; cimClass = 'Unavailable' }
+    }
+    $item = $Items[0]
+    $display = $item.PSObject.Properties[$Property]
+    $value = if ($null -ne $display) { ,$display.Value }
+    $comparison = if ($Scalar) { [string]$value } else { $value -join ',' }
+    $displayClass = if ($null -eq $display) { 'AbsentProperty' } else { Get-FilterValueClass $value }
+    $cimClass = 'Unavailable'
+    if ($item -is [Microsoft.Management.Infrastructure.CimInstance]) {
+        $raw = $item.PSBase.CimInstanceProperties[$CimProperty]
+        $cimClass = if ($null -eq $raw) { 'AbsentProperty' } else { Get-FilterValueClass $raw.Value }
+    }
+    @{ matched = $comparison -eq $Expected; displayClass = $displayClass; cimClass = $cimClass }
+}
+
 function Assert-ActiveRule([string]$Direction) {
     $matches = @(Find-ExactRules 'ActiveStore' "$prefix.$Direction")
     if ($matches.Count -ne 1) { throw 'active-count' }
@@ -130,17 +169,34 @@ function Assert-ActiveRule([string]$Direction) {
     $service = @($rule | Get-NetFirewallServiceFilter)
     $security = @($rule | Get-NetFirewallSecurityFilter)
     $application = @($rule | Get-NetFirewallApplicationFilter)
-    if ($address.Count -ne 1 -or ($address[0].LocalAddress -join ',') -ne 'Any' -or
-        ($address[0].RemoteAddress -join ',') -ne 'Any' -or
-        $port.Count -ne 1 -or [string]$port[0].Protocol -ne 'Any' -or
-        ($port[0].LocalPort -join ',') -ne 'Any' -or ($port[0].RemotePort -join ',') -ne 'Any' -or
-        $adapter.Count -ne 1 -or ($adapter[0].InterfaceAlias -join ',') -ne 'Any' -or
-        $adapterType.Count -ne 1 -or [string]$adapterType[0].InterfaceType -ne 'Any' -or
-        $service.Count -ne 1 -or [string]$service[0].Service -ne 'Any' -or
-        $security.Count -ne 1 -or [string]$security[0].Authentication -ne 'NotRequired' -or
-        ($security[0].LocalUser -join ',') -ne 'Any' -or ($security[0].RemoteUser -join ',') -ne 'Any' -or
-        ($security[0].RemoteMachine -join ',') -ne 'Any' -or
-        $application.Count -ne 1 -or [string]$application[0].Package -ne 'Any') { throw 'active-filters' }
+    $counts = [ordered]@{
+        address = [Math]::Min($address.Count, 9)
+        port = [Math]::Min($port.Count, 9)
+        interface = [Math]::Min($adapter.Count, 9)
+        interfaceType = [Math]::Min($adapterType.Count, 9)
+        service = [Math]::Min($service.Count, 9)
+        security = [Math]::Min($security.Count, 9)
+        application = [Math]::Min($application.Count, 9)
+    }
+    $fields = [ordered]@{
+        localAddress = Get-FilterFact $address LocalAddress LocalAddress Any
+        remoteAddress = Get-FilterFact $address RemoteAddress RemoteAddress Any
+        protocol = Get-FilterFact $port Protocol Protocol Any -Scalar
+        localPort = Get-FilterFact $port LocalPort LocalPort Any
+        remotePort = Get-FilterFact $port RemotePort RemotePort Any
+        interfaceAlias = Get-FilterFact $adapter InterfaceAlias InterfaceAlias Any
+        interfaceType = Get-FilterFact $adapterType InterfaceType InterfaceType Any -Scalar
+        service = Get-FilterFact $service Service ServiceName Any -Scalar
+        authentication = Get-FilterFact $security Authentication Authentication NotRequired -Scalar
+        localUser = Get-FilterFact $security LocalUser LocalUsers Any
+        remoteUser = Get-FilterFact $security RemoteUser RemoteUsers Any
+        remoteMachine = Get-FilterFact $security RemoteMachine RemoteMachines Any
+        package = Get-FilterFact $application Package Package Any -Scalar
+    }
+    if (@($fields.Values | Where-Object { -not $_.matched }).Count) {
+        $script:activeFilterFacts = @{ direction = $Direction; counts = $counts; fields = $fields }
+        throw 'active-filters'
+    }
 }
 
 function Assert-NoAuthenticatedBypass {
@@ -262,6 +318,9 @@ try {
     $line = "$stage|${kind}|$($failure.HResult)|$cimStatus|$detail"
     if ($detail -ceq 'active-enforcement' -and $null -ne $activeRuleFacts) {
         $line += '|' + (ConvertTo-Json -InputObject $activeRuleFacts -Compress -Depth 4)
+    }
+    if ($detail -ceq 'active-filters' -and $null -ne $activeFilterFacts) {
+        $line += '|' + (ConvertTo-Json -InputObject $activeFilterFacts -Compress -Depth 4)
     }
     [Console]::Out.WriteLine($line)
     exit 1

@@ -141,6 +141,16 @@ RULE_CHECK_CLASSES = {
     "edgeTraversal": {"Block", "Allow", "DeferToUser", "DeferToApp"},
     "enforcement": {*CIM_ENFORCEMENT_CLASSES, "Multiple"},
 }
+FILTER_GROUPS = {"address", "port", "interface", "interfaceType", "service", "security", "application"}
+FILTER_FIELDS = {
+    "localAddress", "remoteAddress", "protocol", "localPort", "remotePort", "interfaceAlias", "interfaceType",
+    "service", "authentication", "localUser", "remoteUser", "remoteMachine", "package",
+}
+FILTER_CLASSES = {
+    "Null", "EmptyArray", "Multiple", "Zero", "One", "ProtocolAny256", "OtherNumber", "Any", "All", "*", "None",
+    "NotConfigured", "NotApplicable", "NotRequired", "Required", "NoEncap", "Wired", "Wireless", "RemoteAccess",
+    "EmptyString", "Unrecognized", "AbsentProperty", "Unavailable",
+}
 
 
 def active_rule_diagnostics(raw):
@@ -168,6 +178,33 @@ def active_rule_diagnostics(raw):
     return values
 
 
+def active_filter_diagnostics(raw):
+    if len(raw) > 2500:
+        return None
+    try:
+        values = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if type(values) is not dict or set(values) != {"direction", "counts", "fields"}:
+        return None
+    if values["direction"] not in ("Inbound", "Outbound"):
+        return None
+    counts, fields = values["counts"], values["fields"]
+    if (type(counts) is not dict or set(counts) != FILTER_GROUPS
+            or any(type(count) is not int or not 0 <= count <= 9 for count in counts.values())):
+        return None
+    if type(fields) is not dict or set(fields) != FILTER_FIELDS:
+        return None
+    for field, check in fields.items():
+        if (type(check) is not dict or set(check) != {"matched", "displayClass", "cimClass"}
+                or type(check["matched"]) is not bool
+                or any(type(check[key]) is not str or check[key] not in FILTER_CLASSES
+                       for key in ("displayClass", "cimClass"))):
+            return None
+        check["expected"] = "NotRequired" if field == "authentication" else "Any"
+    return values
+
+
 def firewall_failure(raw, mode):
     fields = raw.split("|", 5)
     marker = re.fullmatch(
@@ -184,6 +221,9 @@ def firewall_failure(raw, mode):
             if detail == "active-enforcement" and len(fields) == 6:
                 if rule := active_rule_diagnostics(fields[5]):
                     failure.firewall_diagnostics["ruleChecks"] = rule
+            if detail == "active-filters" and len(fields) == 6:
+                if filters := active_filter_diagnostics(fields[5]):
+                    failure.firewall_diagnostics["filterChecks"] = filters
             return failure
     return CheckFailed(f"firewall-{mode.lower()}-unconfirmed")
 
