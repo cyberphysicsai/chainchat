@@ -9,13 +9,13 @@
   "playwrightSha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd",
   "chromeSha256": "7f08161bbeb2853ffe1780a9ded4985087f52efb9725d7d8207aabdd42f7cfb9",
   "fixtureFiles": {
-    "fixture.mjs": "0f29a91bda77d788cf371dd3b87a94c634d4ecd23232d2e796954c50ea16a1a3",
+    "fixture.mjs": "d1e2484219b97cbab8b911c6d52b45c051996e675620242e56976fe6b9670185",
     "loopback.mjs": "7423fac44b4d801717e1caa2d63a26046e1a3b34bf4af7e62cf15d2a172677cc",
     "provider-peer.mjs": "efd361f999ccbb5ff7d5ba87bd8feda92f36abb560f5259831f85c586f18572b",
     "media-loopback.mjs": "135c23a086a8c25a15926a64cc8366d74c4039f957289b4f08161b7aff036e32",
     "plugin-load-probe.mjs": "66ad0d994e0d9874e996e60462b520d913ac9ceb45ef94054defcbb1d4630a5e",
     "make-certificate.py": "49dd4835a911a4a76f37861b6c7c1c86685b9b8d3aee3ce5d76fd6094ca49c7b",
-    "approval-fixture.mjs": "60905689a4a4bb89989542dc9695e934c9c4a42f89664613e7e43dc78f2f3093",
+    "approval-fixture.mjs": "472ae478e01ad852866e744f96d8f316db224500abbf8e4fae4dc0faf49b4da5",
     "approval-policy.mjs": "284a989f24c8be736de78aba52340e414a9279bf40efe6373b4b2a66bb559f6a"
   }
 }

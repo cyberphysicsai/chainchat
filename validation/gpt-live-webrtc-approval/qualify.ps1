@@ -192,6 +192,7 @@ try {
         ($evidence.nativeApproval.observedDecisions -join ',') -cne 'deny,allow-once' -or
         $evidence.nativeApproval.unscopedDecisionRejected -ne $true -or $evidence.nativeApproval.wrongDeviceRejected -ne $true -or
         $evidence.nativeApproval.denialHadNoEffect -ne $true -or $evidence.nativeApproval.oneReviewedMarker -ne $true -or
+        $evidence.signedScopedReviewerOnly -ne $true -or
         $evidence.sameProviderFinals -ne $true -or $evidence.retiredSteeringDenied -ne $true -or
         $evidence.verifiedScratchTimechains -ne 2 -or $evidence.modelRequests -ne 5 -or
         $evidence.unexpectedBrowserDocuments -ne 0 -or $evidence.nodeDeniedNetwork -ne 0) {

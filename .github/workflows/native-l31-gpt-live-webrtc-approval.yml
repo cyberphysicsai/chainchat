@@ -60,8 +60,8 @@ jobs:
               throw ('Checked-out approval fixture bytes differ for ' + $Relative)
             }
           }
-          Assert-PinnedLf 'candidate-pins.json' 'b01eef27c81b2aa80a456e63999a7b8f4a2d1960c772fc3c2658d16736ac28ac'
-          Assert-PinnedLf 'qualify.ps1' '3785f06e12526ce0f6224787a3ebef9b3d4dfbc29dd3f3e0ac07c26ec3d32d20'
+          Assert-PinnedLf 'candidate-pins.json' '57bbcf0763cead99f6b8e339e59196b546a59fea05e0bd9ede6f3d607202ff4f'
+          Assert-PinnedLf 'qualify.ps1' '1c53b98c42b750d7a45d2b4eab5b7c80f266cb644e0a6ce1fabee9eae9abcc1b'
           Assert-PinnedLf 'smoke.mjs' '1dd8f9a0a46f03cbec0efefc91c98a2a6e6f1188ecce9faca385e492cabb4b45'
           Assert-PinnedLf 'verified-runtime.json' $env:CC_L31_RUNTIME_RECEIPT_SHA256
           Assert-PinnedLf 'verified-package.json' $env:CC_L31_PACKAGE_RECEIPT_SHA256

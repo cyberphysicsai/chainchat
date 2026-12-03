@@ -183,8 +183,8 @@ function toolText(messages, callId) {
  * model continuation, and verify delivery/retirement on the same provider socket. See README.
  */
 export async function exerciseApprovalFixture({
-  fixture, sessionId, owner, ownerDeviceId, noApprovalScope, otherReviewer,
-  ownerEvents, waitFor, invokeThroughModel, continuationFor, ownerVoiceStatus, finishAndRetire, onStage,
+  fixture, sessionId, reviewer, ownerDeviceId, noApprovalScope, otherReviewer,
+  reviewerEvents, waitFor, invokeThroughModel, continuationFor, ownerVoiceStatus, finishAndRetire, onStage,
 }) {
   assert.match(ownerDeviceId, /^[a-f0-9]{64}$/u);
   assert.ok(sessionId);
@@ -202,7 +202,7 @@ export async function exerciseApprovalFixture({
     await invokeThroughModel(trial, writeCall);
     onStage("approval-native-request-" + trial.key);
     const requestEvent = await waitFor(
-      () => ownerEvents.find(({ event, payload }) => event === "plugin.approval.requested" &&
+      () => reviewerEvents.find(({ event, payload }) => event === "plugin.approval.requested" &&
         payload.request?.pluginId === pluginId && payload.request.toolCallId === trial.toolCallId)?.payload,
       "the installed approval for this exact GPT-Live tool call",
       20_000,
@@ -221,7 +221,7 @@ export async function exerciseApprovalFixture({
     onStage("approval-review-boundaries-" + trial.key);
     const status = await ownerVoiceStatus();
     assert.ok(status.ok && status.active && status.sessionId === sessionId && status.sessionKey === fixture.sessionKey);
-    const { approval: pending } = await owner("approval.get", { id });
+    const { approval: pending } = await reviewer("approval.get", { id });
     assert.equal(pending.id, id);
     assert.equal(pending.status, "pending");
     approvalPresentation(pending.presentation, fixture);
@@ -233,12 +233,12 @@ export async function exerciseApprovalFixture({
       (error) => error?.code === "INVALID_REQUEST" && error.details?.reason === "APPROVAL_NOT_FOUND");
     await assert.rejects(otherReviewer("approval.resolve", resolve),
       (error) => error?.code === "INVALID_REQUEST" && error.details?.reason === "APPROVAL_NOT_FOUND");
-    assert.equal((await owner("approval.get", { id })).approval.status, "pending");
+    assert.equal((await reviewer("approval.get", { id })).approval.status, "pending");
     assert.equal(continuationFor(trial), undefined);
     await assertMarkerAbsent(fixture.markerPath);
 
     onStage("approval-owner-verdict-" + trial.key);
-    const result = await owner("approval.resolve", resolve);
+    const result = await reviewer("approval.resolve", resolve);
     assert.equal(result.applied, true);
     assertUserVerdict(result.approval, id, trial, fixture, ownerDeviceId);
     const continuation = await waitFor(() => continuationFor(trial), "model tool continuation after review", 20_000);
@@ -250,7 +250,7 @@ export async function exerciseApprovalFixture({
       assert.ok(text.includes("Successfully wrote " + Buffer.byteLength(markerText) + " bytes"));
       await assertMarkerMatches(fixture.markerPath);
     }
-    const { approval: stored } = await owner("approval.get", { id });
+    const { approval: stored } = await reviewer("approval.get", { id });
     assertUserVerdict(stored, id, trial, fixture, ownerDeviceId);
     observedDecisions.push(stored.decision);
     onStage("approval-voice-result-" + trial.key);
@@ -259,7 +259,7 @@ export async function exerciseApprovalFixture({
   }
   await assertMarkerMatches(fixture.markerPath);
   assert.deepEqual((await fs.readdir(fixture.workspace)).sort(), [...fixture.originalFiles, markerName].sort());
-  assert.equal(ownerEvents.filter(({ event, payload }) => event === "plugin.approval.requested" &&
+  assert.equal(reviewerEvents.filter(({ event, payload }) => event === "plugin.approval.requested" &&
     payload.request?.pluginId === pluginId).length, trials.length);
   return { distinctNativeRuns: runIds.size, separateApprovals: approvalIds.size, observedDecisions,
     unscopedDecisionRejected: true, wrongDeviceRejected: true, denialHadNoEffect: true,

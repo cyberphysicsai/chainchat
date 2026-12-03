@@ -187,7 +187,9 @@ const approvalMarkerPath = path.join(workspace, markerName);
 const configPath = path.join(state, "openclaw.json");
 const captured = { modelPosts: 0, received: 0, completed: 0, blockedMethod: 0, proxyDenials: 0, startedWrites: 0 };
 const events = [];
-const unrelatedEvents = [];
+const reviewerEvents = [];
+const unscopedEvents = [];
+const otherReviewerEvents = [];
 const clients = [];
 const modelRequests = new Map();
 const discoverableSkillAgents = new Set();
@@ -544,7 +546,7 @@ const peer = createServer(async (request, response) => {
     if (approvalResult) {
       const marker = await describeFixtureMarker(approvalMarkerPath).catch(() =>
         ({ exists: null, kind: "inspection-failed", size: "unknown", hashMatches: null }));
-      const relatedApprovals = events.filter(({ event, payload }) => event === "plugin.approval.requested" &&
+      const relatedApprovals = reviewerEvents.filter(({ event, payload }) => event === "plugin.approval.requested" &&
         payload?.request?.toolCallId === approvalTrial.toolCallId);
       const observedApproval = relatedApprovals.some(({ payload }) =>
         payload.request.pluginId === approvalPluginId && isFixtureRunId(payload.request.runId, runPrefixes.webrtc));
@@ -596,7 +598,7 @@ function identity() {
     privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }),
   };
 }
-async function connect(GatewayClient, endpoint, scopes, sink, observeHello, device = identity()) {
+async function connect(GatewayClient, endpoint, scopes, sink, observeHello, device = identity(), caps = []) {
   let ready = false;
   const connection = new GatewayClient({
     url: endpoint,
@@ -606,6 +608,7 @@ async function connect(GatewayClient, endpoint, scopes, sink, observeHello, devi
     clientName: "cli",
     mode: "backend",
     scopes,
+    caps,
     sharedStateMode: "read-only",
     deviceIdentity: device,
     onHelloOk: (hello) => {
@@ -753,8 +756,13 @@ try {
   const owner = await connect(GatewayClient, endpoint,
     ["operator.read", "operator.write", "operator.admin", "operator.talk", "operator.approvals"],
     events, (hello) => { ownerHello = hello; }, ownerDevice);
-  const outsider = await connect(GatewayClient, endpoint, ["operator.talk"], unrelatedEvents);
-  const otherReviewer = await connect(GatewayClient, endpoint, ["operator.approvals"], [], undefined, otherDevice);
+  const approvalCapability = ["approvals"];
+  const reviewer = await connect(GatewayClient, endpoint, ["operator.approvals"], reviewerEvents,
+    undefined, ownerDevice, approvalCapability);
+  const outsider = await connect(GatewayClient, endpoint, ["operator.talk"], unscopedEvents,
+    undefined, identity(), approvalCapability);
+  const otherReviewer = await connect(GatewayClient, endpoint, ["operator.approvals"], otherReviewerEvents,
+    undefined, otherDevice, approvalCapability);
 
   progress("chainchat-native-readiness");
   const readinessFailureClass = (error) => {
@@ -896,10 +904,11 @@ try {
   await verifyDiscoveredSkill(agentId, session);
 
   progress("verify-persisted-selected-talk-model-before-create");
-  const roster = await owner("sessions.list", {
+  const rosterParams = {
     agentId, includeGlobal: false, includeUnknown: false, configuredAgentsOnly: true,
     rowMode: "compact", source: "sessions-page", limit: 8,
-  });
+  };
+  const roster = await owner("sessions.list", rosterParams);
   const selectedSessionRows = roster.sessions.filter(({ key }) => key === session.key);
   assert.equal(selectedSessionRows.length, 1);
   const [selectedSessionRow] = selectedSessionRows;
@@ -957,8 +966,8 @@ try {
 
   progress("approval-start");
   const approval = await exerciseApprovalFixture({
-    fixture: approvalFixture, sessionId: session.sessionId, owner, ownerDeviceId: ownerDevice.deviceId,
-    noApprovalScope: outsider, otherReviewer, ownerEvents: events, waitFor, ownerVoiceStatus,
+    fixture: approvalFixture, sessionId: session.sessionId, reviewer, ownerDeviceId: ownerDevice.deviceId,
+    noApprovalScope: outsider, otherReviewer, reviewerEvents, waitFor, ownerVoiceStatus,
     onStage: progress,
     async invokeThroughModel(trial, writeCall) {
       assert.equal(activeApprovalTrial, undefined);
@@ -981,9 +990,19 @@ try {
         frame.type === "session.commentary.append" && frame.delegation_id === "fixture_approval_" + trial.key &&
         frame.content === trial.final), "the same WebRTC-sideband delegation's final", 20_000);
       const retired = await waitFor(async () => {
-        const status = await ownerVoiceStatus();
-        return status.ok && status.active === false && status.sessionKey === session.key && status.sessionId === session.sessionId;
+        try {
+          const status = await ownerVoiceStatus();
+          return status.ok && status.mode === "status" && status.active === false &&
+            status.sessionKey === session.key && status.sessionId === undefined;
+        } catch (error) {
+          if (error?.code === "INVALID_REQUEST" &&
+              error.message === "talk.client.steer requires an active browser-owned Talk run") return true;
+          throw error;
+        }
       }, "the same admitted Talk run retiring before the following trial", 8_000);
+      assert.equal(liveProvider.retired(), false, "The same sideband stays open after the consulted run retires");
+      const persisted = (await owner("sessions.list", rosterParams)).sessions.filter(({ key }) => key === session.key);
+      assert.deepEqual(persisted.map(({ sessionId }) => sessionId), [session.sessionId]);
       activeApprovalTrial = undefined;
       captured.completed++;
       return { providerFinal: providerFinal.content, runRetired: retired };
@@ -993,6 +1012,10 @@ try {
   const actualFinals = liveProvider.frames.filter(({ type, content }) =>
     type === "session.commentary.append" && trials.some(({ final }) => content === final));
   assert.deepEqual(actualFinals.map(({ delegation_id }) => delegation_id), ["fixture_approval_deny", "fixture_approval_allow"]);
+  const isApprovalRequest = ({ event }) => event === "plugin.approval.requested";
+  assert.ok(!events.some(isApprovalRequest), "The ordinary Talk connection did not advertise review support");
+  assert.ok(!unscopedEvents.some(isApprovalRequest), "Advertising support did not grant approval scope");
+  assert.ok(!otherReviewerEvents.some(isApprovalRequest), "The other scoped device must not see the owner's request");
 
   progress("verify-browser-voice-retirement");
   assert.deepEqual(await owner("talk.client.close", { sessionKey: session.key, voiceSessionId: voice.voiceSessionId }), { ok: true });
@@ -1043,6 +1066,7 @@ try {
     realAuthenticatedTalkClientCreate: true, gatewayProviderSideband: true,
     actualChromiumLoopbackAudioBothWays: true, replayDenied: true, providerBoundary: liveProvider.facts,
     sessionSelectedModelReadback: true, selectedModelAndPoI: true, nativeApproval: approval,
+    signedScopedReviewerOnly: true,
     sameProviderFinals: true, retiredSteeringDenied: true,
     verifiedScratchTimechains: 2, modelRequests: captured.modelPosts,
     nodeDeniedNetwork: 0, unexpectedBrowserDocuments: 0, refusedBrowserProxyRequests: captured.proxyDenials,
