@@ -80,7 +80,7 @@ try {
     assets: Object.keys(files).length, manifestSha256, buildId: build.buildId }));
 
   const results = {};
-  const scenarios = ['model-discovery-publication', 'model-post-sign-in-discovery'];
+  const scenarios = ['labs-controls'];
   for (const scenario of scenarios) {
     const scratch = path.join(home, 'cc-ui-' + randomUUID());
     await fs.mkdir(scratch);
