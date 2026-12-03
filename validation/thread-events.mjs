@@ -16,6 +16,11 @@ const labels = {
 const model = 'threads-event-fixture';
 const prompt = 'Answer this synthetic wake fixture with the fixed checkpoint.';
 const answer = 'L42 synthetic wake checkpoint.';
+const seeds = {
+  visible: 'L42 synthetic visible transcript seed.',
+  timer: 'L42 synthetic timer transcript seed.',
+  wake: 'L42 synthetic background transcript seed.',
+};
 const text = (content) => typeof content === 'string' ? content :
   (content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n');
 
@@ -95,6 +100,10 @@ export async function seedThreads(rpc) {
     threads[name] = { key, sessionId: result.sessionId };
   }
   assert.equal(new Set(Object.values(threads).map(({ sessionId }) => sessionId)).size, 4);
+  for (const [name, message] of Object.entries(seeds)) {
+    await rpc('chat.inject', { sessionKey: threads[name].key, agentId: 'main', message });
+    assert.ok(await assertHistory(rpc, threads[name], message));
+  }
   return threads;
 }
 
@@ -147,11 +156,17 @@ export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, mov
   mark('native-trace-directive-admitted', { onQueryOff: true, separateSessionUnchanged: true, modelRequests: 0 });
 
   moveStage('load-distinct-chat-and-observe-wall-clock-snooze');
-  await page.goto(`${origin}/chat/main/${visible.key.split(':').at(-1)}`);
+  const route = `/chat/main/${visible.key.split(':').at(-1)}`;
+  const document = await page.goto(origin + route);
+  assert.ok(document?.ok());
+  moveStage('read-selected-native-chat-transcript');
+  await page.locator('.chat-thread-inner:visible').getByText(seeds.visible, { exact: true }).waitFor();
   const sidebar = page.locator('.sidebar-session-content');
   const row = (target) => sidebar.locator(`[data-session-key="${target.key}"]`);
+  moveStage('show-seeded-active-sidebar-rows');
   await row(visible).waitFor();
   await row(timer).waitFor();
+  moveStage('observe-wall-clock-snooze');
   const until = Date.now() + 18_000;
   await patch(rpc, timer, { snoozedUntil: until });
   assert.equal((await readRow(rpc, timer)).snoozedUntil, until);
@@ -184,7 +199,7 @@ export async function verifyThreadEvents({ page, origin, rpc, waitFor, mark, mov
   await row(wake).waitFor({ state: 'visible' });
   const unread = row(wake).locator('.session-unread-dot, .session-glyph__badge--unread');
   await unread.first().waitFor({ state: 'visible' });
-  assert.ok(new URL(page.url()).pathname.endsWith('/' + visible.key.split(':').at(-1)));
+  assert.equal(new URL(page.url()).pathname, route);
   assert.equal(calls.filter(({ method }) => method === 'chat.send').length, 0);
   mark('native-background-snooze-woke-unread', { realChatSend: true, realLocalModelRequests: 1,
     durableReply: true, derivedUnread: true, visibleSessionUnchanged: true, browserDidNotSend: true });
