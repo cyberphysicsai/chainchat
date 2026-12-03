@@ -149,7 +149,7 @@ if ($env:GITHUB_OUTPUT) {
 
 $log = Join-Path $report 'talk-relay-delegation.log'
 $job = Join-Path $report 'job.jsonl'
-& $python -I -B $monitor --stage ('hosted-windows-33c4a142-poi-' + $Mode) `
+& $python -I -B $monitor --stage ('hosted-windows-' + $pins.source.Substring(0, 7) + '-poi-' + $Mode) `
     --cwd $scratch --env-file $envFile --log $log --start-mib 5632 --floor-mib 2304 `
     --job-cap-mib 3072 --baseline-seconds 6 --timeout-seconds 245 -- $node $fixture $current $scratch $Mode |
     Tee-Object -FilePath $job

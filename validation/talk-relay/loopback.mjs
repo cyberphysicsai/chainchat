@@ -67,11 +67,11 @@ if (liveMediaWorkerCandidate) registerHooks({
 const seenCategories = new Set();
 const stockPipe = /^\\\\\.\\pipe\\oc-br-[0-9a-f]{64}$/u;
 const watchedRuntimeModules = new Map([
-  ["attempt-DdvJUQYd.mjs", "embedded-attempt"],
-  ["chainchat-desktop-policy-DvL248v8.mjs", "desktop-policy"],
-  ["builtin-openclaw-CiMRXfJO.mjs", "builtin-harness"],
-  ["embedded-agent-CFcM_-x1.mjs", "embedded-agent"],
-  ["selection-CurCVqWq.mjs", "harness-selection"],
+  ["attempt", "embedded-attempt"],
+  ["chainchat-desktop-policy", "desktop-policy"],
+  ["builtin-openclaw", "builtin-harness"],
+  ["embedded-agent", "embedded-agent"],
+  ["selection", "harness-selection"],
 ]);
 const loadedRuntimeModules = new Set();
 if (gatewayMain) registerHooks({
@@ -80,7 +80,8 @@ if (gatewayMain) registerHooks({
     if (!url.startsWith("file:")) return result;
     const file = fileURLToPath(url);
     if (path.relative(path.join(runtime, "dist"), path.dirname(file)) !== "") return result;
-    const owner = watchedRuntimeModules.get(path.basename(file));
+    const name = /^(.+)-[A-Za-z0-9_-]{8}\.mjs$/u.exec(path.basename(file))?.[1];
+    const owner = watchedRuntimeModules.get(name);
     if (owner && !loadedRuntimeModules.has(owner)) {
       loadedRuntimeModules.add(owner);
       process.stderr.write("CC_TALK_POI_MODULE " + owner + "\n");
@@ -126,7 +127,7 @@ if (!isBroker) channel("undici:request:create").subscribe(({ request }) => {
       canonicalRoot: Boolean(actualPlugin && path.isAbsolute(actualPlugin) && path.relative(expectedPlugin, actualPlugin) === ""),
     };
     const stack = (new Error().stack ?? "").replaceAll("\\", "/");
-    const callers = ["attempt-DdvJUQYd", "runtime-plugins-CVoDCwMd", "prepared-model-runtime.facts-BYu9i4nc",
+    const callers = ["/dist/attempt-", "/dist/runtime-plugins-", "/dist/prepared-model-runtime.facts-",
       "agent-session-loop", "agent-harness", "openai-completions", "undici"].filter((kind) => stack.includes(kind));
     process.stderr.write("CC_TALK_POI_REGISTRY " + JSON.stringify({ role, reports, effective, desktopEnv, callers }) + "\n");
   } catch {

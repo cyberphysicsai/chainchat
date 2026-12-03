@@ -31,22 +31,23 @@ async function hashFile(file) {
   for await (const chunk of createReadStream(file)) digest.update(chunk);
   return digest.digest("hex");
 }
-const source = "33c4a1428c55337d7f0c06b9eeae8c3cb51113d0";
-const sourceTree = "8e1f6060ff93f51aeab3937e194869c2836c045b";
+const source = "d2b560e2b26135dfb32f7e7182d6953b988dd2c4";
+const sourceTree = "ebd48f4c77e8d15ce4175c3148f8eaef1366be1c";
 const skillTree = "b74f5d5318e96e0b31efc678ef14753a0787d71b";
 const skillRevision = "7fb41d7087aacc23e390441458e680d63c27d15a";
 const artifact = JSON.parse(await fs.readFile(new URL("./candidate-runtime.json", import.meta.url), "utf8"));
 assert.equal(artifact.source, source);
 assert.equal(artifact.tree, sourceTree);
 assert.equal(artifact.skillTree, skillTree);
-assert.equal(artifact.workflowRun, 47165500997);
+assert.equal(artifact.workflowRun, 47189129628);
 assert.ok(Number.isSafeInteger(artifact.artifactId) && artifact.artifactId > 0);
 const requiredFiles = [
   "release-manifest.json", "openclaw-fork.tgz", "node/node.exe", "python/python.exe",
   "node_modules/openclaw/openclaw.mjs", "node_modules/openclaw/package.json",
   "node_modules/openclaw/dist/build-info.json", "chainchat/index.js",
-  "node_modules/openclaw/dist/attempt-DdvJUQYd.mjs",
-  "node_modules/openclaw/dist/chainchat-desktop-policy-DvL248v8.mjs",
+  "node_modules/openclaw/dist/attempt-CHIWiz0B.mjs",
+  "node_modules/openclaw/dist/chainchat-desktop-policy-CCp7bK4v.mjs",
+  "node_modules/openclaw/dist/dashboard-session-title-CH1P0kCy.mjs",
   "chainchat/skill/proof-of-interaction/timechain.py",
   ...["file-access-runtime", "gateway-runtime", "plugin-entry", "run-command", "state-paths"]
     .map((name) => "node_modules/openclaw/dist/plugin-sdk/" + name + ".js"),
@@ -938,6 +939,15 @@ try {
     assert.ok(liveProvider);
     progress("gpt-live-relay-catalog");
     const session = await createExplicitlyNamedSession(agentId, "Isolated GPT-Live relay");
+    const roster = await owner("sessions.list", { agentId, rowMode: "dashboard", source: "dashboard", limit: 10 });
+    const scopedRow = roster.sessions.find(({ key }) => key === session.key);
+    assert.ok(scopedRow && scopedRow.sessionId === session.sessionId);
+    assert.equal(scopedRow.modelProvider, textProvider);
+    assert.equal(scopedRow.model, selectedModel);
+    assert.equal(scopedRow.modelOverrideSource, "user");
+    assert.notEqual(scopedRow.model, defaultModel);
+    assert.equal(captured.modelPosts, 0);
+    console.log(JSON.stringify({ exactStoredTalkModel: true }));
     const inventory = await waitFor(async () => {
       try {
         return await owner("talk.catalog", { sessionKey: session.key, provider: "openai", model: voiceModel });
@@ -1020,7 +1030,7 @@ try {
     assert.ok(!boundaryRecords.some(({ category }) => category.startsWith("denied-")));
     assert.equal(unrelatedEvents.filter(({ event }) => event === "talk.event").length, 0);
     console.log(JSON.stringify({ exactInstalledGptLiveGatewayRelay: true, releaseSource: manifest.source,
-      modelSelected: true, automaticPoI: true, stockMediaWorker: true, bidirectionalPcm: true,
+      persistedUserModel: true, modelSelected: true, automaticPoI: true, stockMediaWorker: true, bidirectionalPcm: true,
       fileReadTool: true, ownerSteered: true, directProviderDelegation: true, ownerOnlyEvents: true,
       correlatedProviderResult: true, providerClosed: true, modelPosts: captured.modelPosts }));
   } else if (enforcementUnavailable) {

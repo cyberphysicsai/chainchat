@@ -2,7 +2,7 @@ name: ChainChat Windows GPT-Live Gateway relay qualification
 
 on:
   push:
-    branches: [codex-validation-native-l31-gpt-live-relay-33c4a14]
+    branches: [codex-validation-native-l31-gpt-live-relay-d2b560e]
 
 permissions:
   actions: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   installed-talk-relay:
-    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-relay-33c4a14'
+    if: github.repository == 'cyberphysicsai/chainchat' && github.ref == 'refs/heads/codex-validation-native-l31-gpt-live-relay-d2b560e'
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -26,22 +26,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15756449616 | ConvertFrom-Json
+          $metadata = gh api repos/cyberphysicsai/chainchat/actions/artifacts/15767004310 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($metadata.name -cne 'chainchat-poi-thread-33c4a14-windows-qualification-installer' -or
-              $metadata.digest -cne 'sha256:2d4feb4c8868fd03aa32cb7171834d6b34ae30290d1c18d1f8cf1eef7004aae6' -or $metadata.expired -ne $false -or
+          if ($metadata.name -cne 'chainchat-poi-thread-d2b560e-windows-qualification-installer' -or
+              $metadata.digest -cne 'sha256:5469e22ecaf201a068e68e1cd98ad292f8b6344ca87317a6b2501b2e2ad3a98e' -or $metadata.expired -ne $false -or
               $metadata.workflow_run.head_branch -cne 'codex-validation-native-poi-thread-package' -or
-              $metadata.workflow_run.id -ne 47165500997 -or
-              $metadata.workflow_run.head_sha -cne 'd2436545cb9349d58be31f13c2f9183dc1b674f3') {
+              $metadata.workflow_run.id -ne 47189129628 -or
+              $metadata.workflow_run.head_sha -cne '67644d4821f1f1164b8340c744ad67d9acf2bca4') {
             throw 'The Windows build does not match the reviewed installer artifact.'
           }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: chainchat-poi-thread-33c4a14-windows-qualification-installer
+          name: chainchat-poi-thread-d2b560e-windows-qualification-installer
           path: ${{ runner.temp }}/cc-l31-assets
           github-token: ${{ github.token }}
           repository: cyberphysicsai/chainchat
-          run-id: '47165500997'
+          run-id: '47189129628'
       - name: Verify the executable and install in scratch without launching
         id: install
         run: |
@@ -73,12 +73,12 @@ jobs:
           $release = Join-Path $env:RUNNER_TEMP 'cc-l31-install/releases/2.0.3'
           $runtime = Join-Path $env:RUNNER_TEMP 'cc-l31-runtime.json'
           ./validation/talk-relay/hosted/qualify.ps1 -Release $release -JobMonitor ./validation/monitor_windows_build.py `
-            -RuntimePins $runtime -RuntimePinsSha256 'b081b49ccd49a2caa0c2c716a0a12b3e7191bcf3c5bb11ead19897bdc34dfb8d' -Mode gpt-live-relay
+            -RuntimePins $runtime -RuntimePinsSha256 '9f1f3f4ef38f93465b930581dbaba8dfa37e4fb1e834d35077138a72eacfaf83' -Mode gpt-live-relay
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && steps.active.outputs.l31_receipts != '' }}
         with:
-          name: chainchat-33c4a14-windows-l31-gpt-live-relay
+          name: chainchat-d2b560e-windows-l31-gpt-live-relay
           path: ${{ steps.active.outputs.l31_receipts }}
           if-no-files-found: error
           retention-days: 7
