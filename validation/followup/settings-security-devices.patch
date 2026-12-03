@@ -1,0 +1,1004 @@
+diff --git a/docs/web/control-ui/feature-reference.md b/docs/web/control-ui/feature-reference.md
+index 04111f67a..83ddb5c2d 100644
+--- a/docs/web/control-ui/feature-reference.md
++++ b/docs/web/control-ui/feature-reference.md
+@@ -54,7 +54,7 @@ Workboard sidebar entries offer pin/unpin and, with write access, confirmed boar
+     - Automations tables and conversation hover cards apply run status and next-run updates from cron events. Gateways that advertise inventory invalidation refresh job definitions and membership when that event arrives. With older Gateways, an unknown job, changed definition, incomplete page, or status-filtered table requires a list read. The visible Automations page checks scheduler status every ten minutes and can reuse the current job inventory. Reconnecting or returning to the tab refreshes immediately.
+     - Plugins: browse the installed inventory and curated store, search ClawHub, install and remove plugin code, and enable or disable installed plugins (`plugins.*`). **Install** starts immediately and accepts the staged plugin’s declared capabilities without changing your hook and model permissions. Configured install-policy warnings still require an explicit acknowledgment. Catalog categories remain available while you search. MCP server rows edit `mcp.servers` through the config methods.
+     - Skills: status, enable/disable, install, API key updates (`skills.*`).
+-    - Devices: one inventory joins paired device records, the node catalog, and live presence (`device.pair.list`, `node.list`, `system-presence`). The Gateway host is pinned first; paired clients show connection status, roles, tokens, capabilities, and commands. Duplicate pairings collapse into an expandable group, and **Clean up N stale** bulk-removes admin-confirmed offline duplicates that were auto-approved (silent local, trusted-CIDR, or SSH-verified) or predate approval provenance. Use **Edit alias** or the removal button on the paired row. An alias is a non-empty operator label of up to 64 characters that preserves the ID and client-reported name. Removal uses `node.pair.remove` or `device.pair.remove`. **Details** groups device identity, IP, scopes, token rotation/revocation, and commands into labeled facts, with **Copy device ID** beside the ID. **Pending approval** shows **Approve** and **Reject** for node reapproval and device pairing requests (`node.pair.approve`/`reject`, `device.pair.*`). Use **Connect a device** to create a mobile setup code.
++    - Devices: one inventory joins paired device records, the node catalog, and live presence (`device.pair.list`, `node.list`, `system-presence`). The Gateway host is pinned first; paired clients show connection status, roles, tokens, capabilities, and commands. Duplicate pairings collapse into an expandable group, and **Clean up N stale** bulk-removes admin-confirmed offline duplicates that were auto-approved (silent local, trusted-CIDR, or SSH-verified) or predate approval provenance. Expand a paired row to open **Actions**, where you can copy its device ID, edit its alias where supported, or remove its pairing (`node.pair.remove`, `device.pair.remove`). An alias is a non-empty operator label of up to 64 characters that preserves the ID and client-reported name. **Details** groups device identity, IP, scopes, token rotation/revocation, and commands into labeled facts, with **Copy device ID** beside the ID. Under **Pending approval**, an existing node's **Actions** menu offers **Approve** and **Reject** (`node.pair.approve`/`reject`). New nodes and device pairing requests keep visible approval and rejection buttons. Use **Connect a device** to create a mobile setup code.
+       Resource meters show Gateway host load, memory, disk, and uptime from `system.info`, and node meters appear when the node reports `hostStats`. Offline nodes with a retained snapshot show muted last-known meters with the snapshot age. The connected page refreshes host stats every 60 seconds and alongside quiet node reloads; node stats also refresh on `node.hostStats` events. Capability chips explain each capability on hover. **Desktop** opens that machine in a standalone desktop window (the docked Desktop panel stays hidden on Settings routes) and appears only when the Gateway reports an available desktop environment. Desktop sharing starts enabled on desktop nodes. On a Mac, change it under **Settings → This Mac → Capabilities → Desktop sharing**; the app reconnects automatically. CLI nodes use `desktop.host.enabled` and need a restart after config changes. An existing node may reconnect with a pending reapproval for the new command, which you approve from the row’s **Actions** menu or with `openclaw nodes approve <requestId>`. No extra Gateway allow entry is needed; an explicit deny still blocks streaming. The node needs macOS Screen Sharing or an authenticated loopback VNC server. A dashed Desktop chip explains this setup when only the command is advertised.
+ 
+     - Exec approvals: edit gateway or node allowlists and ask policy for `exec host=gateway/node` (`exec.approvals.*`).
+@@ -63,7 +63,7 @@ Workboard sidebar entries offer pin/unpin and, with write access, confirmed boar
+   <Accordion title="Config">
+     - View/edit `~/.openclaw/openclaw.json` (`config.get`, `config.set`).
+     - Settings show effective defaults in controls and placeholders without repeating “Using default” beneath every field. Customized fields retain their default reference; reset behavior is unchanged.
+-    - Settings starts with Ask OpenClaw, Profile, Appearance, and Notifications. Connections groups Gateway, Channels, Communications, Talk, Devices, and Cloud environments. Agents & Tools includes Agents, Models, Search, Plugins, Skills, MCP, Memory, and Automation. Privacy & security includes the security page, Secrets, and Approvals. System includes Infrastructure, Labs, Advanced, Debug, Logs, Updates, and About. On Appearance, find Language in Typography below Theme. Model defaults live on Models, and Gateway host details live on Gateway.
++    - Settings starts with Ask OpenClaw, Profile, Appearance, and Notifications. Connections groups Gateway, Channels, Communications, Talk, Devices, and Cloud environments. Agents & Tools includes Agents, Labs, Models, MCP, Memory, Automation, Search, Plugins, and Skills. Privacy & security includes Security, Secrets, and Approvals. System includes Infrastructure, Advanced, Debug, Logs, About, and Updates. Language leads Appearance, model defaults live on Models, and Gateway host details live on Gateway.
+     - Privacy & security shows gateway authentication, command defaults, Browser tools, and Available tools above the Approval forwarding and Policies sections. Open Devices to manage paired clients and use Connect a device for mobile pairing.
+     - Secrets (`/settings/secrets`) manages team-scoped secret and environment entries through `secrets.store.*`. Environment values remain visible, secret values are never returned after saving, Bulk Add accepts quoted multiline dotenv values, and mutation actions are hidden when the connected Gateway does not advertise them.
+     - Approvals includes newest-first, 30-day history for resolved exec, plugin, and system-agent requests. Filter by kind or page through older rows to review the decision, reason, source session, and resolver attribution recorded by the Gateway.
+diff --git a/extensions/anthropic/session-catalog-desktop.test.ts b/extensions/anthropic/session-catalog-desktop.test.ts
+index 943d37e1a..242fb87bf 100644
+--- a/extensions/anthropic/session-catalog-desktop.test.ts
++++ b/extensions/anthropic/session-catalog-desktop.test.ts
+@@ -11,21 +11,27 @@ vi.mock("./session-catalog-tree-watch.js", () => ({
+   createDirtyDirectoryWatch: createWatch,
+ }));
+ 
+-async function writeDesktopMetadata(home: string, title: string): Promise<void> {
+-  const directory = path.join(
+-    home,
+-    "Library",
+-    "Application Support",
+-    "Claude",
+-    "claude-code-sessions",
+-    "account",
+-    "workspace",
+-  );
++function libraryDesktopDir(home: string): string {
++  return path.join(home, "Library", "Application Support", "Claude");
++}
++
++async function writeDesktopMetadata(
++  desktopDir: string,
++  title: string,
++  group?: string,
++): Promise<void> {
++  const directory = path.join(desktopDir, "claude-code-sessions", "account", "workspace");
+   await fs.mkdir(directory, { recursive: true });
+   await fs.writeFile(
+     path.join(directory, "local_fixture.json"),
+-    JSON.stringify({ cliSessionId: "fixture-session", title }),
++    JSON.stringify({ cliSessionId: "fixture-session", sessionId: "local_a1", title }),
+   );
++  if (group) {
++    const leveldb = path.join(desktopDir, "Local Storage", "leveldb");
++    await fs.mkdir(leveldb, { recursive: true });
++    const records = `{"id":"cg-1","name":"${group}"}{"code:local_a1":"cg-1"}`;
++    await fs.writeFile(path.join(leveldb, "000001.log"), records);
++  }
+ }
+ 
+ describe("Claude Desktop overlay cache", () => {
+@@ -50,16 +56,17 @@ describe("Claude Desktop overlay cache", () => {
+ 
+   afterEach(async () => {
+     await watch.close();
++    vi.unstubAllEnvs();
+     vi.restoreAllMocks();
+     await fs.rm(home, { recursive: true, force: true });
+   });
+ 
+   it("retains clean coverage but refreshes metadata when watch coverage becomes unknown", async () => {
+-    await writeDesktopMetadata(home, "Before");
++    await writeDesktopMetadata(libraryDesktopDir(home), "Before");
+     const first = await readDesktopOverlay(home);
+     expect(first.active.get("fixture-session")?.title).toBe("Before");
+ 
+-    await writeDesktopMetadata(home, "After");
++    await writeDesktopMetadata(libraryDesktopDir(home), "After");
+     expect(await readDesktopOverlay(home)).toBe(first);
+     expect(first.active.get("fixture-session")?.title).toBe("Before");
+ 
+@@ -71,9 +78,9 @@ describe("Claude Desktop overlay cache", () => {
+   it("keeps an absent Desktop store cached until the sixty-second backstop", async () => {
+     const absent = await readDesktopOverlay(home);
+     expect(absent.active.size).toBe(0);
+-    expect(closeWatch).toHaveBeenCalledOnce();
++    expect(createWatch).not.toHaveBeenCalled();
+ 
+-    await writeDesktopMetadata(home, "Created");
++    await writeDesktopMetadata(libraryDesktopDir(home), "Created");
+     now += 59_999;
+     expect(await readDesktopOverlay(home)).toBe(absent);
+ 
+@@ -81,4 +88,58 @@ describe("Claude Desktop overlay cache", () => {
+     const refreshed = await readDesktopOverlay(home);
+     expect(refreshed.active.get("fixture-session")?.title).toBe("Created");
+   });
++
++  it.runIf(process.platform === "win32")(
++    "follows one Windows profile when Desktop migrates its session and group stores",
++    async () => {
++      const local = path.join(home, "redirected-local");
++      const roaming = path.join(home, "redirected-roaming");
++      vi.stubEnv("USERPROFILE", home);
++      vi.stubEnv("LOCALAPPDATA", local);
++      vi.stubEnv("APPDATA", roaming);
++      const layouts = [
++        path.join(roaming, "Claude"),
++        path.join(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude"),
++        path.join(local, "Claude-Data", "claude_pzs8sxrjxfjjc"),
++      ];
++      await writeDesktopMetadata(libraryDesktopDir(home), "Legacy fallback", "Fallback group");
++      await writeDesktopMetadata(
++        path.join(local, "Claude-Data", "claude_other"),
++        "Unrelated profile",
++      );
++      for (const [index, desktopDir] of layouts.entries()) {
++        const title = `Windows store ${index}`;
++        const group = `Windows group ${index}`;
++        await writeDesktopMetadata(desktopDir, title, group);
++        const overlay = await readDesktopOverlay(home, true);
++        expect(overlay.active.get("fixture-session")).toMatchObject({ title, customGroup: group });
++        expect(createWatch).toHaveBeenLastCalledWith(
++          path.join(desktopDir, "claude-code-sessions"),
++          3,
++        );
++      }
++      expect(createWatch).toHaveBeenCalledTimes(3);
++      expect(closeWatch).toHaveBeenCalledTimes(2);
++    },
++  );
++
++  it.runIf(process.platform === "win32")(
++    "keeps an explicit home separate from the process user's redirected Windows profile",
++    async () => {
++      const roaming = path.join(home, "process-roaming");
++      const explicit = path.join(home, "other-home");
++      vi.stubEnv("USERPROFILE", home);
++      vi.stubEnv("APPDATA", roaming);
++      await writeDesktopMetadata(path.join(roaming, "Claude"), "Process user", "Process group");
++      await writeDesktopMetadata(
++        path.join(explicit, "AppData", "Roaming", "Claude"),
++        "Explicit user",
++        "Explicit group",
++      );
++      expect((await readDesktopOverlay(explicit)).active.get("fixture-session")).toMatchObject({
++        title: "Explicit user",
++        customGroup: "Explicit group",
++      });
++    },
++  );
+ });
+diff --git a/extensions/anthropic/session-catalog-desktop.ts b/extensions/anthropic/session-catalog-desktop.ts
+index 6ae46bdef..b5d38493d 100644
+--- a/extensions/anthropic/session-catalog-desktop.ts
++++ b/extensions/anthropic/session-catalog-desktop.ts
+@@ -12,7 +12,6 @@ import { containsAsciiControlCharacter } from "openclaw/plugin-sdk/string-normal
+ import {
+   childDirectories,
+   createCatalogJsonReader,
+-  desktopSessionsDir,
+   setBoundedCache,
+ } from "./session-catalog-scan.js";
+ import {
+@@ -21,6 +20,40 @@ import {
+ } from "./session-catalog-tree-watch.js";
+ 
+ const groupCache = new Map<string, { signature: string; assignments: Map<string, string> }>();
++const WINDOWS_CLAUDE_PACKAGE = "Claude_pzs8sxrjxfjjc";
++
++function desktopProfileCandidates(homeDir: string): string[] {
++  const legacyHomePath = path.join(homeDir, "Library", "Application Support", "Claude");
++  if (process.platform !== "win32") {
++    return [legacyHomePath];
++  }
++  const userProfile = process.env.USERPROFILE?.trim();
++  // A caller looking up a different home must not inherit the process user's AppData paths.
++  const processProfile = Boolean(userProfile && path.relative(homeDir, userProfile) === "");
++  const appData = (name: "LOCALAPPDATA" | "APPDATA", fallback: "Local" | "Roaming") => {
++    const configured = processProfile ? process.env[name]?.trim() : undefined;
++    return configured && path.isAbsolute(configured)
++      ? configured
++      : path.join(homeDir, "AppData", fallback);
++  };
++  const local = appData("LOCALAPPDATA", "Local");
++  return [
++    path.join(local, "Claude-Data", WINDOWS_CLAUDE_PACKAGE.toLowerCase()),
++    path.join(local, "Packages", WINDOWS_CLAUDE_PACKAGE, "LocalCache", "Roaming", "Claude"),
++    path.join(appData("APPDATA", "Roaming"), "Claude"),
++    legacyHomePath,
++  ];
++}
++
++async function findDesktopProfile(homeDir: string): Promise<string | undefined> {
++  for (const candidate of desktopProfileCandidates(homeDir)) {
++    const stat = await fs.stat(path.join(candidate, "claude-code-sessions")).catch(() => undefined);
++    if (stat?.isDirectory()) {
++      return candidate;
++    }
++  }
++  return undefined;
++}
+ 
+ const LEVELDB_FOOTER_BYTES = 48;
+ const LEVELDB_BLOCK_TRAILER_BYTES = 5;
+@@ -260,17 +293,10 @@ function scanGroupRecords(text: string, parsed: ParsedGroups): void {
+  * This reads only labels and local-session assignments; it never mutates Desktop account state.
+  */
+ async function readClaudeDesktopCustomGroups(
+-  homeDir: string,
++  desktopDir: string,
+   forceRefresh = false,
+ ): Promise<Map<string, string>> {
+-  const root = path.join(
+-    homeDir,
+-    "Library",
+-    "Application Support",
+-    "Claude",
+-    "Local Storage",
+-    "leveldb",
+-  );
++  const root = path.join(desktopDir, "Local Storage", "leveldb");
+   const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+   const files = await Promise.all(
+     entries
+@@ -486,13 +512,13 @@ export function parsePullRequestSummary(
+ }
+ 
+ async function readDesktopMetadata(
+-  homeDir: string,
++  desktopDir: string,
+   forceRefresh?: boolean,
+ ): Promise<DesktopOverlay> {
+   const active = new Map<string, DesktopSessionMetadata>();
+   const archived = new Set<string>();
+-  const customGroups = await readClaudeDesktopCustomGroups(homeDir, forceRefresh);
+-  for (const accountDir of await childDirectories(desktopSessionsDir(homeDir))) {
++  const customGroups = await readClaudeDesktopCustomGroups(desktopDir, forceRefresh);
++  for (const accountDir of await childDirectories(path.join(desktopDir, "claude-code-sessions"))) {
+     for (const workspaceDir of await childDirectories(accountDir)) {
+       const entries = await fs.readdir(workspaceDir).catch(() => []);
+       for (const name of entries) {
+@@ -526,6 +552,7 @@ async function readDesktopMetadata(
+ }
+ 
+ type DesktopOverlayCacheEntry = {
++  desktopDir?: string;
+   watch?: DirtyDirectoryWatch;
+   refreshedAt: number;
+   refreshing: boolean;
+@@ -562,22 +589,29 @@ export async function readDesktopOverlay(
+     setBoundedCache(desktopOverlays, homeDir, entry, 8);
+     return entry.overlay;
+   }
+-  const watch = entry?.watch ?? createDirtyDirectoryWatch(desktopSessionsDir(homeDir), 3);
+   const current: DesktopOverlayCacheEntry = {
+-    watch,
++    desktopDir: entry?.desktopDir,
++    watch: entry?.watch,
+     refreshedAt: performance.now(),
+     refreshing: true,
+     overlay: Promise.resolve(emptyDesktopOverlay),
+   };
+   current.overlay = (async () => {
+-    const stat = await fs.stat(desktopSessionsDir(homeDir)).catch(() => undefined);
+-    if (!stat?.isDirectory()) {
+-      // An absent Desktop store is rechecked on the 60s overlay TTL, never on each CLI poll.
+-      await watch.close();
++    // Recheck layouts with the overlay TTL so an in-place Desktop upgrade can change its root.
++    const desktopDir = await findDesktopProfile(homeDir);
++    if (current.desktopDir !== desktopDir) {
++      const previous = current.watch;
++      current.desktopDir = desktopDir;
+       current.watch = undefined;
++      await previous?.close();
++    }
++    if (!desktopDir) {
+       return emptyDesktopOverlay;
+     }
+-    return readDesktopMetadata(homeDir, forceRefresh);
++    if (desktopOverlays.get(homeDir) === current) {
++      current.watch ??= createDirtyDirectoryWatch(path.join(desktopDir, "claude-code-sessions"), 3);
++    }
++    return readDesktopMetadata(desktopDir, forceRefresh);
+   })().finally(() => {
+     current.refreshing = false;
+   });
+diff --git a/extensions/anthropic/session-catalog-scan.ts b/extensions/anthropic/session-catalog-scan.ts
+index b53f45ca9..5c0a3a103 100644
+--- a/extensions/anthropic/session-catalog-scan.ts
++++ b/extensions/anthropic/session-catalog-scan.ts
+@@ -401,10 +401,6 @@ export async function readProjectsTreeSnapshot(
+   return current.pending;
+ }
+ 
+-export function desktopSessionsDir(homeDir: string): string {
+-  return path.join(homeDir, "Library", "Application Support", "Claude", "claude-code-sessions");
+-}
+-
+ export function configuredClaudeConfigDir(
+   env: NodeJS.ProcessEnv = process.env,
+ ): string | undefined {
+@@ -418,7 +414,7 @@ export function gatewayClaudeScanOptions(allowProcessHomeFallback?: boolean): {
+ } {
+   const configDir = configuredClaudeConfigDir();
+   // Upstream Claude Code's "Respect CLAUDE_CONFIG_DIR everywhere" convention replaces ~/.claude.
+-  // Claude Desktop stays HOME/Library-scoped, so isolated scans exclude its metadata.
++  // Claude Desktop uses the OS profile, so isolated CLI scans exclude its metadata.
+   return {
+     ...(configDir ? { configDir } : {}),
+     includeDesktop: allowProcessHomeFallback !== false,
+diff --git a/ui/src/app-navigation-groups.test.ts b/ui/src/app-navigation-groups.test.ts
+index d4991bea1..086f59231 100644
+--- a/ui/src/app-navigation-groups.test.ts
++++ b/ui/src/app-navigation-groups.test.ts
+@@ -26,6 +26,50 @@ it("titles the device route after the actual device, as its page does", () => {
+   expect(pageTitleForRoute("about")).toBe("About");
+ });
+ 
++it("orders browser Settings groups and keeps Labs in Agents & Tools", () => {
++  expect(visibleSettingsNavigationGroups(true)).toEqual([
++    {
++      key: "custodian",
++      labelKey: null,
++      routes: ["custodian", "profile", "appearance", "notifications"],
++    },
++    {
++      key: "connection",
++      labelKey: "nav.settingsGroupConnections",
++      routes: ["connection", "channels", "communications", "talk", "devices", "cloud-workers"],
++    },
++    {
++      key: "agents",
++      labelKey: "nav.settingsGroupAgents",
++      routes: [
++        "agents",
++        "labs",
++        "model-providers",
++        "mcp",
++        "memory",
++        "automation",
++        "search",
++        "plugin-settings",
++        "skill-settings",
++      ],
++    },
++    {
++      key: "security",
++      labelKey: "nav.settingsGroupSecurity",
++      routes: ["security", "secrets", "approvals"],
++    },
++    {
++      key: "infrastructure",
++      labelKey: "nav.settingsGroupSystem",
++      routes: ["infrastructure", "advanced", "debug", "logs", "about", "updates"],
++    },
++  ]);
++  const nonAdminRoutes = visibleSettingsNavigationGroups(false).flatMap((group) => group.routes);
++  expect(nonAdminRoutes).not.toContain("labs");
++  expect(nonAdminRoutes).not.toContain("security");
++  expect(nonAdminRoutes).toContain("approvals");
++});
++
+ it.each([true, false])("shows device settings only with the capability, admin=%s", (canAdmin) => {
+   const capability: Device = {
+     snapshot: createNativeDeviceSettingsSnapshot(),
+diff --git a/ui/src/app-navigation.ts b/ui/src/app-navigation.ts
+index cfcf379a3..bd9c1e5fe 100644
+--- a/ui/src/app-navigation.ts
++++ b/ui/src/app-navigation.ts
+@@ -186,13 +186,14 @@ const SETTINGS_NAVIGATION_GROUPS = [
+     labelKey: "nav.settingsGroupAgents",
+     routes: [
+       "agents",
++      "labs",
+       "model-providers",
+-      "search",
+-      "plugin-settings",
+-      "skill-settings",
+       "mcp",
+       "memory",
+       "automation",
++      "search",
++      "plugin-settings",
++      "skill-settings",
+     ],
+   },
+   {
+@@ -201,7 +202,7 @@ const SETTINGS_NAVIGATION_GROUPS = [
+   },
+   {
+     labelKey: "nav.settingsGroupSystem",
+-    routes: ["infrastructure", "labs", "advanced", "debug", "logs", "updates", "about"],
++    routes: ["infrastructure", "advanced", "debug", "logs", "about", "updates"],
+   },
+ ] as const satisfies readonly SettingsNavigationGroup[];
+ 
+diff --git a/ui/src/components/settings-sidebar.test.tsx b/ui/src/components/settings-sidebar.test.tsx
+index 94b7836d3..0bed0c8d6 100644
+--- a/ui/src/components/settings-sidebar.test.tsx
++++ b/ui/src/components/settings-sidebar.test.tsx
+@@ -354,9 +354,10 @@ describe("settings sidebar search", () => {
+     // Management surfaces moved back to the workspace sidebar.
+     expect(allLabels).not.toContain("Activity");
+     expect(allLabels).not.toContain("Sessions");
+-    expect(allLabels).toContain("Privacy & security");
+-    expect(allLabels.indexOf("Updates")).toBe(allLabels.indexOf("Logs") + 1);
+-    expect(allLabels.indexOf("About")).toBe(allLabels.indexOf("Updates") + 1);
++    expect(allLabels).toContain("Security");
++    expect(labels(".settings-sidebar__group-label")).toContain("Privacy & security");
++    expect(allLabels.indexOf("About")).toBe(allLabels.indexOf("Logs") + 1);
++    expect(allLabels.indexOf("Updates")).toBe(allLabels.indexOf("About") + 1);
+ 
+     enterQuery("  ThEmE  ");
+     expect(labels()).toEqual(["Appearance"]);
+diff --git a/ui/src/e2e/device-platform-family.real-gateway.e2e.test.ts b/ui/src/e2e/device-platform-family.real-gateway.e2e.test.ts
+index 18fe90e15..5c0901282 100644
+--- a/ui/src/e2e/device-platform-family.real-gateway.e2e.test.ts
++++ b/ui/src/e2e/device-platform-family.real-gateway.e2e.test.ts
+@@ -365,11 +365,11 @@ suite.define(() => {
+                   await closedOwner.click();
+                 }
+                 await orphanRow.locator(":scope > summary").click();
+-                await orphanRow
+-                  .locator(
+-                    ':scope > .device-entry__body > .device-entry__actions > [data-device-action="remove"]',
+-                  )
+-                  .click();
++                const actions = orphanRow.locator(
++                  ":scope > .device-entry__body > .device-entry__actions",
++                );
++                await actions.getByRole("button", { name: "Actions", exact: true }).click();
++                await actions.getByRole("menuitem", { name: "Remove…", exact: true }).click();
+                 await page
+                   .locator("openclaw-modal-dialog")
+                   .last()
+diff --git a/ui/src/i18n/locales/en-preferences.ts b/ui/src/i18n/locales/en-preferences.ts
+index e75684ac4..35c8d3b67 100644
+--- a/ui/src/i18n/locales/en-preferences.ts
++++ b/ui/src/i18n/locales/en-preferences.ts
+@@ -90,7 +90,11 @@ const enPreferences = {
+         reportedServe: "Through Tailscale Serve.",
+         reportedFunnel: "Through Tailscale Funnel.",
+       },
++      deviceAuthentication: "Device authentication",
+       devicesDescription: "Manage paired devices and connection requests.",
++      mobilePairing: "Mobile pairing",
++      mobilePairingDescription: "Connect a phone or tablet with a setup code.",
++      pairMobile: "Pair mobile device",
+       execPolicy: "Gateway command defaults",
+       execPolicyValue: {
+         deny: "Deny",
+diff --git a/ui/src/i18n/locales/en.ts b/ui/src/i18n/locales/en.ts
+index 6b52003b9..101b2a2b7 100644
+--- a/ui/src/i18n/locales/en.ts
++++ b/ui/src/i18n/locales/en.ts
+@@ -1053,7 +1053,7 @@ const startupEnglish = {
+     aiAgents: "Agent defaults",
+     modelSetup: "Models",
+     memoryImport: "Import memory",
+-    security: "Privacy & security",
++    security: "Security",
+     secrets: "Secrets",
+     debug: "Debug",
+     logs: "Logs",
+diff --git a/ui/src/pages/config/security.test.tsx b/ui/src/pages/config/security.test.tsx
+index d8cb8949c..c94ba1cf4 100644
+--- a/ui/src/pages/config/security.test.tsx
++++ b/ui/src/pages/config/security.test.tsx
+@@ -73,7 +73,9 @@ describe("Security", () => {
+     expect(
+       expectRowByTitle(container, "Gateway command defaults").matches("button:not(:disabled)"),
+     ).toBe(true);
+-    expect(expectRowByTitle(container, "Devices").matches("button:not(:disabled)")).toBe(true);
++    expect(
++      expectRowByTitle(container, "Device authentication").matches("button:not(:disabled)"),
++    ).toBe(true);
+   });
+ 
+   it.each([
+@@ -175,7 +177,7 @@ describe("Security", () => {
+   it.each([
+     ["Gateway authentication", "onOpenGatewaySettings"],
+     ["Network access", "onOpenGatewaySettings"],
+-    ["Devices", "onOpenDevices"],
++    ["Device authentication", "onOpenDevices"],
+     ["Gateway command defaults", "onOpenDevices"],
+     ["Approvals", "onOpenApprovals"],
+   ] as const)("opens the owner of %s", (title, handler) => {
+@@ -185,6 +187,18 @@ describe("Security", () => {
+     expect(open).toHaveBeenCalledOnce();
+   });
+ 
++  it("opens the native pairing flow only when the page supplies the action", () => {
++    const denied = renderSecurity();
++    const disabled = expectRowByTitle(denied.container, "Mobile pairing").querySelector("button");
++    expect(disabled?.disabled).toBe(true);
++    const onPairMobile = vi.fn();
++    const allowed = renderSecurity({}, { onPairMobile });
++    const button = expectRowByTitle(allowed.container, "Mobile pairing").querySelector("button");
++    expect(button?.disabled).toBe(false);
++    button?.click();
++    expect(onPairMobile).toHaveBeenCalledOnce();
++  });
++
+   it.each([
+     [
+       "full",
+@@ -549,3 +563,42 @@ it("retires host policy reads across reconnects of the same client", async () =>
+   await oldRead.promise;
+   await waitForSolid(() => expect(policy()).toBe("Deny"));
+ });
++
++it("tracks live permission and method support for mobile pairing", async () => {
++  const openDevicePairSetup = vi.fn(async () => true);
++  const live = createApplicationGateway(createApplicationGatewaySnapshot());
++  const createSnapshot = (scope: string, methods: string[]) =>
++    createApplicationGatewaySnapshot({
++      phase: "connected",
++      client: { request: vi.fn() } as unknown as GatewayBrowserClient,
++      hello: { auth: { role: "operator", scopes: [scope] }, features: { methods } } as GatewayHello,
++    });
++  const context = completeConfigContext({
++    gateway: live.gateway,
++    overlays: { snapshot: {}, subscribe: () => () => undefined, openDevicePairSetup },
++  } as unknown as ApplicationContext);
++  const { container } = mountSolid(() => (
++    <SecurityPage
++      context={context}
++      configBusy={false}
++      configObject={{}}
++      buildEditor={() => undefined}
++    />
++  ));
++  const button = expectDefined(
++    expectRowByTitle(container, "Mobile pairing").querySelector("button"),
++    "mobile pairing action",
++  );
++  live.publish(createSnapshot("operator.read", ["device.pair.setupCode"]));
++  await waitForSolid(() => expect(button.disabled).toBe(true));
++  live.publish(createSnapshot("operator.admin", []));
++  await waitForSolid(() => expect(button.disabled).toBe(true));
++  live.publish(createSnapshot("operator.admin", ["device.pair.setupCode"]));
++  await waitForSolid(() => expect(button.disabled).toBe(false));
++  button.click();
++  expect(openDevicePairSetup).toHaveBeenCalledOnce();
++  live.publish({ ...live.gateway.snapshot, phase: "reconnecting" });
++  await waitForSolid(() => expect(button.disabled).toBe(true));
++  button.click();
++  expect(openDevicePairSetup).toHaveBeenCalledOnce();
++});
+diff --git a/ui/src/pages/config/security.tsx b/ui/src/pages/config/security.tsx
+index 68256591d..8bf59e0bd 100644
+--- a/ui/src/pages/config/security.tsx
++++ b/ui/src/pages/config/security.tsx
+@@ -33,6 +33,7 @@ export type SecurityViewProps = {
+   configBusy: boolean;
+   onOpenGatewaySettings?: () => void;
+   onOpenDevices?: () => void;
++  onPairMobile?: () => void;
+   onBrowserEnabledToggle?: (enabled: boolean) => void;
+   /** An empty profile clears the setting, returning to the Gateway default. */
+   onToolProfileChange?: (profile: string) => void;
+@@ -125,10 +126,24 @@ function GatewayAccessSection(props: SecurityViewProps) {
+         onClick={() => props.onOpenGatewaySettings?.()}
+       />
+       <SettingsNavRow
+-        title={t("tabs.devices")}
++        title={t("quickSettings.security.deviceAuthentication")}
+         description={t("quickSettings.security.devicesDescription")}
+         onClick={() => props.onOpenDevices?.()}
+       />
++      <SettingsRow
++        title={t("quickSettings.security.mobilePairing")}
++        description={t("quickSettings.security.mobilePairingDescription")}
++        control={
++          <button
++            type="button"
++            class="btn"
++            disabled={!props.onPairMobile}
++            onClick={() => props.onPairMobile?.()}
++          >
++            {t("quickSettings.security.pairMobile")}
++          </button>
++        }
++      />
+     </SettingsSection>
+   );
+ }
+@@ -296,6 +311,11 @@ export function SecurityPage(props: {
+       configBusy={props.configBusy}
+       onOpenGatewaySettings={() => props.context.navigate("infrastructure")}
+       onOpenDevices={() => props.context.navigate("devices")}
++      onPairMobile={
++        canCallGatewayMethod(connection.snapshot, "device.pair.setupCode", "operator.admin")
++          ? () => void props.context.overlays.openDevicePairSetup()
++          : undefined
++      }
+       onOpenApprovals={() => props.context.navigate("approvals")}
+       onBrowserEnabledToggle={(enabled) =>
+         enabled
+diff --git a/ui/src/pages/config/settings-targets.ts b/ui/src/pages/config/settings-targets.ts
+index bafef4082..79d9fb8a0 100644
+--- a/ui/src/pages/config/settings-targets.ts
++++ b/ui/src/pages/config/settings-targets.ts
+@@ -210,6 +210,8 @@ export const SETTINGS_SEARCH_TARGETS = {
+       "quickSettings.security.execPolicy",
+       "quickSettings.security.browserEnabled",
+       "quickSettings.security.toolProfile",
++      "quickSettings.security.deviceAuthentication",
++      "quickSettings.security.mobilePairing",
+     ],
+   },
+   secrets: {
+diff --git a/ui/src/pages/config/view-appearance.browser.test.tsx b/ui/src/pages/config/view-appearance.browser.test.tsx
+index 98e4dc828..8520557d1 100644
+--- a/ui/src/pages/config/view-appearance.browser.test.tsx
++++ b/ui/src/pages/config/view-appearance.browser.test.tsx
+@@ -145,6 +145,16 @@ describe("config appearance preferences", () => {
+     );
+   });
+ 
++  it("starts Appearance with the existing Language control", () => {
++    const { container } = renderAppearance();
++    const page = required(container, ".settings-page", HTMLElement);
++    const language = required(container, "#settings-language", HTMLElement);
++    const typography = required(container, "#settings-appearance-typography", HTMLElement);
++    expect(page.firstElementChild).toBe(typography);
++    expect(typography.querySelector(".settings-group")?.firstElementChild).toBe(language);
++    expect(page.querySelector(".settings-row")).toBe(settingsRow(language, "Language"));
++  });
++
+   it("identifies profile-owned typography", async () => {
+     const { container } = renderAppearance({ fontUiProvenance: "profile" });
+     await updatePickers(container);
+diff --git a/ui/src/pages/config/view-appearance.tsx b/ui/src/pages/config/view-appearance.tsx
+index a83d13544..337d69d24 100644
+--- a/ui/src/pages/config/view-appearance.tsx
++++ b/ui/src/pages/config/view-appearance.tsx
+@@ -276,6 +276,7 @@ export function AppearanceSection(props: ConfigProps) {
+   });
+   return (
+     <SettingsPage>
++      <TextSection {...props} presentedTheme={presentedTheme()} />
+       <section id={APPEARANCE_SETTINGS_TARGET_IDS.theme} class="settings-section">
+         <SettingsSectionHeader title={t("configView.appearance.theme")} />
+         <p class="settings-section__desc">{t("configView.appearance.chooseTheme")}</p>
+@@ -584,7 +585,6 @@ export function AppearanceSection(props: ConfigProps) {
+         </div>
+         <p class="settings-section__desc settings-section__scope">{themeScope()}</p>
+       </section>
+-      <TextSection {...props} presentedTheme={presentedTheme()} />
+       <AppearanceBackground />
+       <ChatPreferencesSection {...props} />
+       <MediaDevicesSection {...props} />
+diff --git a/ui/src/pages/devices/devices-page.test-support.tsx b/ui/src/pages/devices/devices-page.test-support.tsx
+index 21e8cae56..866d55908 100644
+--- a/ui/src/pages/devices/devices-page.test-support.tsx
++++ b/ui/src/pages/devices/devices-page.test-support.tsx
+@@ -252,12 +252,27 @@ export async function selectEntryAction(
+   // Let initial native readiness settle before keeping an interactive row reference.
+   await waitForSolid(() => expect(container.textContent).toContain(name));
+   openDeviceDisclosures(container);
+-  const selector = `[data-device-action="${action}"]`;
++  const inPairedMenu = action === "remove" || action === "editAlias";
++  const triggerSelector = '[data-device-action="pairedActions"]';
++  const selector = inPairedMenu
++    ? `[role="menuitem"][data-value="${action}"]`
++    : `[data-device-action="${action}"]`;
+   const row = [...container.querySelectorAll(".device-entry")].find(
+     (entry) =>
+       entry.querySelector(".settings-row__title")?.textContent === name &&
+-      entry.querySelector(selector) !== null,
++      entry.querySelector(inPairedMenu ? triggerSelector : selector) !== null,
+   );
++  if (inPairedMenu) {
++    const trigger = expectDefined(
++      row?.querySelector<HTMLButtonElement>(triggerSelector),
++      "paired device actions",
++    );
++    trigger.click();
++    await waitForSolid(() => {
++      expect(trigger.getAttribute("aria-expanded")).toBe("true");
++      expect(row?.querySelector(selector)).toBeInstanceOf(HTMLButtonElement);
++    });
++  }
+   expectDefined(row?.querySelector<HTMLButtonElement>(selector), `device action ${action}`).click();
+   await Promise.resolve();
+   flush();
+diff --git a/ui/src/pages/devices/entry-actions.tsx b/ui/src/pages/devices/entry-actions.tsx
+index 70abcdd3c..7a5234fd8 100644
+--- a/ui/src/pages/devices/entry-actions.tsx
++++ b/ui/src/pages/devices/entry-actions.tsx
+@@ -1,8 +1,10 @@
+ import { createUniqueId, Show } from "solid-js";
+ import { openDesktopFocus } from "../../components/desktop/desktop-focus-window.ts";
+-import { Menu } from "../../components/solid/menu.tsx";
++import { Menu, type MenuEntry } from "../../components/solid/menu.tsx";
+ import { registerDevicesEnglish } from "../../i18n/locales/en-devices.ts";
++import { copyToClipboard } from "../../lib/clipboard.ts";
+ import { t, registerEnglishCatalog } from "../../lib/reactive/i18n.ts";
++import { showToast } from "../../lib/toast.ts";
+ import type { DevicesProps } from "./view.types.ts";
+ 
+ registerEnglishCatalog(registerDevicesEnglish);
+@@ -94,19 +96,77 @@ export function NodeReapprovalMenu(props: {
+ /** What one device can do, shown only once its row is open. */
+ export function DeviceEntryActions(props: {
+   devices: DevicesProps;
++  device?: { id: string; name: string };
+   desktopEnvironment?: string;
+   onEditAlias?: () => void;
+   onRemove?: () => void;
+ }) {
++  const menuId = createUniqueId();
+   const disabled = () =>
+     props.devices.inventorySaving || !props.devices.connected || !props.devices.canManagePairing;
+   const deniedTitle = () =>
+     props.devices.connected && !props.devices.canManagePairing
+       ? t("devices.readOnly.pairingRequiredTooltip")
+       : undefined;
++  const items = (): MenuEntry[] => {
++    const entries: MenuEntry[] = [
++      { id: "copyDeviceId", label: t("devices.inventory.copyDeviceId") },
++    ];
++    if (props.onEditAlias) {
++      entries.push({
++        id: "editAlias",
++        label: t("devices.inventory.editAlias"),
++        disabled: disabled(),
++        attributes: { title: deniedTitle() },
++      });
++    }
++    if (props.onRemove) {
++      entries.push({
++        id: "remove",
++        label: t("devices.inventory.removeAction"),
++        variant: "danger",
++        disabled: disabled(),
++        attributes: { title: deniedTitle() },
++      });
++    }
++    return entries;
++  };
+   return (
+-    <Show when={props.desktopEnvironment || props.onEditAlias || props.onRemove}>
++    <Show when={props.desktopEnvironment || props.device}>
+       <div class="device-entry__actions">
++        <Show when={props.device}>
++          {(device) => (
++            <Menu
++              id={menuId}
++              lazy
++              label={t("devices.inventory.actions")}
++              triggerClass="btn btn--sm"
++              triggerAttributes={{
++                "aria-description": device().name,
++                "data-device-action": "pairedActions",
++              }}
++              placement="bottom-end"
++              items={items()}
++              onSelect={(item) => {
++                if (item.id === "copyDeviceId") {
++                  void copyToClipboard(device().id).then((copied) => {
++                    showToast({
++                      severity: copied ? "success" : "error",
++                      message: t(copied ? "common.copied" : "common.copyFailed"),
++                    });
++                  });
++                } else if (!disabled()) {
++                  // Recheck permission and pending state at activation, even if the menu is open.
++                  if (item.id === "editAlias") {
++                    props.onEditAlias?.();
++                  } else if (item.id === "remove") {
++                    props.onRemove?.();
++                  }
++                }
++              }}
++            />
++          )}
++        </Show>
+         <Show when={props.desktopEnvironment}>
+           {(environmentId) => (
+             // Settings routes suppress the docked Desktop panel, so the row opens the
+@@ -121,32 +181,6 @@ export function DeviceEntryActions(props: {
+             </button>
+           )}
+         </Show>
+-        <Show when={props.onEditAlias}>
+-          {(onEditAlias) => (
+-            <button
+-              class="btn btn--sm device-entry__alias"
+-              data-device-action="editAlias"
+-              disabled={disabled()}
+-              title={deniedTitle()}
+-              onClick={() => onEditAlias()()}
+-            >
+-              {t("devices.inventory.editAlias")}
+-            </button>
+-          )}
+-        </Show>
+-        <Show when={props.onRemove}>
+-          {(onRemove) => (
+-            <button
+-              class="btn btn--sm danger device-entry__remove"
+-              data-device-action="remove"
+-              disabled={disabled()}
+-              title={deniedTitle()}
+-              onClick={() => onRemove()()}
+-            >
+-              {t("devices.inventory.removeAction")}
+-            </button>
+-          )}
+-        </Show>
+       </div>
+     </Show>
+   );
+diff --git a/ui/src/pages/devices/view-disclosure.test.ts b/ui/src/pages/devices/view-disclosure.test.ts
+index 5a7888b01..fca00f949 100644
+--- a/ui/src/pages/devices/view-disclosure.test.ts
++++ b/ui/src/pages/devices/view-disclosure.test.ts
+@@ -49,12 +49,22 @@ describe("Devices disclosure lifetime", () => {
+     await Promise.resolve();
+     flush();
+     const body = expectDefined(row.querySelector(".device-entry__body"), "opened body");
++    const actions = expectDefined(
++      row.querySelector<HTMLButtonElement>('[data-device-action="pairedActions"]'),
++      "paired device actions",
++    );
++    const setActionsOpen = async (open: boolean) => {
++      actions.click();
++      await vi.waitFor(() => expect(actions.getAttribute("aria-expanded")).toBe(String(open)));
++    };
+     const remove = () =>
+       expectDefined(
+-        row.querySelector<HTMLButtonElement>('[data-device-action="remove"]'),
++        row.querySelector<HTMLButtonElement>('[role="menuitem"][data-value="remove"]'),
+         "remove action",
+       );
++    await setActionsOpen(true);
+     expect(remove().disabled).toBe(true);
++    await setActionsOpen(false);
+     const nested = expectDefined(body.querySelector("details"), "nested details");
+     nested.open = true;
+     row.open = false;
+@@ -66,6 +76,7 @@ describe("Devices disclosure lifetime", () => {
+     flush();
+     expect(row.querySelector(".device-entry__body")).toBe(body);
+     expect(nested.open).toBe(true);
++    await setActionsOpen(true);
+     expect(remove().disabled).toBe(false);
+   });
+ 
+diff --git a/ui/src/pages/devices/view-inventory.tsx b/ui/src/pages/devices/view-inventory.tsx
+index a18c31414..292ad06e1 100644
+--- a/ui/src/pages/devices/view-inventory.tsx
++++ b/ui/src/pages/devices/view-inventory.tsx
+@@ -333,6 +333,7 @@ function InventoryEntry(props: {
+     >
+       <DeviceEntryActions
+         devices={props.devices}
++        device={{ id: props.entry.id, name: props.entry.name }}
+         desktopEnvironment={desktopEnvironment()}
+         onEditAlias={
+           props.entry.device
+diff --git a/ui/src/pages/devices/view.devices.test.ts b/ui/src/pages/devices/view.devices.test.ts
+index b2b97fb5c..0d7135d0d 100644
+--- a/ui/src/pages/devices/view.devices.test.ts
++++ b/ui/src/pages/devices/view.devices.test.ts
+@@ -73,6 +73,22 @@ function action(scope: Element, name: string): HTMLButtonElement {
+   );
+ }
+ 
++async function openPairedActions(row: Element): Promise<void> {
++  const trigger = action(row, "pairedActions");
++  trigger.click();
++  await vi.waitFor(() => {
++    expect(trigger.getAttribute("aria-expanded")).toBe("true");
++    expect(pairedAction(row, "copyDeviceId")).toBeInstanceOf(HTMLButtonElement);
++  });
++}
++
++function pairedAction(row: Element, name: string): HTMLButtonElement {
++  return expectDefined(
++    row.querySelector<HTMLButtonElement>(`[role="menuitem"][data-value="${name}"]`),
++    `paired device action ${name}`,
++  );
++}
++
+ function statusesByText(scope: Element, text: string): HTMLElement[] {
+   return Array.from(scope.querySelectorAll<HTMLElement>(".settings-status")).filter(
+     (status) => status.textContent?.trim() === text,
+@@ -494,8 +510,10 @@ describe("devices inventory rendering", () => {
+     expect(findButton(section, "Clean up 1 stale")).toBeInstanceOf(HTMLButtonElement);
+   });
+ 
+-  it("routes Remove through the existing inventory removal request", () => {
++  it("copies the paired ID and routes Remove through the existing inventory removal request", async () => {
+     const removed: InventoryRemovalRequest[] = [];
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    vi.stubGlobal("navigator", { clipboard: { writeText } });
+     const container = renderDevicesContainer({
+       devicesList: {
+         pending: [],
+@@ -512,15 +530,28 @@ describe("devices inventory rendering", () => {
+ 
+     const row = getSettingsRow(container, "Browser");
+     expect(row.querySelector("summary [data-device-action]")).toBeNull();
+-    expect(action(row, "remove").classList.contains("danger")).toBe(true);
+-    action(row, "remove").click();
++    const trigger = action(row, "pairedActions");
++    expect(trigger.getAttribute("aria-label")).toBe("Actions");
++    expect(trigger.getAttribute("aria-description")).toBe("Browser");
++    await openPairedActions(row);
++    const copy = pairedAction(row, "copyDeviceId");
++    expect(copy.getAttribute("aria-label")).toBe("Copy device ID");
++    copy.click();
++    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
++    expect(writeText).toHaveBeenCalledExactlyOnceWith("op-only");
++    expect(removed).toEqual([]);
++
++    await openPairedActions(row);
++    const remove = pairedAction(row, "remove");
++    expect(remove.getAttribute("data-variant")).toBe("danger");
++    remove.click();
+ 
+     expect(removed).toEqual([
+       { id: "op-only", name: "Browser", removeNode: false, removeDevice: true },
+     ]);
+   });
+ 
+-  it("routes Edit alias to the device with its current alias", () => {
++  it("routes Edit alias to the device with its current alias", async () => {
+     const renamed: Array<{ id: string; name: string; operatorLabel?: string }> = [];
+     const container = renderDevicesContainer({
+       devicesList: {
+@@ -542,8 +573,14 @@ describe("devices inventory rendering", () => {
+       onDeviceRename: (device) => renamed.push(device),
+     });
+ 
+-    action(getSettingsRow(container, "Office node"), "editAlias").click();
+-    action(getSettingsRow(container, "Fresh laptop"), "editAlias").click();
++    for (const name of ["Office node", "Fresh laptop"]) {
++      const row = getSettingsRow(container, name);
++      await openPairedActions(row);
++      pairedAction(row, "editAlias").click();
++      await vi.waitFor(() =>
++        expect(action(row, "pairedActions").getAttribute("aria-expanded")).toBe("false"),
++      );
++    }
+ 
+     expect(renamed).toEqual([
+       { id: "alias-device", name: "Office node", operatorLabel: "Office node" },
+@@ -867,7 +904,7 @@ describe("devices inventory rendering", () => {
+     expect(revocations).toEqual([{ deviceId: "device-1", role: "operator" }]);
+   });
+ 
+-  it("points an OpenClaw ID browser to the Access page instead of offering removal", () => {
++  it("points an OpenClaw ID browser to the Access page instead of offering removal", async () => {
+     const container = renderDevicesContainer({
+       devicesList: {
+         pending: [],
+@@ -883,6 +920,11 @@ describe("devices inventory rendering", () => {
+       },
+     });
+     const section = getInventorySection(container);
++    const row = getSettingsRow(section, "Remote browser");
++    await openPairedActions(row);
++    expect(pairedAction(row, "copyDeviceId").disabled).toBe(false);
++    expect(pairedAction(row, "editAlias").disabled).toBe(false);
++    expect(row.querySelector('[role="menuitem"][data-value="remove"]')).toBeNull();
+     const buttons = Array.from(section.querySelectorAll("button"), (b) => b.textContent?.trim());
+     expect(buttons).not.toContain("Revoke");
+     expect(buttons).not.toContain("Remove…");
+@@ -989,7 +1031,7 @@ describe("devices inventory rendering", () => {
+ });
+ 
+ describe("devices access gating", () => {
+-  it("disables pairing and admin mutations with one browsing-only notice", () => {
++  it("disables pairing and admin mutations with one browsing-only notice", async () => {
+     const onInventoryRemove = vi.fn();
+     const onNodeApprove = vi.fn();
+     const onNodeReject = vi.fn();
+@@ -1039,10 +1081,13 @@ describe("devices access gating", () => {
+       expect(findButton(container, label).disabled).toBe(true);
+     }
+     const row = getSettingsRow(container, "Device One");
++    await openPairedActions(row);
++    expect(pairedAction(row, "copyDeviceId").disabled).toBe(false);
+     for (const name of ["remove", "editAlias"]) {
+-      expect(action(row, name).disabled).toBe(true);
+-      expect(action(row, name).title).toContain("Admin access required");
+-      action(row, name).click();
++      const button = pairedAction(row, name);
++      expect(button.disabled).toBe(true);
++      expect(button.title).toContain("Admin access required");
++      button.click();
+     }
+     const pendingNode = getSettingsRow(getSection(container, "Pending approval"), "Pending node");
+     const reapprovalActions = action(pendingNode, "reapprovalActions");

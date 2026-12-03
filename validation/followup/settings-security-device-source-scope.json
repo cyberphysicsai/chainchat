@@ -1,0 +1,91 @@
+{
+  "base": "bc1585beec02a55ec8fa0090ea976da0060c4c7d",
+  "baseTree": "631f32b4de8a80cf152c7c20d03208328173eaf6",
+  "candidate": "dfc2a0a76193454e5bbaffc55086554f68360e61",
+  "tree": "a0f72f22db82a228a3e5f0750ecedc11a0052268",
+  "parent": "08958af735274f8d945cb58baebed5503a9a920a",
+  "bundleSha256": "08d94914cab14ad16d77666fdd1b82e742d0b934df1424d03c4c5d3f1fe85ee2",
+  "patchSha256": "858a1a76c26f0fe72fc59a3390a9c87a8bb0eece62e2f7335735b4abbc2a1113",
+  "files": {
+    "docs/web/control-ui/feature-reference.md": {
+      "blob": "83ddb5c2d0aafd3deea79e4f37d841e0c05c8363",
+      "sha256": "914da3e4f430477fef4f3b619e5952bf1c79d9d85653698734f8d08575a9ad64"
+    },
+    "extensions/anthropic/session-catalog-desktop.test.ts": {
+      "blob": "242fb87bf7112a8eedcd7eb5460dbe8ed9cb5038",
+      "sha256": "5a7a8a612afc9867b1e920545fdb24a9ec8d59deee6f57a570922a521ab10661"
+    },
+    "extensions/anthropic/session-catalog-desktop.ts": {
+      "blob": "b5d38493dbbecd7616a78b088d887ec81af70eed",
+      "sha256": "114bcb55dd5c67c52e1b14d894596f782fa0f61eccf8362b69073da2a0432d04"
+    },
+    "extensions/anthropic/session-catalog-scan.ts": {
+      "blob": "5c0a3a103df31561ad7df6f9cfab1315fd93216a",
+      "sha256": "a4f7b6435fbdf2a46b0979d819697092f653a41d565685b239c1e8543ba221ae"
+    },
+    "ui/src/app-navigation-groups.test.ts": {
+      "blob": "086f592317d9ce256c085db8cbcae5a8f53ee287",
+      "sha256": "c40c9ec7000aae932a04c8cca0f0e491fec8c40a01a3dbb44528b09246d2db8f"
+    },
+    "ui/src/app-navigation.ts": {
+      "blob": "bd9c1e5fe4d20b68d6cc7217c9e4c1d83b3a6d83",
+      "sha256": "b7444b8d606cc67c73712910ec54fb1d20d8153d2f2f4b553bd9b136bb9d7ca9"
+    },
+    "ui/src/components/settings-sidebar.test.tsx": {
+      "blob": "0bed0c8d63e4e0b2c147990bced23e2d62d08fc0",
+      "sha256": "ffd4e268da5e85252aa0394c4070ea8a84330162f67d3b13ecdd7dd0f8f52885"
+    },
+    "ui/src/e2e/device-platform-family.real-gateway.e2e.test.ts": {
+      "blob": "5c09012827401b028efd73432754e04638bcac89",
+      "sha256": "2ddb4ef552ceb8ecf847dfd4e2f15e7506c7a8299d02bb0520b27a406f013fe5"
+    },
+    "ui/src/i18n/locales/en-preferences.ts": {
+      "blob": "35c8d3b6794ec2c67a4a6187ee26bcd6b104d79e",
+      "sha256": "2077de2bd4e3d6e5fabf6c95223397cc6f64547792fa61842a1d39afb55eab10"
+    },
+    "ui/src/i18n/locales/en.ts": {
+      "blob": "101b2a2b7db46edb03891d3a139f61c0f329bd79",
+      "sha256": "53e81a961a446818a27616b0bcd62fe79e92e400bed6330cafa4da072b14c6ca"
+    },
+    "ui/src/pages/config/security.test.tsx": {
+      "blob": "c94ba1cf4a9279b8f81bfa19a78d47fb18ca08a5",
+      "sha256": "9b7092120fb2355d81cda6ed182c73a1a97f5350ffb9ccd920aa1b54b4432919"
+    },
+    "ui/src/pages/config/security.tsx": {
+      "blob": "8bf59e0bdd130aca3c193a85eed6278961b5499f",
+      "sha256": "00169ece69648aef21ddf201c62ca5c9afab3aebd3ae9565b3b13b817aa29965"
+    },
+    "ui/src/pages/config/settings-targets.ts": {
+      "blob": "79d9fb8a0503ba3a12c510c2601affa91cdfec7d",
+      "sha256": "22b1a2c6fecdce8fcac53989a56fb9472ac56e6928d9b4a6c1c61aeb0f2249f5"
+    },
+    "ui/src/pages/config/view-appearance.browser.test.tsx": {
+      "blob": "8520557d1da742fff8cf9fd466adb800edc85021",
+      "sha256": "3b6c7c07fb55797bcf5c6bed36ee2a7f79477425bfc6007193b91835846afacf"
+    },
+    "ui/src/pages/config/view-appearance.tsx": {
+      "blob": "337d69d24d1fcad56ea470996ec8d61d6a11a3ed",
+      "sha256": "730dc22e85d8141b02eb18e646e0ceeb0d3af1746bdbe56b57cf23efcbee518e"
+    },
+    "ui/src/pages/devices/devices-page.test-support.tsx": {
+      "blob": "866d559086ef58e938c56cac121ae29afa019df4",
+      "sha256": "d7992643d6e059c5eb86ed245c31a97a88aba623975d7dcae37e41852a52e233"
+    },
+    "ui/src/pages/devices/entry-actions.tsx": {
+      "blob": "7a5234fd8e8185155aab7a9982864f1109db88a3",
+      "sha256": "c17337a45ea3551dc4473cadf38931f8df9522d44269c04b0e1c8d01ad8a0b4e"
+    },
+    "ui/src/pages/devices/view-disclosure.test.ts": {
+      "blob": "fca00f949d66c136f74d4b282aab330777b6d436",
+      "sha256": "18a39ab0e3a742d95f7a3be7afdf690170bb993aaf3b3df3c7c9a740e76d6518"
+    },
+    "ui/src/pages/devices/view-inventory.tsx": {
+      "blob": "292ad06e105ecb97618d22b6a03a5ff53df08ab3",
+      "sha256": "2594254ff9f3416abc466dc463586010a16ec42b14390fce60fd85ee2d6616c5"
+    },
+    "ui/src/pages/devices/view.devices.test.ts": {
+      "blob": "0d7135d0d1483d6f912981fc12c571956b4e5b9e",
+      "sha256": "347c4862db7189852ec47d1f2b8a691874cecb5509b5cdc4b5109629a3b3b786"
+    }
+  }
+}
