@@ -1,0 +1,29 @@
+{
+  "artifactId": 15774591080,
+  "artifactZipSha256": "60ba5ffe710b3b20e0e8bcd6415eedb3f39cb297401d5ae023cb478315dd7101",
+  "files": {
+    "chainchat/index.js": "a52b481c13f3e213de7de8f0267c6fa2179711f994a83cfd0dc9089a543806a8",
+    "chainchat/skill/proof-of-interaction/timechain.py": "2b67e0b9e4ae8453e88a0ba381467d49a3d38d945c382c0a472701b4fb51953e",
+    "node/node.exe": "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb",
+    "node_modules/openclaw/dist/attempt-BqSRBxsJ.mjs": "8ee2f7231c218f1f8c009d3e411170a18eb32e540d20850a9781018ee6cda947",
+    "node_modules/openclaw/dist/build-info.json": "9b504ec2fb70026328cdb9f8b163f0cf28dfc94e23f5823ce429cf872e23142f",
+    "node_modules/openclaw/dist/chainchat-desktop-policy-DHvQOGk2.mjs": "1e85d43e2dd3a3d827c3b1b9a873170816bd4afc60a9b3cf2cabef39cd9a86f8",
+    "node_modules/openclaw/dist/dashboard-session-title-YJo4O8lM.mjs": "6fbd71c4ba16c58b77c7872a8eccc76cab6ff6d3a1afbb2b4b14ee851aead911",
+    "node_modules/openclaw/dist/plugin-sdk/file-access-runtime.js": "17e6ebbd41a5ccb2b17687b17e3b9a03fa222a591ca31f2a987f852fe771b044",
+    "node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js": "9bf5941e9845223d2278acbd389783f928fa2cbbd1e5428058132c86d8d442df",
+    "node_modules/openclaw/dist/plugin-sdk/plugin-entry.js": "f823571ce4a5658da335108046733236ed3cbb2ea557a9b7c0af88b813118cbf",
+    "node_modules/openclaw/dist/plugin-sdk/run-command.js": "128b0898ae259805cda14c3fd424866d487a6107c795dc1ea2e273f93a043cbd",
+    "node_modules/openclaw/dist/plugin-sdk/state-paths.js": "fc0c21df925aa5b32e663e035774a450c787f1e5c943ee6216f6cbe21dc51f5f",
+    "node_modules/openclaw/openclaw.mjs": "eebed013b2713107b1ff2bda6efac3a101b639c75db73a56d748255a6d39d05a",
+    "node_modules/openclaw/package.json": "459509883aab926cf28008fac928828cfdef6e68f0f079ea1bbd4a27569757b5",
+    "openclaw-fork.tgz": "38205d40b3e9de453e8f4a79da59d0881ee379b8b643f42f02ce08f71ca3a8e9",
+    "python/python.exe": "d4e19e9a33268fb0ce575a24ab2d4b85972524f1933df008a6befc14dce19fbd",
+    "release-manifest.json": "52b79c43915cd1912b07ccf46aa79a3e22be5ca8571ced7b7a93d382b6c3147b"
+  },
+  "installerSha256": "6efa4bba0a2cb617c6ac0432946f4c2296e0d396b1b6cc5c3b4499c4cbf81773",
+  "skillTree": "b74f5d5318e96e0b31efc678ef14753a0787d71b",
+  "source": "e73e8da283ad47853f36f24d0a83f43156b56fef",
+  "tree": "20a1d5a7211ae928fc46b63fc19ac5c8233b985e",
+  "version": "2.0.3",
+  "workflowRun": 47202694087
+}

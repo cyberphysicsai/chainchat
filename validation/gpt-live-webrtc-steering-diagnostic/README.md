@@ -1,0 +1,15 @@
+# Installed GPT-Live WebRTC steering diagnostic
+
+This hosted Windows fixture qualifies the diagnostic source at `e73e8da283ad47853f36f24d0a83f43156b56fef` from a no-launch ChainChat Setup. An authenticated connection invokes the native browser-owned Talk RPC. Two actual Chromium WebRTC peers send synthetic audio over literal loopback ICE pairs. The browser caller uses the Gateway's returned native offer route directly.
+
+The only substituted provider operations are the OpenAI Platform session creation, sideband attach and matching optional hangup. The fixture's Gateway process redirects that exact TLS authority to its owned listener without a DNS operation. Node verifies the original hostname against the synthetic issuer through child-scoped CA config. The TLS peer refuses other methods, paths, synthetic credentials or call IDs, and the browser proxy never forwards requests. The cert generation stage removes its fixture CA private key before the runtime stage.
+
+The exact negotiated base `49e0fda8fa9120feb2d9a2ba8d3b1ce483b52b60` supplies the steering stimulus. The first continuation verifies the signed owner's explicit steer and the first native read. The owned peer sends the newer speech on the same active consultation, and its exact signed transcript event releases the held model response. The two bounded reads, with one optional additional read boundary if necessary, show the exact newer input and latest-only final. The separate-connection and retired-steering refusals, selected model, canonical PoI, and both disposable Timechains remain required.
+
+The reporter subscribes in the pinned Gateway main preload only. The receiving process requires the same stderr stream to reach the previous continuation's registry marker, with zero steering diagnostics at the ordinary owner fence. It accepts fixed outcomes for one observation after the newer speech is armed, up to 32 markers. The `nativeSteeringObservation` receipt records the scenario verdict, pipe closure, phases, and how many phases arrived before teardown. The capture stores neither the opaque observation object nor model input, runtime identifiers, paths, fingerprints or exception text. A failed scenario remains a failed job and the workflow uploads its bounded receipt.
+
+## Package admission
+
+The compiled member names and loader hashes were verified against the bundled fork archive from build artifact `15773799081`. Its broker worker, resource client, lifecycle attachment module and worker carrier match the earlier packaged guard byte for byte. The standalone loader probe also pins the Windows release manifest and ChainChat entry.
+
+The workflow admits only Windows Setup artifact `15774591080` from qualification run `47202694087`. `verified-runtime.json` pins installed members. `verified-package.json` ties that receipt to the Windows build and compares its embedded runtime to the separate verified fork archive. The fixture checks the installed diagnostic producer before starting the Gateway. The browser toolchain remains `61e1e2f`.
