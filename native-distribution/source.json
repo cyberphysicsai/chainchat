@@ -2,10 +2,10 @@
   "version": "2.1.0",
   "openclaw": "2026.12.17",
   "upstreamCommit": "db01929db97d6f868691ec17d4c3dd99125ca9da",
-  "forkCommit": "84f700b05ab2f6084002de63623e9659d50f5598",
+  "forkCommit": "33d338db3aea822604d0ba98a8250ae8cd810c43",
   "forkRef": "refs/heads/chainchat/v2.1-cypher-tempre",
-  "forkTree": "34e3e7ecefd4e51aec35d24687ca80bc2397f54f",
+  "forkTree": "9633493fd8a9605f29f3668fb9cca0026b5c2897",
   "skillCommit": "329f76f8bc83fdd935022a5a9c10194fe2f06883",
   "skillTree": "f78300b30c7d81f27e68e4bf1eec4738050b1e86",
-  "bundleSha256": "968c7646d5018e3872b99786ecdbf922978ea0ba1b7ec3b004b464b1b8fb70f5"
+  "bundleSha256": "6a553d33c7e8a5aacbc43ca2533ffa5342c8ad51224ce54c0925712f44395687"
 }
