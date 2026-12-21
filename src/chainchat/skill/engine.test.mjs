@@ -49,7 +49,7 @@ test('bundled browser Python verifies and seals the canonical Timechain', async 
     assert.equal(prepared.allowed, true)
     const original = manifest.files.find((file) => file.path === 'SKILL.md')
     assert.equal(prepared.skill, Buffer.from(original.base64, 'base64').toString())
-    assert.equal(JSON.parse(prepared.memory).genesis.covenant.length, 9)
+    assert.deepEqual(JSON.parse(prepared.memory).genesis.covenant, ['love'])
     assert.match(prepared.context, /separate user-role data envelope/)
     const candidate = {
       input,
