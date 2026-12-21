@@ -4,8 +4,8 @@ import type {
   EngineInput,
   EngineOutput,
   EngineReply,
-  PoIRequest,
-  PoIResult,
+  PoQRequest,
+  PoQResult,
   PreparedTimechain,
   SealedTimechain,
   TaskTimechain,
@@ -13,14 +13,14 @@ import type {
   VerifiedTimechain,
 } from './types.js'
 
-export { POI_DIMENSIONS } from './types.js'
+export { POQ_DIMENSIONS } from './types.js'
 export type {
   AuditCommand,
   AuditProgress,
   AuditResult,
-  PoIRequest,
-  PoIResult,
-  PoIReview,
+  PoQRequest,
+  PoQResult,
+  PoQReview,
   PreparedTimechain,
   SealedTimechain,
   TimechainSnapshot,
@@ -61,7 +61,7 @@ function runtime() {
     else task.resolve(reply.result)
   }
   instance.onerror = () => {
-    if (worker === instance) reset(new Error('The local Proof of Interaction runtime could not start. Reload and try again.'))
+    if (worker === instance) reset(new Error('The local Cypher Tempre runtime could not start. Reload and try again.'))
   }
   worker = instance
   return worker
@@ -72,7 +72,7 @@ function call<T extends EngineOutput>(request: EngineInput): Promise<T> {
     const id = ++sequence
     const instance = runtime()
     const activity = setTimeout(() => {
-      if (worker === instance) reset(new Error('The local Proof of Interaction runtime took too long. Please retry.'))
+      if (worker === instance) reset(new Error('The local Cypher Tempre runtime took too long. Please retry.'))
     }, 120_000)
     pending.set(id, { resolve: (result) => resolve(result as T), reject, activity })
     try {
@@ -100,10 +100,10 @@ export const timechain = {
   prepare(snapshot: TimechainSnapshot, input: string) {
     return call<PreparedTimechain>({ action: 'prepare', snapshot, input })
   },
-  check(snapshot: TimechainSnapshot, candidate: PoIRequest) {
-    return call<PoIResult>({ action: 'check', snapshot, candidate })
+  check(snapshot: TimechainSnapshot, candidate: PoQRequest) {
+    return call<PoQResult>({ action: 'check', snapshot, candidate })
   },
-  seal(snapshot: TimechainSnapshot, candidate: PoIRequest) {
+  seal(snapshot: TimechainSnapshot, candidate: PoQRequest) {
     return call<SealedTimechain>({ action: 'seal', snapshot, candidate })
   },
 }

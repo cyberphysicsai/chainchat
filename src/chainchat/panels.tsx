@@ -185,7 +185,7 @@ export function ProjectPanel({ project, change, close }: {
 
 export function Approval({ change, decide, defer }: { change: ProjectChange; decide: (allowed: boolean) => void; defer: () => void }) {
   return <Overlay title="Review project change" close={defer}>
-    <p className="cc-muted"><code>{change.path}</code> passed the Proof of Interaction action check. Approve it to stage this edit for the current turn.</p>
+    <p className="cc-muted"><code>{change.path}</code> passed the Proof-of-Qualia action check. Approve it to stage this edit for the current turn.</p>
     {change.before !== null && <details><summary>Current file</summary><pre>{change.before.slice(0, 18_000)}</pre></details>}
     <details open><summary>Proposed file</summary><pre>{change.after?.slice(0, 18_000) ?? 'Remove this file.'}</pre></details>
     <div className="cc-actions"><button onClick={defer}>Review later</button><button onClick={() => decide(false)}>Decline</button><button className="cc-primary" onClick={() => decide(true)}>Approve edit</button></div>

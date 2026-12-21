@@ -97,7 +97,7 @@ async function serve({ id, assets, request }: Message) {
     scope.postMessage({ ...response, id })
   } catch {
     // Python errors can contain chain paths or text. Only adapter-defined messages leave the worker.
-    scope.postMessage({ id, error: 'The local Proof of Interaction runtime could not start or complete this operation.' })
+    scope.postMessage({ id, error: 'The local Cypher Tempre runtime could not start or complete this operation.' })
   }
 }
 

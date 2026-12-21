@@ -25,7 +25,6 @@ test('bundled browser Python verifies and seals the canonical Timechain', async 
   for (const row of manifest.files) {
     const decoded = Buffer.from(row.base64, 'base64')
     assert.equal(digest(decoded), row.sha256)
-    assert.doesNotMatch(decoded.toString(), /qualia/i, row.path)
     const path = '/chainchat-skill/' + row.path
     runtime.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')))
     runtime.FS.writeFile(path, decoded)
@@ -138,7 +137,7 @@ test('bundled browser Python verifies and seals the canonical Timechain', async 
     const tampered = structuredClone(snapshot)
     tampered.files['registry/modalities.json'] = Buffer.from('[]').toString('base64')
     assert.match(invoke({ action: 'prepare', snapshot: tampered, input }).error, /integrity|registry/i)
-    tampered.files['chain/../../chainchat-skill/PoI.py'] = Buffer.alloc(0).toString('base64')
+    tampered.files['chain/../../chainchat-skill/poq.py'] = Buffer.alloc(0).toString('base64')
     assert.match(invoke({ action: 'verify', snapshot: tampered }).error, /invalid file path/)
     assert.equal(call({ action: 'verify', snapshot }).height, 0)
   } finally {

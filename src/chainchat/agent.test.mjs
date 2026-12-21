@@ -15,8 +15,8 @@ registerHooks({
 
 const { runAgent } = await import('./agent.ts')
 const { normalizeProject } = await import('./projects/index.ts')
-const { POI_DIMENSIONS, timechain } = await import('./skill/client.ts')
-const scores = Object.fromEntries(POI_DIMENSIONS.map((axis) => [axis, 220]))
+const { POQ_DIMENSIONS, timechain } = await import('./skill/client.ts')
+const scores = Object.fromEntries(POQ_DIMENSIONS.map((axis) => [axis, 220]))
 
 const toolCall = (id, name, args) => ({
   id, type: 'function', function: { name, arguments: JSON.stringify(args) },
@@ -139,11 +139,11 @@ test('provider-rejected tool requests checkpoint without executing tools', async
   assert.match(updated.messages.at(-1).text, /invalid or unavailable tool request/)
 })
 
-test('checkpoint progress cannot persist when Proof of Interaction holds the summary', async (t) => {
+test('checkpoint progress cannot persist when Cypher Tempre holds the summary', async (t) => {
   const fixture = setup(t, [
     [write('approved', 'pending.txt', 'staged'), write('oversize', 'large.txt', 'x'.repeat(100_000))],
   ], { rejectSeal: true })
-  await assert.rejects(fixture.run(), /Proof of Interaction held this reply/)
+  await assert.rejects(fixture.run(), /Cypher Tempre held this reply/)
   assert.deepEqual(fixture.approvals, ['pending.txt'])
   assert.equal(fixture.sealedReplies.length, 1)
   assert.equal(fixture.agent.chain.height, 1)
@@ -167,7 +167,7 @@ test('two malformed reviews hold the turn without a seal', async (t) => {
   const fixture = setup(t, ['A short supported reply.'], {
     reviewResponses: [{ scores: {} }, { scores, usedRings: ['0'] }],
   })
-  await assert.rejects(fixture.run(), /invalid Proof of Interaction review/)
+  await assert.rejects(fixture.run(), /invalid Proof-of-Qualia review/)
   assert.equal(fixture.reviewRequests.length, 2)
   assert.deepEqual(fixture.sealedReplies, [])
 })

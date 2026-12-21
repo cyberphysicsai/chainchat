@@ -316,7 +316,7 @@ export function ChainChat() {
         </nav>
         <div className="cc-sidebar-bottom">
           <a href="/audit/">Timechain auditor ↗</a><a href="/native.html">Desktop editions ↗</a>
-          <a href="https://github.com/cyberphysicsai/proof-of-interaction">Proof of Interaction ↗</a>
+          <a href="https://github.com/cyberphysicsai/cypher-tempre-genesis">Cypher Tempre ↗</a>
         </div>
       </aside>
       <main className="cc-main">
@@ -374,7 +374,7 @@ export function ChainChat() {
                 : <button type="submit" className="cc-send cc-primary" aria-label="Send message" disabled={busy || !composer.trim()}>↑</button>}
             </div>
           </form>}
-          {active && <div className="cc-abilities" role="group" aria-label="Proof of Interaction abilities" tabIndex={0}>
+          {active && <div className="cc-abilities" role="group" aria-label="Cypher Tempre abilities" tabIndex={0}>
             {abilities.map(({ label, prompt }) => <button type="button" key={label} title={prompt} disabled={busy}
               aria-busy={pendingPrompt === prompt} onClick={() => void run(active, prompt, { preserveDraft: true })}>{label}</button>)}
           </div>}

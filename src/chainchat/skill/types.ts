@@ -21,31 +21,31 @@ export interface PreparedTimechain extends VerifiedTimechain {
   reason?: string
 }
 
-export const POI_DIMENSIONS = [
+export const POQ_DIMENSIONS = [
   'coherence', 'relevance', 'novelty', 'consistency', 'depth', 'covenant',
 ] as const
 
-export interface PoIReview {
-  scores: Record<(typeof POI_DIMENSIONS)[number], number>
+export interface PoQReview {
+  scores: Record<(typeof POQ_DIMENSIONS)[number], number>
   usedRings: number[]
 }
 
-export interface PoIRequest {
+export interface PoQRequest {
   input: string
   answer: string
-  review: PoIReview
+  review: PoQReview
   evidence?: string
   capabilities?: string
   kind?: 'turn' | 'tool' | 'goal'
 }
 
-export interface PoIResult {
+export interface PoQResult {
   verdict: 'SEAL' | 'REVISE' | 'FORCE_UNCERTAINTY' | 'REJECT'
   reason: string
   brightness: number
 }
 
-export interface SealedTimechain extends PoIResult {
+export interface SealedTimechain extends PoQResult {
   snapshot: TimechainSnapshot
 }
 
@@ -88,10 +88,10 @@ export type EngineInput =
   | { action: 'audit'; snapshot: TimechainSnapshot; command: AuditCommand }
   | { action: 'verify'; snapshot: TimechainSnapshot }
   | { action: 'prepare'; snapshot: TimechainSnapshot; input: string }
-  | { action: 'check' | 'seal'; snapshot: TimechainSnapshot; candidate: PoIRequest }
+  | { action: 'check' | 'seal'; snapshot: TimechainSnapshot; candidate: PoQRequest }
 
 export type EngineOutput =
-  TimechainSnapshot | VerifiedTimechain | PreparedTimechain | PoIResult | SealedTimechain | TaskTimechain | AuditResult
+  TimechainSnapshot | VerifiedTimechain | PreparedTimechain | PoQResult | SealedTimechain | TaskTimechain | AuditResult
 
 export type EngineReply =
   | { id: number; result: EngineOutput }

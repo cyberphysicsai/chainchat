@@ -1,4 +1,4 @@
-"""Browser adapter for the bundled, unmodified Proof of Interaction engine."""
+"""Browser adapter for the bundled, unmodified Cypher Tempre engine."""
 
 import base64
 import binascii
@@ -23,12 +23,12 @@ from audit import Audit, _finding_anchors_in
 from continuum import Continuum, redact_secrets, sha256_text
 from epochs import REGISTRY_FILES, registry_hashes
 from immune import Immune, guard_turn
-from PoI import POI_WINDOW, PoIGate, ring_text
+from poq import POQ_WINDOW, PoQGate, ring_text
 from modality_ops import is_shallow
 from recall import Recall
 from registry_store import RegistryIntegrityError, StorageEncodingError, validate_registry_set
 from task import link_task
-from timechain import POI_DIMENSIONS, Timechain
+from timechain import POQ_DIMENSIONS, Timechain
 
 
 _DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -37,7 +37,7 @@ _TASK_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _LIMIT = 32 * 1024 * 1024
 _KINDS = {"turn", "tool", "goal"}
 _SKILL_TEXT = (_SOURCE / "SKILL.md").read_text(encoding="utf-8")
-_DEFAULT_GATE = PoIGate()
+_DEFAULT_GATE = PoQGate()
 
 
 class BrowserSkillError(Exception):
@@ -203,7 +203,7 @@ def _prepare(rec, identity, genesis, rings, user_text, screen):
     context = (
         f"The browser host verified the Timechain at ring {identity['height']} "
         f"({identity['head']}). It runs the bundled canonical verification, input screen, "
-        "recall, faculty computation, Proof of Interaction judgment and sealing. "
+        "recall, faculty computation, Proof-of-Qualia judgment and sealing. "
         "Supply semantic judgment and use only this session's offered workspace tools. "
         "The host releases a response or action only after the canonical gate accepts it. "
         "The verified Genesis covenant and recalled material arrive as evidence in a "
@@ -221,12 +221,12 @@ def _prepare(rec, identity, genesis, rings, user_text, screen):
         "allowed": not screen.get("blocked"),
     }
     if screen.get("blocked"):
-        result["reason"] = "Proof of Interaction held this input at the canonical covenant screen."
+        result["reason"] = "Cypher Tempre held this input at the canonical covenant screen."
     return result
 
 
 def _judge(action, rec, identity, rings, receipt, candidate, snapshot):
-    _require(isinstance(candidate, dict), "Missing Proof of Interaction review.")
+    _require(isinstance(candidate, dict), "Missing Proof-of-Qualia review.")
     user_text = _string(candidate.get("input"), 100_000, "request")
     answer = _string(candidate.get("answer"), 100_000, "candidate response")
     evidence = _string(candidate.get("evidence", ""), 100_000, "project evidence")
@@ -235,9 +235,9 @@ def _judge(action, rec, identity, rings, receipt, candidate, snapshot):
     kind = candidate.get("kind", "turn")
     _require(kind in _KINDS, "Invalid Timechain ring kind.")
     review = candidate.get("review")
-    _require(isinstance(review, dict), "Missing Proof of Interaction review.")
+    _require(isinstance(review, dict), "Missing Proof-of-Qualia review.")
     scores = review.get("scores")
-    _require(isinstance(scores, dict) and set(POI_DIMENSIONS) == set(scores) and
+    _require(isinstance(scores, dict) and set(POQ_DIMENSIONS) == set(scores) and
              all(type(score) is int and 0 <= score <= 255 for score in scores.values()),
              "The model review must supply six integer scores from 0 to 255.")
     used = review.get("usedRings")
@@ -259,10 +259,10 @@ def _judge(action, rec, identity, rings, receipt, candidate, snapshot):
     by_index = {r["index"]: r for r in rings if r["index"] in used_set}
     relevant = [by_index[index] for index in used]
     if action == "check":
-        rel_cap = relevant[:POI_WINDOW]
+        rel_cap = relevant[:POQ_WINDOW]
         seen = {r["index"] for r in rel_cap}
-        fill = POI_WINDOW - len(rel_cap)
-        recent = ([r for r in rings[-(POI_WINDOW + len(rel_cap)):] if r["index"] not in seen][-fill:]
+        fill = POQ_WINDOW - len(rel_cap)
+        recent = ([r for r in rings[-(POQ_WINDOW + len(rel_cap)):] if r["index"] not in seen][-fill:]
                   if fill > 0 else [])
         window = sorted(rel_cap + recent, key=lambda r: r["index"])
         native = _DEFAULT_GATE.evaluate(
@@ -459,7 +459,7 @@ def chainchat_handle(request_json):
     except BrowserSkillError as exc:
         return json.dumps({"error": str(exc)})
     except Exception:
-        return json.dumps({"error": "The local Proof of Interaction engine could not complete this operation."})
+        return json.dumps({"error": "The local Cypher Tempre engine could not complete this operation."})
     finally:
         if _AGENT.is_dir():
             shutil.rmtree(_AGENT)

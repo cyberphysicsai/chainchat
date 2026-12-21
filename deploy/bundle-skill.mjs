@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 
 const [checkout, revision = 'HEAD', ...extra] = process.argv.slice(2)
-assert.ok(checkout && !extra.length, 'Usage: node deploy/bundle-skill.mjs <Proof of Interaction checkout> [revision]')
+assert.ok(checkout && !extra.length, 'Usage: node deploy/bundle-skill.mjs <Cypher Tempre Genesis checkout> [revision]')
 const git = (...args) => execFileSync('git', ['-C', checkout, ...args])
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const repository = 'https://github.com/cyberphysicsai/proof-of-interaction'
-const skill = 'skills/openclaw/proof-of-interaction'
+const repository = 'https://github.com/cyberphysicsai/cypher-tempre-genesis'
+const skill = 'skills/openclaw/cypher-tempre-self-model'
 const commit = git('rev-parse', '--verify', revision + '^{commit}').toString().trim()
 assert.match(commit, /^[a-f0-9]{40}$/)
 const tree = git('rev-parse', commit + ':' + skill).toString().trim()
@@ -21,11 +21,10 @@ const files = git('ls-tree', '-r', '-z', tree).toString().split('\0').filter(Boo
   const [, gitBlob, path] = row
   assert.ok(path.split('/').every((part) => part && part !== '.' && part !== '..'))
   const bytes = git('cat-file', 'blob', gitBlob)
-  assert.doesNotMatch(bytes.toString(), /qualia/i, path)
   return { path, gitBlob, sha256: sha256(bytes), base64: bytes.toString('base64') }
 })
 assert.ok(files.some(({ path }) => path === 'SKILL.md'))
-assert.ok(files.some(({ path }) => path === 'PoI.py'))
+assert.ok(files.some(({ path }) => path === 'poq.py'))
 
 const source = JSON.stringify({ repository, commit, tree, path: skill, version, files })
 const directory = new URL('../src/chainchat/skill/', import.meta.url)
@@ -41,4 +40,4 @@ writeFileSync(new URL('source-pin.ts', directory), [
   "export const BRIDGE_ASSET = 'bridge-' + SKILL_VERSION + '-tasks.py'",
   '',
 ].join('\n'))
-console.log('Pinned ' + files.length + ' Proof of Interaction files from ' + commit)
+console.log('Pinned ' + files.length + ' Cypher Tempre files from ' + commit)
