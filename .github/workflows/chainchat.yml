@@ -34,8 +34,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          canonical=3834ab95f5af7ce48dcc22ede120133393fcbc6f
-          expected=b74f5d5318e96e0b31efc678ef14753a0787d71b
+          canonical=85633888921b2e3781d9155cfa88fa2ee8288c89
+          expected=0086f7a7c16ac7465d1461c6a71bbcb2c5bef7ab
           reference=$(mktemp -d "$RUNNER_TEMP/chainchat-canonical-reference.XXXXXX")
           git init --quiet --bare "$reference"
           git -C "$reference" fetch --no-tags --depth=1 https://github.com/cyberphysicsai/proof-of-interaction.git "$canonical"
@@ -291,7 +291,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify exact canonical skill tree before live acceptance
-        run: test "$(git rev-parse HEAD:engine/proof-of-interaction)" = b74f5d5318e96e0b31efc678ef14753a0787d71b
+        run: test "$(git rev-parse HEAD:engine/proof-of-interaction)" = 0086f7a7c16ac7465d1461c6a71bbcb2c5bef7ab
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.1'
