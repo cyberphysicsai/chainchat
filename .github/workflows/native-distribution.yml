@@ -1,8 +1,8 @@
-name: ChainChat Native staged Goal acceptance
+name: ChainChat Native 2.1.0 (OpenClaw 2026.12.17 + Cypher Tempre)
 
 on:
   push:
-    branches: [native-staged-acceptance, native-candidate-2.0.3]
+    branches: [native-staged-acceptance, native-candidate-2.1.0]
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: openclaw/openclaw
-          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          ref: db01929db97d6f868691ec17d4c3dd99125ca9da
           persist-credentials: false
           path: openclaw
       - uses: actions/setup-node@v4
@@ -56,10 +56,10 @@ jobs:
           node --import ./scripts/tsx.mjs scripts/lib/sanitize-bundler-helper-dts-exports.mts dist
           node --import ./scripts/tsx.mjs scripts/write-package-dist-inventory.ts
           pnpm pack --config.ignore-scripts=true --config.node-linker=hoisted --pack-destination "$output"
-          test -f "$output/openclaw-2026.11.13.tgz"
+          test -f "$output/openclaw-2026.12.17.tgz"
           curl --fail --location --proto '=https' --proto-redir '=https' \
             --output "$output/openclaw-official.tgz" \
-            https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz
+            https://registry.npmjs.org/openclaw/-/openclaw-2026.12.17.tgz
       - uses: actions/upload-artifact@v4
         with:
           name: chainchat-openclaw-fork-runtime
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: openclaw/openclaw
-          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          ref: db01929db97d6f868691ec17d4c3dd99125ca9da
           persist-credentials: false
           path: openclaw
       - uses: actions/setup-node@v4
@@ -102,22 +102,21 @@ jobs:
       - name: Install locked source dependencies
         working-directory: openclaw
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Verify skill refresh across Gateway configuration reloads
+      - name: Verify ChainChat activation and skill modulation unit tests
         if: runner.os == 'Linux'
         working-directory: openclaw
-        run: >-
-          node scripts/test-projects.mts --maxWorkers=1
-          src/gateway/server-methods/session-discovery.authority.test.ts
-          src/skills/runtime/discovery.integration.test.ts
+        run: |
+          python -B scripts/chainchat-control.test.py
+          node scripts/test-projects.mts --maxWorkers=1 extensions/chainchat/src/activation.test.ts
       - name: Build the exact native runtime and Control UI
         working-directory: openclaw
         run: pnpm build:runtime
       - name: Verify Timechain copy and preservation
         working-directory: openclaw
         run: python -B scripts/chainchat-import-timechain.test.py
-      - name: Exercise native Gateway features via fixture providers
+      - name: Exercise native Gateway features and live Cypher Tempre modulation
         working-directory: openclaw
-        run: node scripts/chainchat-native-smoke.mjs --features --staged-goal
+        run: node scripts/chainchat-native-smoke.mjs --features --modulation
       - uses: actions/download-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -131,7 +130,7 @@ jobs:
           $manifest = Get-Content -Raw ../distribution/native-distribution/source.json | ConvertFrom-Json
           $archives = Join-Path $env:RUNNER_TEMP 'openclaw-fork-runtime'
           python -B chainchat-installer/build.py --output-dir "${{ runner.temp }}/chainchat-release" --version $manifest.version `
-            --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.11.13.tgz') `
+            --fork-openclaw-archive (Join-Path $archives 'openclaw-2026.12.17.tgz') `
             --official-openclaw-archive (Join-Path $archives 'openclaw-official.tgz')
       - name: Upload installer candidates
         if: runner.os == 'Windows'
@@ -158,7 +157,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: openclaw/openclaw
-          ref: 4325eea797d92cc7782964e0c4a6f1c48a9b0ab0
+          ref: db01929db97d6f868691ec17d4c3dd99125ca9da
           persist-credentials: false
           path: openclaw
       - uses: actions/setup-python@v5
