@@ -144,10 +144,10 @@ class ResponseThresholdTests(unittest.TestCase):
                       [node["path"] for node in result["search"]["nodes"]])
         self.assertEqual(self.ledger(), before)
         bad = copy.deepcopy(request)
-        bad["perspectives"][0]["assessment"]["fruitages"]["kindness"] = 149
+        bad["perspectives"][0]["assessment"]["fruitages"]["love"] = 149
         self.refused("COVENANT_REJECTED", "search", **bad)
         bad = copy.deepcopy(request)
-        bad["rollouts"][0]["assessment"]["fruitages"]["kindness"] = 149
+        bad["rollouts"][0]["assessment"]["fruitages"]["love"] = 149
         self.refused("COVENANT_REJECTED", "search", **bad)
 
     def test_response_and_generic_learning_accept_150_without_changing_history(self):

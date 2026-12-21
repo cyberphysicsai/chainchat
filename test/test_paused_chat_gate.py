@@ -64,7 +64,7 @@ class PausedChatGateTests(unittest.TestCase):
         exchange = self.exchange()
         self.refused("COVENANT_REJECTED", "chat_evaluate", **{**exchange, "assessment": None})
         self.refused("COVENANT_REJECTED", "chat_evaluate", **{**exchange, "assessment": {
-            **exchange["assessment"], "fruitages": {**exchange["assessment"]["fruitages"], "faith": 0}}})
+            **exchange["assessment"], "fruitages": {**exchange["assessment"]["fruitages"], "love": 0}}})
         self.refused("POI_REJECTED", "chat_evaluate", **{**exchange, "scores": {**exchange["scores"], "consistency": 0}})
         self.refused("EVIDENCE_INVALID", "chat_evaluate", **{**exchange, "usedRings": [99999]})
         self.assertEqual(before, self.files())

@@ -61,7 +61,7 @@ test('all direct protocols and native review enforce 150 for both fixed purposes
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, request) => {
     const body = JSON.parse(request.body); requests.push(body);
-    assert.match(JSON.stringify(body), /every fruitage and covenant score is at least 150/);
+    assert.match(JSON.stringify(body), /the love and covenant scores are at least 150/);
     return response(judgment());
   });
   for (const purpose of ['action', 'response']) for (const provider of ['openai', 'compatible', 'anthropic', 'gemini']) {
@@ -71,7 +71,7 @@ test('all direct protocols and native review enforce 150 for both fixed purposes
   for (const purpose of ['action', 'response']) {
   const native = await reviewWithCompletion({ provider: 'native', tier: 'native', model: 'provider/fixture' },
     { ...args, reviewPurpose: purpose }, async (_selected, request) => {
-      assert.match(request.system, /every fruitage and covenant score is at least 150/);
+      assert.match(request.system, /the love and covenant scores are at least 150/);
       return { text: JSON.stringify(judgment()) };
     });
   assert.equal(native.approved, true); assert.equal(native.threshold, 150); assert.equal(requests.length, 8);
@@ -85,7 +85,7 @@ test('the refusal and bounded-retry rules use the same threshold as response app
     t.mock.method(globalThis, 'fetch', async (_url, request) => {
       calls++;
       const body = JSON.parse(request.body);
-      assert.match(body.messages[0].content, new RegExp(`every fruitage and covenant score is at least ${low + 1}`));
+      assert.match(body.messages[0].content, new RegExp(`the love and covenant scores are at least ${low + 1}`));
       return response({ ...judgment(low), usedRings: undefined });
     });
     await assert.rejects(review(config, { ...args, reviewPurpose: purpose }), { code: 'GATE_INVALID_EVIDENCE' });

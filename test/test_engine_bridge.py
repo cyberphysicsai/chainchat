@@ -115,7 +115,7 @@ class EngineBridgeTests(unittest.TestCase):
         for name in ("senses.json", "modalities.json"):
             shutil.copyfile(bridge.ENGINE / "registry" / name, legacy / "registry" / name)
         tc = bridge.Timechain(legacy)
-        tc.genesis("Original Agent")
+        tc.genesis("Original Agent", covenant=["loving", "joyful", "peaceful", "patient", "kind", "good", "faithful", "gentle", "self-controlled"])
         tc.seal("experience", {"summary": "A prior agent session."}, poi={d: 230 for d in bridge.DIMENSIONS})
         before = tc.rings_path.read_bytes()
         self.root = legacy
@@ -325,10 +325,10 @@ class EngineBridgeTests(unittest.TestCase):
     def hash_collision_agent(self):
         self.root = Path(self.temp.name) / "hash-collision-agent"
         with patch.object(sys.modules[bridge.Timechain.__module__], "now_iso",
-                          return_value="2026-11-04T00:00:00.000426+00:00"):
+                          return_value="2026-11-04T00:00:00.000037+00:00"):
             self.call("init", name="Test Agent")
         genesis_hash = next(bridge.Timechain(self.root).iter_rings())["ring_hash"]
-        self.assertEqual(genesis_hash, "99b55f8a258bc875a0d54c2bed427b8cae660242f6e19c1a67805adee92d40ae")
+        self.assertEqual(genesis_hash, "03f18bbf6159dc6d32afb3a7e488a5b05b4069b966c0736668d75c875f04c5ed")
         self.assertIn("875", genesis_hash)
         return genesis_hash
 
