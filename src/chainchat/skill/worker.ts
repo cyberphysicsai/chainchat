@@ -49,29 +49,36 @@ async function loadEngine(assets: string) {
     throw new Error('The local Timechain runtime must load from the app.')
   }
   const indexURL = new URL('pyodide/', base).href
-  const [manifestResponse, bridgeResponse] = await Promise.all([
+  const moduleUrl = new URL('pyodide.mjs', indexURL).href
+  const [manifestResponse, bridgeResponse, python] = await Promise.all([
     fetchAsset(base, MANIFEST_ASSET),
     fetchAsset(base, BRIDGE_ASSET),
+    (import(/* webpackIgnore: true */ moduleUrl) as Promise<RuntimeModule>).then((runtimeModule) =>
+      runtimeModule.loadPyodide({ indexURL, stdout: () => {}, stderr: () => {} }),
+    ),
   ])
-  const source = await manifestResponse.arrayBuffer()
+  const [source, bridge] = await Promise.all([
+    manifestResponse.arrayBuffer(),
+    bridgeResponse.text(),
+  ])
   if (await digest(source) !== SKILL_DIGEST) throw new Error('The bundled skill did not match its published identity.')
   const manifest = JSON.parse(new TextDecoder().decode(source)) as SkillManifest
   if (manifest.commit !== SKILL_COMMIT || manifest.tree !== SKILL_TREE ||
     manifest.version !== SKILL_VERSION || manifest.files.length !== SKILL_FILE_COUNT) {
     throw new Error('The bundled skill does not match the published source tree.')
   }
-  const bridge = await bridgeResponse.text()
-  const moduleUrl = new URL('pyodide.mjs', indexURL).href
-  const runtimeModule = await import(/* webpackIgnore: true */ moduleUrl) as RuntimeModule
-  const python = await runtimeModule.loadPyodide({ indexURL, stdout: () => {}, stderr: () => {} })
-  for (const file of manifest.files) {
-    const components = file.path.split('/')
-    if (components.some((part) => !/^[A-Za-z0-9_.+-]+$/.test(part) || part === '.' || part === '..')) {
-      throw new Error('The bundled skill has an invalid file path.')
-    }
-    const bytes = Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0))
-    if (await digest(bytes.buffer) !== file.sha256) throw new Error('A bundled skill file failed verification.')
-    const destination = `${SKILL_ROOT}/${file.path}`
+  const verifiedFiles = await Promise.all(
+    manifest.files.map(async (file) => {
+      const components = file.path.split('/')
+      if (components.some((part) => !/^[A-Za-z0-9_.+-]+$/.test(part) || part === '.' || part === '..')) {
+        throw new Error('The bundled skill has an invalid file path.')
+      }
+      const bytes = Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0))
+      if (await digest(bytes.buffer) !== file.sha256) throw new Error('A bundled skill file failed verification.')
+      return { destination: `${SKILL_ROOT}/${file.path}`, bytes }
+    }),
+  )
+  for (const { destination, bytes } of verifiedFiles) {
     python.FS.mkdirTree(destination.slice(0, destination.lastIndexOf('/')))
     python.FS.writeFile(destination, bytes)
   }
