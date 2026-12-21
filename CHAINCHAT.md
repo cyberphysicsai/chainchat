@@ -8,11 +8,11 @@ Download the installer for your operating system from the [ChainChat Native rele
 
 The Windows installer is unsigned and the macOS installer is unnotarized. SHA-256 checksums are attached to the release.
 
-Open **Launch ChainChat** in the native installation folder to reopen the local Control UI. Use the OpenClaw settings to connect your model provider, choose an agent and configure its tool permissions. Proof of Interaction loads automatically per agent. Each skill bar button sends a chat prompt requesting that ability.
+Open **Launch ChainChat** in the native installation folder to reopen the local Control UI. Use the OpenClaw settings to connect your model provider, choose an agent and configure its tool permissions. Cypher Tempre (`cypher-tempre-self-model`, Proof-of-Qualia) loads automatically per agent. Each skill bar button sends a chat prompt requesting that ability.
 
 If an earlier ChainChat Gateway is still running during the upgrade, wait for its work to finish. Run `gateway stop` through the installed **Launch ChainChat** script, then launch again.
 
-Start the first Goal by typing `/goal start <objective>` in the composer. In an existing session, the Goal controls can start a Goal, pause or resume it, or replace a running objective. Replacing a running Goal stops its current turn and continues with the new objective after Proof of Interaction approval.
+Start the first Goal by typing `/goal start <objective>` in the composer. In an existing session, the Goal controls can start a Goal, pause or resume it, or replace a running objective. Replacing a running Goal stops its current turn and continues with the new objective after Cypher Tempre approval.
 
 ## Installation paths
 

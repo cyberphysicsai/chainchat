@@ -2,10 +2,10 @@
   "version": "2.0.3",
   "openclaw": "2026.11.13",
   "upstreamCommit": "4325eea797d92cc7782964e0c4a6f1c48a9b0ab0",
-  "forkCommit": "39c39fcc31449ff858bbb0f195e069a1489a172d",
+  "forkCommit": "44e013b753d90ad52de981318f3bfba59a70d3ce",
   "forkRef": "refs/heads/chainchat/native-staged-goal",
-  "forkTree": "221ae1e93e7803295e8c648cbe8fa31a247bea07",
-  "skillCommit": "e673b573ce0f05d852f0ac418b6226a9d13e4938",
-  "skillTree": "247b813cca2eed36f2a6326c48123c2db94a72bf",
-  "bundleSha256": "8d74b6e479a8a4686c5e4fdfbe3de34cc5b963760f4c80cd5133e21bd7d4a9f1"
+  "forkTree": "23172ee6f04a7b158c8ae8510fa8021403bd0c99",
+  "skillCommit": "329f76f8bc83fdd935022a5a9c10194fe2f06883",
+  "skillTree": "f78300b30c7d81f27e68e4bf1eec4738050b1e86",
+  "bundleSha256": "731b9287262027c257394a54a9876f8d98ab8d716ccc571888cb83ed22a1d8aa"
 }
