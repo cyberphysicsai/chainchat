@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Router — recall-first turn economics (v1.0.0).
+Router — recall-first turn economics (v3.13).
 
 DOCTRINE: wearing the skill is 100% and non-negotiable, and it must SAVE tokens,
 not spend them. The model is the FALLBACK, not the default. Every turn routes
@@ -30,7 +30,6 @@ telemetry.py.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -41,7 +40,7 @@ sys.path.insert(0, str(SKILL_DIR))
 import telemetry as telem
 
 # PARTIAL requires this much lexical relevance mass across recalled rings.
-# v1.0.0: read THROUGH the calibrators registry — dream.calibrate_router owns
+# v3.15: read THROUGH the calibrators registry — dream.calibrate_router owns
 # these and adjusts them from route_regret evidence (bounded, sealed).
 try:
     import calibrators as _cal
@@ -90,7 +89,8 @@ def route(root: Path, query: str, context: str = "", top: int = 5) -> dict:
     recalled = []
     try:
         import hippocampus as hip
-        hits = hip.Hippocampus(root).search(query, context=context)[:top]
+        hippo = hip.Hippocampus(root)
+        hits = hippo.search(query, context=context)[:top]
         # search returns ring INDEXES (ints) or scored dicts depending on
         # version — normalize both, resolving summaries from the chain.
         idxs = []
@@ -106,14 +106,25 @@ def route(root: Path, query: str, context: str = "", top: int = 5) -> dict:
             from PoI import tokens as _toks
             want = set(idxs)
             texts = {}
-            for r in Timechain(root).load():
-                if r["index"] in want:
+            for r in hippo.fetch(idxs):
+                idx_r = r.get("index")
+                if idx_r in want:
                     p = r.get("payload") or {}
-                    texts[r["index"]] = (p.get("summary") or p.get("objective")
-                                         or p.get("function") or json.dumps(p)[:300])
+                    texts[idx_r] = (p.get("summary") or p.get("objective")
+                                    or p.get("function") or json.dumps(p)[:300])
+            missing = want - set(texts)
+            if missing:
+                for r in Timechain(root).iter_rings():
+                    if r["index"] in missing:
+                        p = r.get("payload") or {}
+                        texts[r["index"]] = (p.get("summary") or p.get("objective")
+                                             or p.get("function") or json.dumps(p)[:300])
+                        missing.discard(r["index"])
+                        if not missing:
+                            break
             # REAL relevance: content-word overlap between query and ring text
             # (rank-based pseudo-scores made every stray hit look strong — the
-            # v1.0.0 build test caught an interplanetary-protocol query routing
+            # v3.13 build test caught an interplanetary-protocol query routing
             # PARTIAL off junk hits).
             q = set(_toks(query))
             for i in idxs:
@@ -203,7 +214,7 @@ def cmd_route(args):
 
 
 def regret(root: Path, decision_ring: int, verdict: str, why: str = "") -> dict:
-    """v1.0.0: score a past routing decision so thresholds can LEARN.
+    """v3.15: score a past routing decision so thresholds can LEARN.
     verdict: 'over-replay'  (REPLAY/PARTIAL chosen but the answer was wrong/stale
                              -> floor too low),
              'over-model'   (MODEL chosen but the chain had it -> floor too high),
@@ -242,6 +253,7 @@ def cmd_stats(args):
 
 
 def main():
+    import argparse
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=SKILL_DIR)
     ap = argparse.ArgumentParser(description="Recall-first turn router", parents=[common])

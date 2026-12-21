@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Calibrators registry (v1.0.0) — every heuristic constant gets an OWNER.
+Calibrators registry (v3.15) — every heuristic constant gets an OWNER.
 
 The fourth self-audit's unifying finding: 12k+ telemetry events and almost none
 of them change behavior — thresholds are hand-set and orphaned. This module is
@@ -23,7 +23,6 @@ Stdlib only. Python 3.8+.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -178,6 +177,7 @@ def cmd_adjust(args):
 
 
 def main():
+    import argparse
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=SKILL_DIR)
     ap = argparse.ArgumentParser(

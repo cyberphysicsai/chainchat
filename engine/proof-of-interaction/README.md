@@ -18,7 +18,6 @@ Refresh OpenClaw's skill list, then initialize a fresh chain inside the copied
 bundle:
 
 ```bash
-cd ~/.openclaw/workspace/skills/proof-of-interaction
 python3 timechain.py init --name OpenClaw
 python3 timechain.py verify
 ```

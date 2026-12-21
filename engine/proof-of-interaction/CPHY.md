@@ -59,7 +59,7 @@ beyond 21 tokens buy nothing.**
   fail-soft): burns take effect at turn granularity without manual syncing.
 
 
-## Consent membrane
+## Consent membrane (v3.24.1)
 
 Anyone who knows a deposit address can burn to it — so by default **burns are
 observed but not applied**: detections land in a pending queue, the turn loop

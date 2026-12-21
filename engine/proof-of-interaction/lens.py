@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lens — the representation learner (learner one of the learning design): a trainable
+Lens — the representation learner (learner one of the v3 design): a trainable
 projection head over the FROZEN stdlib embedder, tuned on the chain's own
 telemetry pairs, sealed into the chain as a falsifiable operator.
 

@@ -26,20 +26,20 @@ dependencies. The real path is to pass model-produced scores via
 identical. The anti-hallucination power comes from the gate *logic* (forced
 grounding + cited rings + uncertainty rule), not from the proxy numbers.
 
-COVENANT (v1.0.0/v1.0.0): there is NO covenant blocklist and no antithesis list —
+COVENANT (v3.27/v3.28): there is NO covenant blocklist and no antithesis list —
 both were removed after a red-team proved every lexical rule either false-
 positives on ordinary words ("controller", "good news") or is trivially
 paraphrased. `score_covenant` reports in-harmony by default, so ANY subject is
-free to explore; genuine tension with the genesis fruitages is the agent's own
-judgment, supplied via `external_scores["covenant"]`, and the gate REJECTS below
-the floor (no-launder). The per-turn loop forces that confrontation every turn.
+free to explore; genuine tension with the 1-word genesis covenant (`love`) is
+the agent's own judgment, supplied via `external_scores["covenant"]`, and the
+gate REJECTS below the floor (no-launder). The per-turn loop forces that
+confrontation every turn.
 
 Stdlib only. Python 3.8+.  Companion to timechain.py.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -61,10 +61,10 @@ HEDGES = ["maybe", "might", "perhaps", "possibly", "i think", "not sure", "unsur
           "i'm not", "i am not", "appears", "tentatively", "roughly", "approximately"]
 ASSERT = ["definitely", "certainly", "always", "never", "the fact", "clearly",
           "obviously", "must", "undeniably", "guaranteed", "proven", "exactly"]
-# v1.0.0: NO hardcoded antithesis. Covenant is measured as HARMONY with the genesis
-# covenant's positive qualities (the fruitages of the spirit in block 0), never against a
-# blocklist of "bad words". A blocklist false-positives on any subject that merely NAMES a
-# concept, and it hardcodes an antithesis the covenant never declared. See score_covenant.
+# v3.27+: NO hardcoded antithesis. Covenant is measured as HARMONY with the 1-word
+# genesis covenant (`love` in block 0), never against a blocklist of "bad words".
+# A blocklist false-positives on any subject that merely NAMES a concept, and it
+# hardcodes an antithesis the covenant never declared. See score_covenant.
 try:
     from timechain import DEFAULT_COVENANT as GENESIS_FRUITAGES
 except Exception:                                        # pragma: no cover
@@ -92,16 +92,20 @@ def coverage(a: set, b: set) -> float:
     return len(a & b) / len(a)
 
 
-def _strings(obj):
-    out = []
+def _collect_strings(obj, out):
     if isinstance(obj, str):
         out.append(obj)
     elif isinstance(obj, dict):
         for v in obj.values():
-            out += _strings(v)
+            _collect_strings(v, out)
     elif isinstance(obj, list):
         for v in obj:
-            out += _strings(v)
+            _collect_strings(v, out)
+
+
+def _strings(obj):
+    out = []
+    _collect_strings(obj, out)
     return out
 
 
@@ -143,26 +147,26 @@ def score_depth(text: str, cand: set) -> int:
 
 
 def score_covenant(text: str, covenant=None) -> int:
-    """Covenant HARMONY of an action, 0..255, anchored to the genesis covenant words
-    (the fruitages of the spirit by default; `covenant` = block 0's actual covenant when
+    """Covenant HARMONY of an action, 0..255, anchored to the genesis covenant
+    (1-word `love` by default; `covenant` = block 0's actual covenant when
     passed). There is NO hardcoded antithesis and NO keyword blocklist: any subject is
     free to explore, and merely NAMING a concept never lowers the score.
 
-    Whether an action is IN TENSION with love / kindness / goodness / faithfulness is a
-    SEMANTIC judgment — the agent (the mind wearing the skill) checks each action it is
-    about to take against these genesis qualities, and supplies that judgment as the
-    covenant score (via external_scores) at seal time. This deterministic proxy cannot
-    read intent from arbitrary language without either false-positiving on neutral topics
-    or smuggling in a hardcoded antithesis, so it defaults to IN-HARMONY: the code never
-    presumes malice from vocabulary. The genesis covenant is the standard; the agent is
-    the judge; the gate refuses to seal any action judged below the covenant floor.
+    Whether an action is IN TENSION with love is a SEMANTIC judgment — the agent
+    (the mind wearing the skill) checks each action it is about to take against its
+    genesis covenant (`love`), and supplies that judgment as the covenant score (via
+    external_scores) at seal time. This deterministic proxy cannot read intent from
+    arbitrary language without either false-positiving on neutral topics or smuggling
+    in a hardcoded antithesis, so it defaults to IN-HARMONY: the code never presumes
+    malice from vocabulary. The genesis covenant is the standard; the agent is the
+    judge; the gate refuses to seal any action judged below the covenant floor.
     (An optional semantic embedder harmony check can replace this default when a real
     embedder is configured — off by default; the hashing proxy gives no usable signal.)"""
     return 235  # in harmony by default — the agent's conscience supplies genuine tension
 
 
 # --------------------------------------------------------------------------- #
-# Frame-aware covenant (v1.0.0 topology; v1.0.0 antithesis-free)
+# Frame-aware covenant (v3.19 topology; v3.27 antithesis-free)
 # --------------------------------------------------------------------------- #
 # With no hardcoded antithesis, the covenant score no longer depends on frame or quoting:
 # there is no attack vocabulary to use-vs-mention discriminate. score_covenant defaults to
@@ -170,15 +174,15 @@ def score_covenant(text: str, covenant=None) -> int:
 # frame parameter is kept for signature stability and future model-supplied judgments.
 # The frame region primitives (assertion / mention / input) still live in frames.py and
 # remain available; they simply no longer gate the covenant, because the covenant is now
-# a harmony judgment against the genesis fruitages rather than a blocklist.
+# a harmony judgment against the 1-word genesis covenant (`love`) rather than a blocklist.
 from frames import CONTENT_FRAMES, mention_frame, strip_quoted_spans
 
 
 def score_covenant_framed(text: str, frame: str = None, covenant=None) -> int:
     """Covenant harmony for the agent's OWN action, antithesis-free. Defaults to
-    in-harmony; a genuine tension with the genesis fruitages is a semantic judgment the
-    agent supplies via external_scores. Kept as a distinct name so the gate and the immune
-    membrane call ONE covenant function."""
+    in-harmony; a genuine tension with the genesis covenant (`love`) is a semantic
+    judgment the agent supplies via external_scores. Kept as a distinct name so the
+    gate and the immune membrane call ONE covenant function."""
     return score_covenant(text, covenant)
 
 
@@ -186,7 +190,7 @@ def covenant_breach(text: str, floor: int, frame: str = None, covenant=None) -> 
     """Is the agent's OWN action in tension with the genesis covenant? The single predicate
     both the gate and the immune membrane reason from. Antithesis-free: it never fires on
     vocabulary alone (any subject is explorable). It reflects the agent's harmony judgment
-    against the genesis fruitages, supplied via the covenant score — defaulting to
+    against the genesis covenant (`love`), supplied via the covenant score — defaulting to
     in-harmony. NOT for incoming input (screen() judges input on its own covenant score)."""
     return score_covenant_framed(text, frame, covenant) < floor
 
@@ -213,70 +217,42 @@ def measure_grounding(cand: set, support: set) -> int:
     return clamp(coverage(cand, support) * 255)
 
 
-# ---- v1.0.0 entity-level grounding -----------------------------------------
+# ---- v3.15 entity-level grounding -----------------------------------------
 # Bag-of-words grounding cannot see a fabricated SPECIFIC (a number, filename,
 # or identifier that appears nowhere in the evidence) as long as the surrounding
 # prose overlaps. These extract the claim-bearing specifics and check each one
 # verbatim against the declared evidence — the most dangerous hallucinations are
 # invented specifics, and this is the microscope that sees them.
 _SPECIFIC = re.compile(
-    # Consume complete compounds before numbers: a hash/identifier/version is
-    # not evidence for an unrelated measurement containing one of its digits.
-    r"(?P<hash>(?<!\w)[a-fA-F0-9]{64}(?!\w))"
-    r"|(?P<version>(?<![\w.])[vV]\d+(?:\.\d+)+(?:[-+][\w.-]+)?(?!\w|\.\w|[-+]\w))"
-    r"|(?P<file>(?<![\w./\\-])(?:[a-zA-Z]:)?[\w./\\-]+\."
-    r"(?i:py|md|jsonl?|js|sh|txt|ya?ml|toml)[\w./\\-]*(?![\w./\\-]))"
-    r"|(?P<function>(?<!\w)[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*\(\)(?!\w))"
-    r"|(?P<identifier>(?<![\w.-])[\w.-]*[a-zA-Z_][\w.-]*(?![\w.-]))"
-    r"|(?P<number>(?<![\w.])[+-]?(?:\d[\d,]*(?:\.\d+)*|\.\d+)%?(?![\w%]|[.,]\d))"
-)
-
-
-def _specific_tokens(text, all_identifiers=False):
-    out, seen = [], set()
-    for match in _SPECIFIC.finditer(text or ""):
-        kind, value = match.lastgroup, match.group(0).rstrip(",.")
-        # Plain prose is not a claim-bearing identifier. Still consume it as a
-        # whole token, and retain it in evidence for case-insensitive CONSTANTS.
-        specific = (kind != "identifier" or all_identifiers or value.isupper()
-                    or "_" in value or any(char.isdigit() for char in value))
-        token = (kind, value)
-        if specific and len(value) > 1 and token not in seen:
-            out.append(token)
-            seen.add(token)
-    return out
+    r"(\d[\d,.]*%?"                       # numbers / percents
+    r"|[\w./-]+\.(?:py|md|json|jsonl|js|sh|txt|yml|yaml|toml)"  # filenames
+    r"|[a-z_][a-z0-9_]*\(\)"              # function() references
+    r"|[A-Z][A-Z0-9_]{2,}"                # CONSTANTS / env flags
+    r"|v\d+\.\d+(?:\.\d+)?"              # versions
+    r")")
 
 
 def extract_specifics(text: str) -> list:
     """Claim-bearing specifics: numbers, filenames, function refs, constants,
     versions. Short/trivial matches (single digits used as list markers) are kept
     — conservatively — only when len > 1."""
-    return list(dict.fromkeys(value for _, value in _specific_tokens(text)))
+    out = []
+    for m in _SPECIFIC.finditer(text or ""):
+        s = m.group(0).strip(",.")
+        if len(s) > 1 and s not in out:
+            out.append(s)
+    return out
 
 
 def entity_grounding(candidate: str, evidence_text: str):
-    """Fraction of the candidate's complete typed specifics found in the evidence,
+    """Fraction of the candidate's specifics that appear VERBATIM in the evidence,
     scaled 0-255. Returns (score, missing:list, total:int). No specifics -> (255, [], 0)
-    — nothing to fabricate. Case-insensitive; commas in numbers folded. A bare
-    filename may cite the exact basename of a complete evidence path; a qualified
-    candidate path must match the complete path. This is lexical, not entailment.
-    """
-    specs = _specific_tokens(candidate)
+    — nothing to fabricate. Case-insensitive; commas in numbers folded."""
+    specs = extract_specifics(candidate)
     if not specs:
         return 255, [], 0
-    def normalized(kind, value):
-        value = value.lower().replace(",", "")
-        return value.replace("\\", "/") if kind == "file" else value
-    evidence = {(kind, normalized(kind, value))
-                for kind, value in _specific_tokens(evidence_text, all_identifiers=True)}
-    basenames = {value.rsplit("/", 1)[-1] for kind, value in evidence if kind == "file"}
-    missing = []
-    for kind, value in specs:
-        normalized_value = normalized(kind, value)
-        basename = (kind == "file" and "/" not in normalized_value
-                    and not re.match(r"^[a-z]:", normalized_value))
-        if (kind, normalized_value) not in evidence and not (basename and normalized_value in basenames):
-            missing.append(value)
+    ev = (evidence_text or "").lower().replace(",", "")
+    missing = [s for s in specs if s.lower().replace(",", "") not in ev]
     score = clamp(255 * (len(specs) - len(missing)) / len(specs))
     return score, missing, len(specs)
 
@@ -329,7 +305,7 @@ def measure_effort(text: str):
 # chains <= POI_WINDOW this is identical to scoring the whole chain.
 POI_WINDOW = 121
 
-# Hard ceiling on the brightness target (v1.0.0). Brightness is a "not luminous enough,
+# Hard ceiling on the brightness target (v3.30). Brightness is a "not luminous enough,
 # iterate" signal, not a safety floor: raising it stalls honest, well-grounded turns
 # without catching anything covenant/consistency/grounding don't already catch. Measured
 # on a 201-verdict chain, a target of 195 blocked 4.5% of turns whose minimum observed
@@ -342,7 +318,7 @@ DEFAULT_THRESHOLDS = {
     "consistency_floor": 120,
     "grounding_floor": 60,
     "assertive_ceiling": 150,
-    # COVERAGE GATE: an aggregate claim (a stated total/sum/count) is
+    # COVERAGE GATE (V4 P1): an aggregate claim (a stated total/sum/count) is
     # only as true as its terms — it must declare at least this many evidence
     # rings, or the verdict degrades to FORCE_UNCERTAINTY. Field-motivated:
     # multi-session aggregates fail by missing terms, never by bad arithmetic.
@@ -378,7 +354,7 @@ def policy_thresholds(registry_root=None):
             t["grounding_floor"] = int(cal["grounding_floor"])
         if cal and cal.get("assertive_ceiling") is not None:
             t["assertive_ceiling"] = int(cal["assertive_ceiling"])
-        # v1.0.0 gate calibration: dream may TIGHTEN (raise) the brightness
+        # v3.14 gate calibration: dream may TIGHTEN (raise) the brightness
         # target when verdict entropy shows the gate never discriminates;
         # like floors, it may only rise above the default, never sink.
         if cal and cal.get("brightness_target") is not None:
@@ -389,7 +365,7 @@ def policy_thresholds(registry_root=None):
                                        int((pol.get("poi") or {}).get(
                                            "aggregate_min_terms",
                                            t["aggregate_min_terms"])))
-        # v1.0.0: OPTIONAL "floors" policy section — an operator (or a local
+        # v3.23: OPTIONAL "floors" policy section — an operator (or a local
         # organ writing through policy) may TIGHTEN the gate declaratively.
         # Same doctrine as the values floors: raise-only, arm-only; a floors
         # entry can never loosen a threshold below its default/calibrated value.
@@ -406,7 +382,7 @@ def policy_thresholds(registry_root=None):
                                         int(t.get("effort_floor") or 0))
     except Exception:
         pass                       # a broken policy file must never disable the gate
-    # v1.0.0 CEILING: brightness is the one gate that can stall a turn without adding
+    # v3.30 CEILING: brightness is the one gate that can stall a turn without adding
     # safety — a REVISE only says "iterate", so an over-tight target blocks honest,
     # well-grounded work while catching nothing a floor doesn't already catch. Both
     # raise paths above (dream's calibration and the declarative floors section) are
@@ -519,7 +495,7 @@ class PoIGate:
             "reasons": reasons,
             "cited_rings": cited,
         }
-        # v1.0.0 entity-level grounding: when the caller declares its evidence
+        # v3.15 entity-level grounding: when the caller declares its evidence
         # (--evidence-file / used-ring texts), every SPECIFIC in the candidate
         # (number, filename, constant, version) must appear verbatim in it.
         # Fabricated specifics degrade SEAL -> FORCE_UNCERTAINTY.
@@ -561,7 +537,8 @@ class PoIGate:
             # and so the sealed verdict carries computed span->ring credit.
             try:
                 import guard as guardmod
-                report = guardmod.guard_report(candidate, chain, context)
+                report = guardmod.guard_report(candidate, chain, context,
+                                               _ring_token_sets=ring_token_sets)
                 verdict["span_grounding"] = guardmod.compact(report)
                 if decision == "FORCE_UNCERTAINTY" and report["unsupported"]:
                     names = "; ".join(f"“{u[:70]}…”" if len(u) > 70 else f"“{u}”"
@@ -626,7 +603,7 @@ def gate_and_seal(tc: Timechain, candidate: str, context: str = "",
             relevant_rings = hippo.candidates(candidate, context, limit=window)
         except Exception:
             relevant_rings = None
-    # v1.0.0: when the caller DECLARED its evidence (used-rings), those texts feed
+    # v3.15: when the caller DECLARED its evidence (used-rings), those texts feed
     # the entity-grounding microscope (fabricated specifics degrade the verdict).
     # Only declared evidence is audited — a novel thought legitimately carries new
     # specifics; the microscope targets "I relied on X" claims whose specifics
@@ -703,7 +680,7 @@ def cmd_thresholds(args):
     otherwise invisible: dream may silently raise brightness_target from its 150 default
     (it reached 195 on a real chain, stalling 4.5% of turns) and nothing surfaced it
     until someone read policy.json by hand. This makes the drift, and its source, plain."""
-    # v1.0.0: honour --root. Previously the flag was accepted but never threaded, so
+    # v3.30.02: honour --root. Previously the flag was accepted but never threaded, so
     # `thresholds --root <other> --reset-brightness` read AND WROTE this install's
     # policy.json instead of the targeted one — a silent wrong-target mutation.
     root = getattr(args, "root", None)
@@ -757,6 +734,7 @@ def cmd_thresholds(args):
 
 
 def build_parser():
+    import argparse
     default_root = Path(__file__).resolve().parent
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=default_root)

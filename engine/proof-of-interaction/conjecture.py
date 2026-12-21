@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Conjecture - the sanctioned speculation channel (v1.0.0).
+"""Conjecture - the sanctioned speculation channel (v3.14).
 
 Bold-but-ungrounded insights seal as 'conjecture' rings: exempt from grounding
 requirements but MANDATORILY tracked. Every conjecture is eventually scored
@@ -33,7 +33,7 @@ def pose(root: Path, claim: str, test: str = "", due_ring: int = 0) -> dict:
         "status": "open",
         "proposed_test": test or "(none stated - name one when scoring)",
     }
-    # v1.0.0 due-ring: a speculation channel without mandatory settlement is just
+    # v3.15 due-ring: a speculation channel without mandatory settlement is just
     # a place to sound smart. A due_ring makes scoring an OBLIGATION: once the
     # chain head passes it, the conjecture is OVERDUE and the enforcement layer
     # injects a scoring demand exactly like a seal obligation.

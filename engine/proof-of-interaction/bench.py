@@ -2,7 +2,7 @@
 """
 Bench — sealed, repeatable retrieval baselines. Measure first, then improve.
 
-Every learner the learning design adds (trained scorer, projection head, distilled
+Every learner the v3 design adds (trained scorer, projection head, distilled
 labeler) must prove itself against a NOTARIZED starting point, or "improvement"
 is vibes. This module generates retrieval probes from a chain's own blocks, runs
 them through recall's full retrieval path, and reports hit-rate@k / MRR / timing

@@ -36,7 +36,6 @@ Stdlib only. Python 3.8+.  Builds on timechain.py, cambium.py, PoI.py.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import os
 import random
@@ -51,12 +50,11 @@ from PoI import tokens, jaccard, clamp, gate_and_seal, POI_WINDOW
 import embed as embmod
 import telemetry as telem
 import policy as policymod
-import learner as learnermod
 
 ENTITY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 PATH_HINT_RE = re.compile(r"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+|[A-Za-z0-9_.-]+\.[A-Za-z0-9]+")
 
-# Identifier for the active decision-weight regime (the hand-tuned v1.0.0 constants).
+# Identifier for the active decision-weight regime (the hand-tuned v2.1 constants).
 # Telemetry stamps it on every offer so trained scorers (Phase B+) can be evaluated
 # against — and rolled back to — exactly the regime that produced each event.
 SCORER_VERSION = "hand-2.1"
@@ -166,16 +164,20 @@ def current_git_info(path):
     return _git_info(path)
 
 
-def _strings(obj):
-    out = []
+def _collect_strings(obj, out):
     if isinstance(obj, str):
         out.append(obj)
     elif isinstance(obj, dict):
         for v in obj.values():
-            out += _strings(v)
+            _collect_strings(v, out)
     elif isinstance(obj, list):
         for v in obj:
-            out += _strings(v)
+            _collect_strings(v, out)
+
+
+def _strings(obj):
+    out = []
+    _collect_strings(obj, out)
     return out
 
 
@@ -215,6 +217,12 @@ QUANTITY_RE = re.compile(
 QUANTITY_SEEKING = {"how", "much", "many", "far", "total", "percent", "percentage",
                     "cost", "spend", "spent", "price", "distance", "amount",
                     "count", "number", "sum", "average"}
+_WS_RE = re.compile(r"\s+")
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_DIGIT_RE = re.compile(r"\d")
+_LIST_NOISE_RE = re.compile(r"[\d\s.,:;()*#-]+")
+_VALUE_PROSE_RE = re.compile(r"(\$\s?\d|\d+(\.\d+)?\s*%|\d[\d,]*(\.\d+)?[\s-]*[A-Za-z])")
+_NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9_]+")
 
 
 def quantities(text, cap=10):
@@ -223,7 +231,7 @@ def quantities(text, cap=10):
     die when buried quantities are invisible to labels."""
     out = []
     for m in QUANTITY_RE.finditer(text or ""):
-        q = re.sub(r"\s+", " ", m.group(0).lower().replace("-", " ")).strip()
+        q = _WS_RE.sub(" ", m.group(0).lower().replace("-", " ")).strip()
         parts_q = q.split(" ")
         if len(parts_q) == 2 and parts_q[1].endswith("s") and len(parts_q[1]) > 3:
             parts_q[1] = parts_q[1][:-1]              # '5 miles' == '5-mile' == '5 mile'
@@ -237,18 +245,18 @@ def quantities(text, cap=10):
 
 def value_sentences(text, cap=260):
     """The sentences that carry REAL quantities — a term-table row is only as
-    good as its visible values (the dominant aggregate failure mode is
+    good as its visible values (V4.1: the dominant aggregate failure mode is
     values hidden outside ~100-word topical snippets). Bare list numerals and
     numeric noise are skipped; a value sentence has a currency/percent/unit-
     shaped number inside actual prose."""
     out = []
-    for s in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+    for s in _SENT_SPLIT_RE.split(text or ""):
         s = s.strip()
-        if len(s) < 12 or not re.search(r"\d", s):
+        if len(s) < 12 or not _DIGIT_RE.search(s):
             continue
-        if re.fullmatch(r"[\d\s.,:;()*#-]+", s):          # list markers / numeric noise
+        if _LIST_NOISE_RE.fullmatch(s):          # list markers / numeric noise
             continue
-        if not re.search(r"(\$\s?\d|\d+(\.\d+)?\s*%|\d[\d,]*(\.\d+)?[\s-]*[A-Za-z])", s):
+        if not _VALUE_PROSE_RE.search(s):
             continue
         cand = " … ".join(out + [s[:180]])
         if len(cand) > cap:
@@ -264,10 +272,11 @@ def excerpt_text(text, query="", words=60):
     q_terms = sorted({t for t in tokens(query or "") if len(t) > 2}, key=lambda t: (-len(t), t))
     start = 0
     if q_terms:
+        norm_parts = [_NON_ALNUM_RE.sub("", part).lower() for part in parts]
         for term in q_terms:
-            for i, part in enumerate(parts):
-                normalized = re.sub(r"[^A-Za-z0-9_]+", "", part).lower()
-                if normalized == term or (len(term) >= 8 and term in normalized):
+            long_term = len(term) >= 8
+            for i, normalized in enumerate(norm_parts):
+                if normalized == term or (long_term and term in normalized):
                     start = max(0, i - 8)
                     return " ".join(parts[start:start + words])
     return " ".join(parts[start:start + words])
@@ -369,7 +378,7 @@ def ring_group(ring):
 
 
 # --------------------------------------------------------------------------- #
-# facets — WHO spoke, WHO asserted, WHICH sentences, WHICH event
+# V5 facets — WHO spoke, WHO asserted, WHICH sentences, WHICH event
 # (field lessons, productized: long-horizon recall work did all of this by
 # hand with regex scans; these helpers make the winning moves first-class.)
 # --------------------------------------------------------------------------- #
@@ -433,7 +442,7 @@ def speaker_facets(text):
 
 def mention_sentences(text, terms, need=1, cap=2, width=400):
     """The full sentence(s) where the terms actually live — generalizes track's
-    mention extractor to every gather row (a known bottleneck, confirmed by
+    mention extractor to every gather row (V4.1's named bottleneck, confirmed by
     Run 4: ~100-word topical snippets drop the value clause; the winning scans
     always read whole sentences around the hit)."""
     terms = [t.lower() for t in terms if t and len(t) > 2]
@@ -673,12 +682,21 @@ class Recall:
         self.corpus = load_corpus(registry_root or Path(__file__).resolve().parent)
         self.telemetry = telem.Telemetry(chain_root)
         self.policy = policymod.load_policy(registry_root)
-        self.trained_scorer = learnermod.load_scorer(registry_root)
+        _reg_path = Path(self._registry_root)
+        self._learner = None
+        self.trained_scorer = None
+        if (_reg_path / "registry" / "scorer.json").is_file():
+            import learner as learnermod
+            self._learner = learnermod
+            self.trained_scorer = learnermod.load_scorer(registry_root)
         self.scorer_version = (self.trained_scorer["scorer_version"]
                                if self.trained_scorer else SCORER_VERSION)
-        import extractor as extractormod
-        self._extractor = extractormod
-        self.labeler = extractormod.load_labeler(registry_root)
+        self._extractor = None
+        self.labeler = None
+        if (_reg_path / "registry" / "labeler.json").is_file():
+            import extractor as extractormod
+            self._extractor = extractormod
+            self.labeler = extractormod.load_labeler(registry_root)
         self.embedder = embedder
         if isinstance(self.embedder, str):
             self.embedder = embmod.get_embedder(self.embedder)
@@ -717,22 +735,25 @@ class Recall:
                         target.insert(0, {"id": x["id"], "name": x["name"], "distilled": x["p"]})
                         del target[6:]
                 distilled_version = self.labeler["labeler_version"]
-        # v1.0.0 DORMANT RETRIEVAL: hibernated faculties are out of the working
+        # v3.16 DORMANT RETRIEVAL: hibernated faculties are out of the working
         # set, but content that genuinely matches one retrieves it for THIS
         # turn — the same relevance-first contract as recalling rings from
         # blockspace. Retrieved names join the fired lists, so their ops run
         # and their frames inject below.
         retrieved = []
+        _grown = None
         try:
             import cambium as _cammod
             _home = _cammod.registry_home(self._registry_root, self._registry_root)
-            for kind, f, score in _cammod.retrieve_dormant(_home, content, context):
-                target = senses if kind == "sense" else mods
-                if not any(e["name"] == f["name"] for e in target):
-                    target.insert(5, {"id": f.get("id"), "name": f["name"],
-                                      "retrieved": score})
-                    del target[6:]
-                retrieved.append(f["name"])
+            _grown = _cammod.load_grown(_home, readonly=True)
+            if _grown.get("senses") or _grown.get("modalities"):
+                for kind, f, score in _cammod.retrieve_dormant(_home, content, context, grown=_grown):
+                    target = senses if kind == "sense" else mods
+                    if not any(e["name"] == f["name"] for e in target):
+                        target.insert(5, {"id": f.get("id"), "name": f["name"],
+                                          "retrieved": score})
+                        del target[6:]
+                    retrieved.append(f["name"])
         except (StorageEncodingError, RegistryIntegrityError):
             raise
         except Exception:
@@ -747,27 +768,25 @@ class Recall:
         quants = quantities(content)
         if quants:
             lab["quantities"] = quants
-        # v1.0.0 BEHAVIORAL FRAMES: a fired Cambium-grown faculty whose effect is a
+        # v3.15 BEHAVIORAL FRAMES: a fired Cambium-grown faculty whose effect is a
         # reasoning FRAME injects its directive into the loop output — growth now
         # changes how the next thought is reasoned, not just how the ring is labeled.
         try:
-            import cambium as _cammod
-            _grown = _cammod.load_grown(_cammod.registry_home(self._registry_root,
-                                                              self._registry_root))
-            _fired_names = {f["name"] for f in senses} | {m["name"] for m in mods}
-            frames = [f["effect"]["text"] for k in ("senses", "modalities")
-                      for f in _grown.get(k, [])
-                      if f.get("name") in _fired_names
-                      and isinstance(f.get("effect"), dict)
-                      and f["effect"].get("type") == "frame"
-                      and f["effect"].get("text")][:4]
-            if frames:
-                lab["frames"] = frames
+            if _grown and (_grown.get("senses") or _grown.get("modalities")):
+                _fired_names = {f["name"] for f in senses} | {m["name"] for m in mods}
+                frames = [f["effect"]["text"] for k in ("senses", "modalities")
+                          for f in _grown.get(k, [])
+                          if f.get("name") in _fired_names
+                          and isinstance(f.get("effect"), dict)
+                          and f["effect"].get("type") == "frame"
+                          and f["effect"].get("text")][:4]
+                if frames:
+                    lab["frames"] = frames
         except (StorageEncodingError, RegistryIntegrityError):
             raise
         except Exception:
             pass
-        # facets: speaker roles + assertion provenance, only where the
+        # V5 facets: speaker roles + assertion provenance, only where the
         # conversational markers actually exist (code/corpora stay unfaceted)
         fac = speaker_facets(content)
         if fac["roles"]:
@@ -804,7 +823,7 @@ class Recall:
     def grep(self, pattern, role=None, provenance=None, group=None, between=None,
              ignore_case=True, literal=False, max_rows=80, max_per_block=4,
              context_sentences=1):
-        """Lexical scan — the FIRST rung of the recall ladder.
+        """Lexical scan — the FIRST rung of the recall ladder (V5).
 
         Field lesson, stated plainly: when you can NAME the thing, exact match
         over the chain's content beats semantic packaging — in practice targeted
@@ -888,10 +907,10 @@ class Recall:
                  exclude_path=None, exclude_dir=None, source_only=False,
                  scan_window=None, use_index=False, index_limit=300, scorer="auto",
                  on=None, between=None, relative=None, asked_on=None,
-                 _fanout=None, no_overlay=False):
+                 _fanout=None, no_overlay=False, _rings=None):
         if embed and self.embedder is None:           # default to the stdlib embedder
             self.embedder = embmod.get_embedder("hashing")
-        # TIME-INDEXED RECALL: cosine cannot retrieve by WHEN — "who did
+        # TIME-INDEXED RECALL (V4 P2): cosine cannot retrieve by WHEN — "who did
         # I meet last Tuesday" shares no semantics with the lunch it names. A
         # date window (explicit --on/--between, or --relative resolved by the
         # almanac against --asked-on) hard-filters candidates BEFORE ranking.
@@ -929,6 +948,8 @@ class Recall:
                                      query_fingerprint=hippo_fp)
         elif scan_window:
             rings = self.tc.tail_rings(scan_window)
+        elif _rings is not None:
+            rings = _rings
         else:
             rings = self.tc.load()
         qS = {s["id"] for s in q["senses"]}
@@ -1030,8 +1051,12 @@ class Recall:
                 "quantity": 1.0 if (quantity_seeking and lab.get("quantities")) else 0.0,
             }
             if use_trained:
-                score = learnermod.apply_scorer(self.trained_scorer, parts,
-                                                lab.get("salience", 0))
+                _lm = self._learner
+                if _lm is None:
+                    import learner as _lm
+                    self._learner = _lm
+                score = _lm.apply_scorer(self.trained_scorer, parts,
+                                         lab.get("salience", 0))
             else:
                 score = (
                     semantic_weight * item["semantic"]
@@ -1073,7 +1098,7 @@ class Recall:
             # CEILING, not round: appetite is a CAP, not a quota. A bucket mean
             # of 0.25 means "one block every four turns of demand" — rounding it
             # to a permanent per-turn cap of 0 starves retrieval forever (the
-            # second face of the v1.0.0 starvation incident). Any nonzero
+            # second face of the v3.21 starvation incident). Any nonzero
             # historical demand permits at least one block; the score threshold
             # still decides whether anything actually returns.
             import math as _math
@@ -1261,7 +1286,7 @@ class Recall:
     def gather(self, topic, entities=None, context="", quantities=False,
                floor=0.15, per_group_best=2, max_blocks=60, embed=False,
                between=None, snippet_words=80, speaker=None, provenance=None):
-        """Exhaustive entity-scoped sweep — the AGGREGATE tool.
+        """Exhaustive entity-scoped sweep — the AGGREGATE tool (V4 P1).
 
         retrieve() answers "what relates most?" under an appetite cap; gather()
         answers "put EVERY block that touches this topic/these entities on the
@@ -1292,6 +1317,8 @@ class Recall:
         fanout_id = telem.query_hash(" | ".join(queries), context)[:16]
 
         rows, considered = [], 0
+        topic_m_terms = [t for t in tokens(topic) if len(t) > 2][:6]
+        topic_m_need = max(1, (len(topic_m_terms) + 1) // 2)
         for r in self.tc.load():
             if r["index"] == 0:
                 continue
@@ -1302,37 +1329,55 @@ class Recall:
             lab = self.block_labels(r)
             text = block_text(r)
             btok = set(tokens(text))
+            bK = set(lab.get("keywords", []))
+            bE = set(lab.get("entities", []))
+            b_handle = (bK | bE) or btok
+            bvec = None
+            bvec_ready = False
             best_sem, matched = 0.0, None
             for q, qv, qs in zip(queries, qvecs, qsets):
                 if qv is not None:
-                    bvec = lab.get("embedding")
-                    if bvec is not None and not embmod.compatible(
-                            lab.get("embedding_fingerprint"), cur_fp):
-                        bvec = (self.embedder.lift(bvec, lab.get("embedding_fingerprint"))
-                                if hasattr(self.embedder, "lift") else None)
-                    if bvec is None:
-                        bvec = self.embedder.embed(text)
+                    if not bvec_ready:
+                        bvec = lab.get("embedding")
+                        if bvec is not None and not embmod.compatible(
+                                lab.get("embedding_fingerprint"), cur_fp):
+                            bvec = (self.embedder.lift(bvec, lab.get("embedding_fingerprint"))
+                                    if hasattr(self.embedder, "lift") else None)
+                        if bvec is None:
+                            bvec = self.embedder.embed(text)
+                        bvec_ready = True
                     sem = embmod.cosine(qv, bvec)
                 else:
-                    bK, bE = set(lab.get("keywords", [])), set(lab.get("entities", []))
-                    sem = (0.55 * jaccard(qs, (bK | bE) or btok)
+                    sem = (0.55 * jaccard(qs, b_handle)
                            + 0.45 * jaccard(qs, btok))
                 if sem > best_sem:
                     best_sem, matched = sem, q
             # entity/label hit: the term literally present in the block's own
             # handles or text — reachable even where cosine runs cold
-            label_blob = " ".join(lab.get("entities", []) + lab.get("keywords", [])).lower()
             ent_hit = None
-            for e in ent_terms:
-                if e in label_blob or (e in btok if " " not in e else e in text.lower()):
-                    ent_hit = e
-                    break
+            if ent_terms:
+                label_blob = " ".join(lab.get("entities", []) + lab.get("keywords", [])).lower()
+                text_low = None
+                for e in ent_terms:
+                    if e in label_blob:
+                        ent_hit = e
+                        break
+                    if " " not in e:
+                        if e in btok:
+                            ent_hit = e
+                            break
+                    else:
+                        if text_low is None:
+                            text_low = text.lower()
+                        if e in text_low:
+                            ent_hit = e
+                            break
             quants = lab.get("quantities") or []
             if not (best_sem >= floor or ent_hit is not None
                     or (quantities and quants and best_sem >= floor * 0.5)):
                 continue
-            # facet filter: WHO spoke / WHO asserted — sealed facets when
-            # present, computed on the fly for blocks without stored facets
+            # V5 facet filter: WHO spoke / WHO asserted — sealed facets when
+            # present, computed on the fly for pre-V5 blocks
             if speaker or provenance:
                 fr, fp = lab.get("roles"), lab.get("provenance")
                 if fr is None and fp is None:
@@ -1342,12 +1387,6 @@ class Recall:
                     continue
                 if provenance and provenance != fp:
                     continue
-            # mention grain: the full sentence(s) where the matched terms
-            # live — values read in place, not through a topical keyhole
-            m_terms = ([ent_hit] if ent_hit
-                       else [t for t in tokens(topic) if len(t) > 2][:6])
-            m_need = 1 if ent_hit else max(1, (len(m_terms) + 1) // 2)
-            mention = mention_sentences(text, m_terms, need=m_need)
             rows.append({
                 "index": r["index"], "ring_hash": r["ring_hash"][:12],
                 "date": date, "group": ring_group(r),
@@ -1355,14 +1394,7 @@ class Recall:
                 "matched": (f"label:{ent_hit}" if (ent_hit and best_sem < floor) else matched),
                 "quantities": quants,
                 "keywords": (lab.get("keywords") or [])[:6],
-                # the value clauses VERBATIM — topical snippets drop the numbers;
-                # quote from CONTENT only (block_text concatenates payload
-                # metadata, which must never masquerade as a value)
-                "quote": (value_sentences((r.get("payload") or {}).get("content") or text)
-                          if quants else None),
-                "mention": mention,
-                "deixis": annotate_deixis(mention or "", date),
-                "snippet": excerpt_text(text, query=topic, words=snippet_words),
+                "_r": r, "_text": text, "_ent_hit": ent_hit,
             })
 
         by_group = {}
@@ -1385,6 +1417,21 @@ class Recall:
             total += len(take)
         table.sort(key=lambda x: (x["date"] or "9999-99-99", x["index"]))
 
+        # Format expensive mention/quote/deixis/snippet fields ONLY for surviving
+        # rows (<= max_blocks) — mathematically identical output, skips dropped rows.
+        for row in table:
+            r = row.pop("_r")
+            text = row.pop("_text")
+            ent_hit = row.pop("_ent_hit")
+            m_terms = [ent_hit] if ent_hit else topic_m_terms
+            m_need = 1 if ent_hit else topic_m_need
+            mention = mention_sentences(text, m_terms, need=m_need)
+            row["quote"] = (value_sentences((r.get("payload") or {}).get("content") or text)
+                            if row["quantities"] else None)
+            row["mention"] = mention
+            row["deixis"] = annotate_deixis(mention or "", row["date"])
+            row["snippet"] = excerpt_text(text, query=topic, words=snippet_words)
+
         # TELEMETRY (offer): a gather is an offer set like any retrieval — every
         # row is `chosen` (exhaustive semantics), so fetch/use credit flows to
         # the same learners. policy field marks the regime for the analysts.
@@ -1404,7 +1451,7 @@ class Recall:
                             "salience": None, "chosen": True}
                            for k, x in enumerate(table[:OFFER_LOG_CAP])],
         })
-        # event-identity clustering: same event, N drifting re-mentions —
+        # V5 event-identity clustering: same event, N drifting re-mentions —
         # marked on the rows, conflicts surfaced (quantities mode only: the
         # signature heuristic needs values to anchor on)
         events = cluster_events(table) if quantities else []
@@ -1416,7 +1463,7 @@ class Recall:
 
     def track(self, entity, context="", embed=False, floor=0.12, max_rows=24,
               between=None, snippet_words=60):
-        """Update lineage: every mention of ONE entity, in time order,
+        """Update lineage (V4 P3): every mention of ONE entity, in time order,
         each row carrying its MENTION sentences and any values found in them —
         because "what is X now?" and "what was X before?" are the same question
         read at different rows of one table (a common failure mode: knowledge-update
@@ -1466,7 +1513,7 @@ class Recall:
                      "mention": m or row["snippet"][:200],
                      "weak": m is None,                       # no literal mention sentence
                      "values": values_of(m) if m else (row["quantities"] or []),
-                     # deixis inside the mention resolved against ITS row's date
+                     # V5: deixis inside the mention resolved against ITS row's date
                      "deixis": annotate_deixis(m or "", row["date"])}
             (dated if row["date"] else undated).append(entry)
         dated.sort(key=lambda x: (x["date"], x["index"]))
@@ -1478,14 +1525,14 @@ class Recall:
         basis = strong if strong else dated
         current = basis[-1] if basis else None
         previous = basis[-2] if len(basis) > 1 else None
-        # cluster re-mentions of the same underlying event so a thrice-told
+        # V5: cluster re-mentions of the same underlying event so a thrice-told
         # story doesn't masquerade as three lineage steps
         events = cluster_events(dated, text_key="mention")
         return {"entity": entity, "rows": dated, "undated": undated,
                 "current": current, "previous": previous, "events": events}
 
     def endpoints(self, a, b, context="", top=3, embed=False, **kw):
-        """Dual-endpoint retrieval for interval questions: "how many days
+        """Dual-endpoint retrieval for interval questions (V4 P2): "how many days
         between A and B" / "how long since A when B" needs BOTH anchors — the
         official run's temporal misses were mostly one endpoint never retrieved,
         and one wrong number is worse than none. Each endpoint gets its own
@@ -1524,7 +1571,7 @@ class Recall:
         return result
 
     # ------------------------------------------------------------------ #
-    # Evidence assembly: one call -> a model-ready package
+    # Evidence assembly (V4 P5): one call -> a model-ready package
     # ------------------------------------------------------------------ #
 
     QUESTION_WORDS = {"how", "many", "much", "often", "what", "where", "when", "who",
@@ -1617,7 +1664,7 @@ class Recall:
 
     def evidence(self, question, context="", asked_on=None, embed=False,
                  budget_chars=30000, shapes=None, top_sessions=5):
-        """One call -> a model-ready evidence package — long-horizon
+        """One call -> a model-ready evidence package (V4 P5) — long-horizon
         recall packaging lessons, productized:
           - NARROW BASE always: the top-ranked group ships its FULL text (a
             passing remark hides anywhere; windows can't be trusted — Ring 45),
@@ -1642,7 +1689,7 @@ class Recall:
 
         # --- narrow base ---
         order, groups = self._rank_groups(question, context, embed=embed)
-        # entity-overlap gate: the group shipped in FULL must actually
+        # V5 entity-overlap gate: the group shipped in FULL must actually
         # mention the question's anchors (Run-4 scar: the cuisines question
         # shipped a wedding-gifts session as its full top group). Anchors are
         # the question's PROPER NOUNS when it has any (discriminative — generic
@@ -1803,7 +1850,7 @@ class Recall:
         return result
 
     def answer(self, question, answer_text, used_rings, context="", embed=False):
-        """Cited-answers mode: no span, no assertion.
+        """Cited-answers mode (V5): no span, no assertion.
 
         Run 4's biggest discipline win was a verbatim cite on every answer —
         this is that protocol as an organ. Every clause of `answer_text` is
@@ -1838,7 +1885,7 @@ class Recall:
         the claim against what the model says it relied on, and (b) logs the `use`
         telemetry that turns this turn into a training example.
 
-        `at_risk` is the structured claims register: the specific claims in
+        `at_risk` (V5) is the structured claims register: the specific claims in
         this thought the model judges most likely to be wrong. Run-4 evidence:
         uncertainty-led seals that NAMED their risky claims pre-registered the
         actual misses — making that a structured field turns conscience output
@@ -1851,7 +1898,7 @@ class Recall:
         extra = {"labels": labels}
         if at_risk:
             extra["at_risk"] = [str(c)[:300] for c in at_risk][:12]
-        # v1.0.0 auto-registration (self-audit: 1 of 1,413 rings carried an
+        # v3.12 auto-registration (self-audit: 1 of 1,413 rings carried an
         # at-risk register — opt-in calibration never happens). High-assert
         # spans with weak/no support are auto-registered as at-risk when the
         # model didn't register anything itself. Opt-out: CT_AUTO_ATRISK=0.
@@ -1893,7 +1940,7 @@ class Recall:
             "assertiveness": verdict.get("assertiveness"),
             "brightness": verdict.get("brightness"),
             "external_scores": bool(external_scores),
-            # calibration feed: how many claims this seal pre-registers as
+            # V5 calibration feed: how many claims this seal pre-registers as
             # at risk (the claims themselves live in the ring, not the log)
             "at_risk_n": len(at_risk or []),
         })
@@ -1902,7 +1949,7 @@ class Recall:
 
 
 # --------------------------------------------------------------------------- #
-# CLI — physically split into recall_cli.py (v1.0.0). recall.py stays the
+# CLI — physically split into recall_cli.py (v3.15). recall.py stays the
 # engine; the command surface below is a thin delegation so every existing
 # invocation (python3 recall.py turn/seal/retrieve/...) works unchanged.
 # --------------------------------------------------------------------------- #

@@ -1,6 +1,6 @@
 {
   "name": "proof-of-interaction-enforcement",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "type": "module",
   "description": "Native OpenClaw plugin hooks for Proof of Interaction Timechain enforcement.",
   "license": "MIT",

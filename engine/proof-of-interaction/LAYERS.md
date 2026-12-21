@@ -1,4 +1,4 @@
-# Layered architecture
+# Layered architecture (v3.14)
 
 The unworn audit pass found the skill welds three products together, so a
 skeptic who would love the ledger bounces off the mythology. The modules now

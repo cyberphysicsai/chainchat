@@ -7,7 +7,7 @@ Every pass of the per-turn loop makes judgment calls that vanish the moment the
 turn ends: which past blocks retrieval OFFERED (and with what feature scores),
 which of them the model actually FETCHED, which fetched rings genuinely grounded
 the sealed answer (USE), and which remembered claims were later FALSIFIED against
-live source. Those outcomes are exactly the supervision the learners need —
+live source. Those outcomes are exactly the supervision the v3 learners need —
 positive pairs, mined hard negatives, credit assignment, negative resonance. This
 module captures them as a side effect of operating; no annotation step exists,
 because the loop itself is the annotator.
@@ -48,7 +48,6 @@ Stdlib only. Python 3.8+. Companion to timechain.py and recall.py.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -62,18 +61,18 @@ SCHEMA = 1
 EVENT_TYPES = (
     "offer", "fetch", "use", "falsify",
     "replay-accept", "replay-reject", "missed-positive", "route",
-    # v1.0.0/v1.0.0 additions: first-verdict gate observability, auto-maintenance
+    # v3.12/v3.13 additions: first-verdict gate observability, auto-maintenance
     # runs, and recall-first routing decisions (REPLAY/PARTIAL/MODEL economics)
     "gate_verdict", "auto_maintenance", "route_decision",
-    "evidence",          # P5: evidence-assembly calls (shapes routed, emptiness —
+    "evidence",          # V4 P5: evidence-assembly calls (shapes routed, emptiness —
     #                      the abstain-on-answerable signal feed for dream digests)
-    # adherence layer: the hook-driven enforcement of the per-turn loop. These
+    # V6 adherence layer: the hook-driven enforcement of the per-turn loop. These
     # let `telemetry.py adherence` measure whether the skill is actually being WORN
     # (turns that sealed vs. turns that needed nudging or fell open).
     "adherence_session_start", "adherence_turn_start", "adherence_turn_end",
     "adherence_loop_ran", "adherence_satisfied", "adherence_nudge",
     "adherence_violation", "adherence_audit_stalled", "adherence_root_mismatch",
-    # v1.0.0 depth-completing governor: unmet seal obligations become recorded
+    # v3.15 depth-completing governor: unmet seal obligations become recorded
     # DEBT carried across turns; a turn that truly cannot seal must WAIVE with a
     # reason. Plus regret-scored routing and calibrator adjustments.
     "adherence_debt", "adherence_waiver", "route_regret", "calibration",
@@ -121,7 +120,7 @@ class Telemetry:
             return None
         head = self.tc._tail_ring()
         event_data = dict(data or {})
-        # v1.0.0: adherence is a per-turn metric, so every new adherence event
+        # v3.30.06: adherence is a per-turn metric, so every new adherence event
         # carries the durable id created by enforce.cmd_mark/codex-notify. Keep
         # this fallback in the recorder so loop/watchdog callers cannot forget it.
         if event_type.startswith("adherence_") and not event_data.get("turn_id"):
@@ -186,7 +185,7 @@ class Telemetry:
     def _adherence_rollup(self):
         """Reduce adherence events into one record per logical turn.
 
-        Events carry ``data.turn_id``. Events without it are associated with
+        New events carry ``data.turn_id``. Pre-v3.30.06 events are associated with
         the most recent legacy turn-start, which also repairs historical logs where
         repeated Stop checks or a second hook channel emitted duplicate outcomes.
         Orphan outcomes are reported but never invented into the denominator.
@@ -275,12 +274,12 @@ class Telemetry:
         rate = (len(satisfied) / len(decided)) if decided else None
         nudge_rate = (len(nudged) / len(started)) if started else None
         reseal_rate = (c["resealed"] / c["loops"]) if c["loops"] else None
-        # v1.0.0 honest metric: wear rate = honored turns / ALL turns started.
+        # v3.12 honest metric: wear rate = honored turns / ALL turns started.
         # The old headline (honored/(honored+violations)) hid the nudging — a
         # 99.8% "adherence" over turns that mostly had to be forced. Both are
         # published now; the covenant demands the unflattering one too.
         wear_rate = (len(satisfied) / len(started)) if started else None
-        # v1.0.0 accounted rate: sealed OR reasoned-waiver turns / all turns —
+        # v3.15 accounted rate: sealed OR reasoned-waiver turns / all turns —
         # the governor's target is 100% ACCOUNTED (no silent skips), while
         # wear_rate stays the raw discipline number.
         accounted_turns = satisfied | waived
@@ -292,7 +291,7 @@ class Telemetry:
                 "accounted_rate": accounted}
 
     def wear_trend(self, days: int = 7):
-        """v1.0.0: per-day wear rate over the trailing window + slope sign, so the
+        """v3.15: per-day wear rate over the trailing window + slope sign, so the
         conscience can SEE its own discipline decaying (or recovering) instead of
         only knowing the lifetime average. Returns {days:[(date, rate)], slope}."""
         from datetime import datetime, timedelta, timezone
@@ -556,6 +555,7 @@ def cmd_emit(args):
 
 
 def build_parser():
+    import argparse
     default_root = Path(__file__).resolve().parent
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=default_root)

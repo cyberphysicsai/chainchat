@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""recall_query - the question path (v1.0.0: physical split landed).
+"""recall_query - the question path (v3.15: physical split landed).
 
 The recall ladder for QUESTIONS against an existing chain: grep -> retrieve
 -> fan-out -> gather/track. Engine in recall.py; CLI in recall_cli.py.

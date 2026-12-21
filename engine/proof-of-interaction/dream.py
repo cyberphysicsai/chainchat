@@ -3,7 +3,7 @@
 Dream — the offline consolidation cadence: one heartbeat where the self-model
 verifies, mines, trains, adopts (or refuses), and seals the lesson.
 
-THE PHASE SEPARATION THIS ENFORCES (the consolidation cadence):
+THE PHASE SEPARATION THIS ENFORCES (the v3 cadence):
   Per-turn  = inference + cheap telemetry appends. NEVER training.
   Dream     = training + consolidation + sealing. NEVER inside a turn.
 Closed loops bite hardest when the loop is tight; sleep keeps it loose. This is
@@ -157,10 +157,7 @@ class Dream:
     # ---- step 3b: label-space growth (Cambium, proposed by clustering) ----
     GROWTH_SKIP_TYPES = {"genesis", "telemetry-digest", "bench", "operator", "dream",
                          "faculty", "faculty-recur", "promotion", "faculty-import",
-                         "faculty-export", "recovery", "quarantine", "dormancy", "resume",
-                         "epoch", "autobiography", "calibration", "cphy-digest",
-                         "faculty-op-proposed", "faculty-activated", "faculty-wake",
-                         "faculty-unlock", "prune"}
+                         "faculty-export", "recovery", "quarantine", "dormancy", "resume"}
 
     def propose_growth(self):
         """A cluster of recent blocks that is TIGHT in embedding space but
@@ -178,10 +175,6 @@ class Dream:
         # propose. Recurrence must mean "this gap keeps arriving in NEW lived
         # experience" — re-clustering the same window every dream would ratchet
         # recurrence to PROMOTE_AT on zero new evidence (proven in review).
-        # Registry epochs, portraits, calibrations and faculty/custody maintenance
-        # are generated artifacts, not new lived evidence. A dream can append
-        # these after this watermark; they must not bootstrap its next faculty.
-        # Other ring types, including custom experiences, remain eligible.
         state = self._state()
         grown_to = state.get("growth_to", 0)
         members, newest = [], grown_to
@@ -311,7 +304,7 @@ class Dream:
 
     # ---- the cadence ----
     def calibrate_gate(self):
-        """v1.0.0 gate calibration (self-audit: 100% of observed verdicts were
+        """v3.14 gate calibration (self-audit: 100% of observed verdicts were
         SEAL — a door never seen closed discriminates nothing). Measure verdict
         entropy over the trailing gate_verdict events; when the gate always
         says yes AND median brightness clears the target comfortably, tighten
@@ -355,7 +348,7 @@ class Dream:
             return {"error": str(exc)[:100]}
 
     def calibrate_router(self):
-        """v1.0.0: learn router thresholds from route_regret evidence.
+        """v3.15: learn router thresholds from route_regret evidence.
         over-model regrets (MODEL chosen but the chain had it) -> lower
         partial_floor one bounded step; over-replay regrets (chain answer was
         wrong/stale) -> raise it. Needs >= 10 regrets and a 2:1 imbalance —
@@ -391,7 +384,7 @@ class Dream:
             return {"error": str(exc)[:100]}
 
     def calibrate_governor(self):
-        """v1.0.0: tune the nudge budget from adherence evidence. If most debt
+        """v3.15: tune the nudge budget from adherence evidence. If most debt
         turns follow exhausted nudges without conversion (nudging isn't
         working), REDUCE the budget — quieter, spend the savings on the seal-
         debt escalation instead. If nudges convert well, hold."""
@@ -441,7 +434,7 @@ class Dream:
         report["gate_calibration"] = self.calibrate_gate()
         report["router_calibration"] = self.calibrate_router()
         report["governor_calibration"] = self.calibrate_governor()
-        # v1.0.0: refresh the living autobiography when stale
+        # v3.14: refresh the living autobiography when stale
         try:
             import autobiography
             root_dir = self.tc.dir.parent

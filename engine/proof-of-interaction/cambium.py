@@ -30,7 +30,6 @@ Stdlib only. Python 3.8+.  Companion to timechain.py and PoI.py.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import os
@@ -57,7 +56,7 @@ PROMOTE_AT = max(1, int(os.environ.get("CT_PROMOTE_AT", "1")))
 # only if you want to cap registry size for PERFORMANCE (detect_gap/label cost rises with
 # faculty count) — it is not a safety control. The base 21/21 are never counted here.
 MAX_GROWN = int(os.environ.get("CT_MAX_GROWN", "0"))
-# v1.0.0 hibernation: rent-delinquent faculties are never deleted — prune sets them
+# v3.16 hibernation: rent-delinquent faculties are never deleted — prune sets them
 # DORMANT in place (out of the per-turn working set, full definition retained in
 # grown.json) and they stay retrievable by task relevance, waking on match exactly
 # like rings recalled from blockspace.
@@ -166,11 +165,11 @@ def set_auto_sprout(root: Path, enabled: bool) -> dict:
     return auto_sprout_status(root)
 
 
-def load_grown(root: Path) -> dict:
+def load_grown(root: Path, *, readonly: bool = False) -> dict:
     """The per-user store of PROMOTED faculties. Kept OUT of the shipped base registries
     (modalities.json / senses.json) and gitignored — like emergent.json and chain/ — so an
     upgrade that overwrites the base files can never lose a user's promoted faculties."""
-    return load_registry(root, "grown.json", missing_ok=True)
+    return load_registry(root, "grown.json", missing_ok=True, readonly=readonly)
 
 
 def save_grown(root: Path, data: dict):
@@ -190,11 +189,13 @@ def migrate_legacy_promotions(root: Path) -> bool:
         p = root / "registry" / fname
         if not p.exists():
             continue
+        probe = load_registry(root, fname, readonly=True)
+        entries = probe.get(key, [])
+        if not any("promoted" in str(e.get("origin", "")).lower() for e in entries):
+            continue
         data = load_registry(root, fname)
         entries = data.get(key, [])
         promoted = [e for e in entries if "promoted" in str(e.get("origin", "")).lower()]
-        if not promoted:
-            continue
         if grown is None:
             grown = load_grown(root)
         have = {(g.get("id"), g.get("name")) for g in grown.get(key, [])}
@@ -217,11 +218,11 @@ def load_corpus(root: Path, include_dormant: bool = False):
     # Any registry failure propagates. Dissonance computed from a partial
     # corpus could authorize destructive, duplicate growth.
     migrate_legacy_promotions(root)
-    grown = load_grown(root)
+    grown = load_grown(root, readonly=True)
     corpus = []
     for kind, fname, key in [("modality", "modalities.json", "modalities"),
                              ("sense", "senses.json", "senses")]:
-        data = load_registry(root, fname)
+        data = load_registry(root, fname, readonly=True)
         for f in list(data.get(key, [])) + list(grown.get(key, [])):   # base + per-user promotions
             if not include_dormant and f.get("status") == "dormant":
                 continue        # hibernated: out of the working set, retrievable on relevance
@@ -283,24 +284,40 @@ def is_junk_token(w: str) -> bool:
     return False
 
 
+_FACULTY_EMB_CACHE = {}
+
+
 def semantic_dissonance(gap: dict, corpus, input_text: str):
-    """v1.0.0 (opt-in: CT_SEMANTIC_GAP=1): re-score the gap with embedding
+    """v3.14 (opt-in: CT_SEMANTIC_GAP=1): re-score the gap with embedding
     cosine between the input and each faculty's function text, replacing pure
     token overlap. Uses the stdlib hashing embedder by default (honest
     ceiling: morphology, not true synonymy; select a provider via CT_EMBED
     for real semantics). Returns an adjusted dissonance in 0-255."""
     try:
+        import math as _math
         import os as _os
         import embed as embmod
         emb = embmod.get_embedder(_os.environ.get("CT_EMBED", "hashing"))
+        fp = embmod.fingerprint_of(emb)
+        dot = embmod._dot
         iv = emb.embed(input_text)
+        da = _math.sqrt(dot(iv, iv)) or 1.0
         best = 0.0
+        cache = _FACULTY_EMB_CACHE
         for f in corpus:
-            fv = emb.embed(f.get("function", "") + " " + f.get("name", ""))
-            num = sum(a * b for a, b in zip(iv, fv))
-            da = sum(a * a for a in iv) ** 0.5 or 1.0
-            db = sum(b * b for b in fv) ** 0.5 or 1.0
-            best = max(best, num / (da * db))
+            ftext = f.get("function", "") + " " + f.get("name", "")
+            ckey = (fp, ftext)
+            cached = cache.get(ckey)
+            if cached is None:
+                fv = emb.embed(ftext)
+                db = _math.sqrt(dot(fv, fv)) or 1.0
+                if len(cache) > 4096:
+                    cache.clear()
+                cache[ckey] = cached = (fv, db)
+            fv, db = cached
+            val = dot(iv, fv) / (da * db)
+            if val > best:
+                best = val
         # high similarity to SOME faculty -> low dissonance
         sem = int(round((1.0 - best) * 255))
         # blend: semantic signal dominates, lexical keeps a vote
@@ -347,7 +364,7 @@ def propose(gap: dict, input_text: str, mode: str = "auto", kind_override=None) 
             "seed_terms": [],
         }
 
-    # sprout from the uncovered gap terms — junk-guarded (v1.0.0): random identifiers,
+    # sprout from the uncovered gap terms — junk-guarded (v3.12): random identifiers,
     # hex blobs, and vowel-less code tokens must never become faculty names (the
     # 'Pathfinding-Rhsxkxzdjz' failure mode found in the 2026-07-03 self-audit).
     clean = [w for w in gap["uncovered"] if not is_junk_token(w)]
@@ -536,7 +553,7 @@ def promote(root: Path, tc: Timechain, e: dict, difficulty: int = 0,
         "function": e["function"],
         "category": e["category"],
         "orientation": e.get("orientation") or faculty_orientation(e["kind"]),
-        # v1.0.0: seed terms ride along so a later hibernation stays retrievable
+        # v3.16: seed terms ride along so a later hibernation stays retrievable
         # by the vocabulary that originally grew the faculty.
         "seed_terms": list(e.get("seed_terms") or []),
     }
@@ -568,7 +585,7 @@ def promote(root: Path, tc: Timechain, e: dict, difficulty: int = 0,
     except Exception:
         pass
 
-    # v1.0.0 BEHAVIORAL PAYLOAD: promotion now REQUIRES an effect — a faculty that
+    # v3.15 BEHAVIORAL PAYLOAD: promotion now REQUIRES an effect — a faculty that
     # only decorates ring metadata is ornament, not organ. Three effect types:
     #   op    — an executable primitive-composed op (registered above)
     #   frame — a reasoning directive injected into the wear-loop when it fires
@@ -596,7 +613,7 @@ def promote(root: Path, tc: Timechain, e: dict, difficulty: int = 0,
 
 
 # --------------------------------------------------------------------------- #
-# Hibernation: the dormant pool (v1.0.0)
+# Hibernation: the dormant pool (v3.16)
 #
 # Rent-delinquent faculties are HIBERNATED, never deleted: the full definition
 # stays in grown.json with status "dormant", excluded from the per-turn working
@@ -628,9 +645,9 @@ _GENERIC_FACULTY_TOKENS = _fold_tokens(
     "faculty fused when both once")
 
 
-def dormant_pool(root: Path):
+def dormant_pool(root: Path, *, grown: dict = None):
     """[(kind, entry)] of hibernated faculties — definitions intact in grown.json."""
-    grown = load_grown(root)
+    grown = grown if grown is not None else load_grown(root, readonly=True)
     out = []
     for key, kind in (("senses", "sense"), ("modalities", "modality")):
         for f in grown.get(key, []):
@@ -640,14 +657,14 @@ def dormant_pool(root: Path):
 
 
 def retrieve_dormant(root: Path, text: str, context: str = "", k: int = None,
-                     floor: int = None):
+                     floor: int = None, *, grown: dict = None):
     """Relevance-match the dormant pool against a turn's content.
 
     Scoring mirrors how rings are recalled: folded-token overlap, with the
     faculty's distinctive vocabulary (name words + seed terms) counting double
     and at least one distinctive hit REQUIRED — generic template words alone
     never wake anything. Returns [(kind, faculty, score)] best-first, top-k."""
-    pool = dormant_pool(root)
+    pool = dormant_pool(root, grown=grown)
     if not pool:
         return []
     k = k or WAKE_TOPK
@@ -769,7 +786,7 @@ def grow(root: Path, input_text: str, context: str = "", mode: str = "auto",
         return result, None
 
     prop = propose(gap, input_text, mode=mode, kind_override=kind_override)
-    # v1.0.0 model-naming seam: the model (the semantic half of the mind) may
+    # v3.14 model-naming seam: the model (the semantic half of the mind) may
     # name and describe what it grows; the lexical namer is the fallback, not
     # the author. This honors the division-of-labor principle Cambium violated.
     if name_override:
@@ -785,7 +802,7 @@ def grow(root: Path, input_text: str, context: str = "", mode: str = "auto",
     existing = match_emergent(data, prop)
 
     if existing:
-        # v1.0.0: if this gap's faculty was promoted earlier and now sleeps in the
+        # v3.16: if this gap's faculty was promoted earlier and now sleeps in the
         # dormant pool, the recurrence IS the retrieval signal — wake it rather
         # than duplicate it or merely log the recurrence.
         if existing.get("status") == "promoted":
@@ -863,7 +880,7 @@ def fill_gap(root: Path, input_text: str, context: str = "", both: bool = True,
     def _measure():
         corpus = load_corpus(home)
         snap = detect_gap(corpus, input_text, context)   # ONE snapshot for both kinds
-        # v1.0.0: semantic dissonance is the DEFAULT gap detector (opt-out:
+        # v3.15: semantic dissonance is the DEFAULT gap detector (opt-out:
         # CT_SEMANTIC_GAP=0). The junk-token guard treats the symptom (garbage
         # names); semantic scoring treats the cause — growth should trigger on
         # CONCEPTUAL novelty, not unseen-token noise.
@@ -879,7 +896,7 @@ def fill_gap(root: Path, input_text: str, context: str = "", both: bool = True,
     snap = _measure()
     if snap["dissonance"] <= DISSONANCE_FLOOR:
         return [{"action": "covered", "gap": snap}]             # no real gap — nothing to fill
-    # v1.0.0 wake-first: before growing anything new, RETRIEVE any dormant faculty
+    # v3.16 wake-first: before growing anything new, RETRIEVE any dormant faculty
     # that already covers this ground — hibernation means the mind may already own
     # the organ it needs, and waking beats regrowing.
     woken_results = []
@@ -901,7 +918,7 @@ def fill_gap(root: Path, input_text: str, context: str = "", both: bool = True,
         if snap["dissonance"] <= DISSONANCE_FLOOR:
             return woken_results + [{"action": "covered", "gap": snap,
                                      "reason": "woken faculties cover the gap"}]
-    # v1.0.0 salience gate: routine/low-salience turns (heartbeats, acks) must not
+    # v3.12 salience gate: routine/low-salience turns (heartbeats, acks) must not
     # grow faculties from their lexical residue. Caller passes salience via env
     # or the turn loop; 0 disables the gate.
     min_sal = int(os.environ.get("CT_AUTOGROW_MIN_SALIENCE", "170"))
@@ -914,7 +931,7 @@ def fill_gap(root: Path, input_text: str, context: str = "", both: bool = True,
         return woken_results + [{"action": "covered", "gap": snap,
                  "reason": f"salience {turn_sal} < autogrow floor {min_sal} and "
                            f"dissonance {snap['dissonance']} < 200: routine turn, no growth"}]
-    # v1.0.0 germination test: junk-free seeds required — a gap whose every
+    # v3.12 germination test: junk-free seeds required — a gap whose every
     # uncovered term is junk is bulk residue, not a genuine capability gap.
     if all(is_junk_token(w) for w in snap["uncovered"]):
         return woken_results + [{"action": "covered", "gap": snap,
@@ -1043,6 +1060,7 @@ def cmd_auto_sprout(args):
 
 
 def build_parser():
+    import argparse
     default_root = Path(__file__).resolve().parent
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=default_root)
@@ -1063,7 +1081,7 @@ def build_parser():
     pg.add_argument("--kind", choices=["sense", "modality"], default=None)
     pg.add_argument("--difficulty", type=int, default=0)
     pg.add_argument("--name", default=None,
-                    help="model-authored faculty name (v1.0.0 naming seam; lexical namer is fallback)")
+                    help="model-authored faculty name (v3.14 naming seam; lexical namer is fallback)")
     pg.add_argument("--function", default=None,
                     help="model-authored faculty function description")
     pg.set_defaults(func=cmd_grow)
@@ -1098,7 +1116,7 @@ def build_parser():
     ppr.add_argument("--grace-rings", type=int, default=50, help="rings of grace after birth before rent is due (default 50)")
     ppr.add_argument("--dry-run", action="store_true", help="report only, change nothing")
     ppr.add_argument("--effectful", action="store_true",
-                     help="v1.0.0: rent is paid only by CONTRIBUTING fires (computed op result or injected frame), not label decoration")
+                     help="v3.15: rent is paid only by CONTRIBUTING fires (computed op result or injected frame), not label decoration")
     ppr.set_defaults(func=cmd_prune)
     pef = sub.add_parser("effect", parents=[common],
                          help="attach a behavioral effect (frame|hint|op) to a grown faculty, or --backfill all")
@@ -1129,7 +1147,7 @@ def build_parser():
 def prune(root: Path, registry_root=None, min_fires: int = 2,
           grace_rings: int = 50, dry_run: bool = False,
           effectful: bool = False) -> dict:
-    """Rent-based HIBERNATION (v1.0.0; was demotion in v1.0.0). A grown faculty
+    """Rent-based HIBERNATION (v3.16; was demotion in v3.12). A grown faculty
     that has not fired at least *min_fires* times, and whose birth is older
     than *grace_rings* rings, is set DORMANT in place: the full definition
     survives in grown.json, it leaves the per-turn working set, and it stays
@@ -1151,7 +1169,7 @@ def prune(root: Path, registry_root=None, min_fires: int = 2,
                     continue
                 head = max(head, r.get("index", -1))
                 labels = (r.get("payload") or {}).get("labels") or {}
-                # v1.0.0 effect-gated rent: with --effectful, a firing only pays
+                # v3.15 effect-gated rent: with --effectful, a firing only pays
                 # rent when the faculty CONTRIBUTED to the ring — a computed op
                 # result or an injected frame. Label-only decoration counts for
                 # nothing; ornament dies faster, organs survive.
@@ -1188,7 +1206,7 @@ def prune(root: Path, registry_root=None, min_fires: int = 2,
                 hibernated.append({"name": f["name"], "kind": key, "fires": fires,
                                    "junk_name": junk})
                 if not dry_run:
-                    # v1.0.0: hibernate IN PLACE — the full definition survives,
+                    # v3.16: hibernate IN PLACE — the full definition survives,
                     # retrievable by relevance; nothing is deleted or stripped.
                     f["status"] = "dormant"
                     f["dormant_since"] = now_iso()
@@ -1210,14 +1228,14 @@ def prune(root: Path, registry_root=None, min_fires: int = 2,
             _epochs.seal_epoch(root, reason=f"prune: hibernated {len(hibernated)}")
         except Exception:
             pass
-    # "demoted" is an alternate return key for callers of the Python API.
+    # "demoted" kept as an alias for pre-3.16 callers of the Python API.
     return {"hibernated": hibernated, "demoted": hibernated, "kept": len(kept),
             "head": head}
 
 
 def set_effect(root: Path, selector: str, effect_type: str, value: str = "",
                registry_root=None) -> dict:
-    """v1.0.0: attach/replace a behavioral effect on a grown faculty.
+    """v3.15: attach/replace a behavioral effect on a grown faculty.
     frame -> value is the reasoning directive; hint -> value is a routing bias
     ("replay"|"partial"|"model"); op -> value names a registered grown op."""
     home = registry_home(root, registry_root)
@@ -1247,7 +1265,7 @@ def set_effect(root: Path, selector: str, effect_type: str, value: str = "",
 
 
 def backfill_effects(root: Path, registry_root=None) -> dict:
-    """v1.0.0: give every effect-free grown faculty its default behavioral payload
+    """v3.15: give every effect-free grown faculty its default behavioral payload
     (an op if a grown op with its name exists, else a frame from its function
     text). Idempotent; existing effects are never overwritten."""
     home = registry_home(root, registry_root)

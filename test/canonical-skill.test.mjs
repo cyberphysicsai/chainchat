@@ -57,8 +57,8 @@ async function fixture(t, changes = {}, options = {}) {
 }
 test('packaged engine is the immutable official canonical commit, not a divergent copy', async () => {
   const snapshot = await packagedSkillBundle();
-  assert.equal(snapshot.commit, '3834ab95f5af7ce48dcc22ede120133393fcbc6f');
-  assert.equal(Object.keys(snapshot.files).length, 69);
+  assert.equal(snapshot.commit, '85633888921b2e3781d9155cfa88fa2ee8288c89');
+  assert.equal(Object.keys(snapshot.files).length, 71);
   assert.ok(snapshot.skill.includes('name: proof-of-interaction'));
   await assert.rejects(withCanonicalSkill({ ...snapshot }, () => {}), { code: 'SKILL_INTEGRITY' });
 });

@@ -31,7 +31,6 @@ Stdlib only. Python 3.8+. Companion to PoI.py; consumed by recall.py seals.
 
 from __future__ import annotations
 
-import argparse
 import re
 import sys
 from pathlib import Path
@@ -72,16 +71,23 @@ def _coverage(span_toks, support_toks):
 
 
 def guard_report(candidate, rings, context="", embedder=None,
-                 grounded_floor=GROUNDED_FLOOR, weak_floor=WEAK_FLOOR):
+                 grounded_floor=GROUNDED_FLOOR, weak_floor=WEAK_FLOOR,
+                 _ring_token_sets=None):
     """Ground each span of `candidate` against `rings` (the PoI relevance window)
     and the context. Returns the span verdicts, the unsupported spans, and the
     per-ring credit map."""
     ctx_toks = _content_tokens(context)
     ring_infos = []
-    for r in rings:
-        rt = _content_tokens(ring_text(r))
-        if rt:
-            ring_infos.append({"index": r.get("index"), "toks": rt, "ring": r})
+    if _ring_token_sets is not None and len(_ring_token_sets) == len(rings):
+        for r, rts in zip(rings, _ring_token_sets):
+            rt = {t for t in rts if t not in STOPISH and len(t) > 2}
+            if rt:
+                ring_infos.append({"index": r.get("index"), "toks": rt, "ring": r})
+    else:
+        for r in rings:
+            rt = _content_tokens(ring_text(r))
+            if rt:
+                ring_infos.append({"index": r.get("index"), "toks": rt, "ring": r})
     ring_vecs = {}
     qvec_cache = {}
     if embedder is not None:
@@ -120,7 +126,7 @@ def guard_report(candidate, rings, context="", embedder=None,
                 # STRING keys, deliberately: this map gets sealed into ring payloads,
                 # and canonical hashing sorts keys — int keys sort numerically in
                 # memory but lexically after a JSON round-trip, which breaks the
-                # ring hash (the v1.0.0 production wound). JSON-land keys are strings.
+                # ring hash (the v2.4 production wound). JSON-land keys are strings.
                 key = str(s["source"])
                 credit[key] = credit.get(key, 0) + 1
         spans.append({"text": span, "status": status, "support": round(best, 3),
@@ -164,7 +170,7 @@ def cmd_audit(args):
         import embed as embmod
         embedder = embmod.get_embedder(args.provider)
     rings = relevance_window(tc, args.window)
-    # v1.0.0: --used-rings grounds spans against the rings the agent ACTUALLY
+    # v3.12: --used-rings grounds spans against the rings the agent ACTUALLY
     # used, and --evidence-file adds live evidence (command output, file
     # content) the chain hasn't sealed yet. Self-audit finding: a directly
     # verified TRUE claim scored 0.0 because the guard could only see the
@@ -204,6 +210,7 @@ def cmd_audit(args):
 
 
 def build_parser():
+    import argparse
     default_root = Path(__file__).resolve().parent
     p = argparse.ArgumentParser(description="Guard — span-level grounding (the HallucinationGuard).")
     sub = p.add_subparsers(dest="cmd", required=True)

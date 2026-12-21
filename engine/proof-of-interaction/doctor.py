@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Doctor — one-call health check for the whole self-model (v1.0.0).
+Doctor — one-call health check for the whole self-model (v3.12).
 
 FINDING (2026-07-03 self-audit): every maintenance surface was silently
 neglected — immune scan red for 11 days, hippocampus stale, 8.7MB undigested
@@ -145,7 +145,7 @@ def run_checks(root: Path) -> list:
         out.append(_result("dream", "WARN", str(exc)))
 
     # 9. faculty ecology — dead-growth ratio over the ACTIVE working set only.
-    # v1.0.0: dormant (hibernated) faculties are a healthy retrievable pool, not
+    # v3.16: dormant (hibernated) faculties are a healthy retrievable pool, not
     # overgrowth — they left the working set precisely so they stop costing.
     try:
         from cambium import load_grown, registry_home
@@ -175,7 +175,7 @@ def run_checks(root: Path) -> list:
     except Exception as exc:
         out.append(_result("ecology", "WARN", str(exc)))
 
-    # 9a. gate saturation (v1.0.0) — a gate whose brightness barely varies is
+    # 9a. gate saturation (v3.15) — a gate whose brightness barely varies is
     # closed to information; and one that never says anything but SEAL
     # discriminates nothing. σ over the trailing 200 verdicts must be >= 10.
     try:
@@ -206,7 +206,7 @@ def run_checks(root: Path) -> list:
     except Exception as exc:
         out.append(_result("gate", "WARN", str(exc)))
 
-    # 9b. conjecture debt + autobiography freshness (v1.0.0)
+    # 9b. conjecture debt + autobiography freshness (v3.14)
     try:
         import conjecture
         oc = conjecture.open_register(root)
@@ -227,7 +227,7 @@ def run_checks(root: Path) -> list:
     except Exception as exc:
         out.append(_result("autobiography", "WARN", str(exc)))
 
-    # 9c. calibrators — every heuristic constant must have an owner (v1.0.0)
+    # 9c. calibrators — every heuristic constant must have an owner (v3.15)
     try:
         import calibrators
         s = calibrators.status(root)

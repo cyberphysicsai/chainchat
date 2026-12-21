@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Explicit recovery for legacy locale-encoded Proof of Interaction text stores.
 
-The runtime's canonical encoding is UTF-8.  v1.0.0 and earlier omitted an
+The runtime's canonical encoding is UTF-8.  v3.30.04 and earlier omitted an
 encoding on several text writers/readers, so Windows could persist cp1252 bytes
 such as 0x97 for an em dash.  This tool never repairs anything implicitly:
 

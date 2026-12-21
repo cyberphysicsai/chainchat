@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watchdog - harness-neutral enforcement adapter (v1.0.0).
+"""Watchdog - harness-neutral enforcement adapter (v3.14).
 
 FINDING: enforcement was Claude-Code-hook-shaped; on other harnesses the
 "mandatory" loop was only as strong as the system prompt. This adapter needs

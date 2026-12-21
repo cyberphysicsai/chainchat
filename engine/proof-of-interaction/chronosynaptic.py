@@ -24,7 +24,7 @@ Timechain as one `synthesis` ring; the rejected forks are recorded in its
 payload (so the chain witnesses the collapse) but are NOT sealed — they fall
 away. This is "collapse the wave function to seal only the highest-truth path."
 
-v1.0.0 — THE CHRONOSYNAPTIC TREE, reborn phases ("shatter the timeline"):
+v3.22 — THE CHRONOSYNAPTIC TREE, reborn phases ("shatter the timeline"):
     SELECT      UIC (Upper Interaction Confidence) replaces plain UCT: exploitation +
                 exploration + a SYMBOLIC GRAVITY term S(v) — the lens's
                 query-affinity acting as an attention-multiplier so structurally
@@ -33,7 +33,7 @@ v1.0.0 — THE CHRONOSYNAPTIC TREE, reborn phases ("shatter the timeline"):
                 PROFILE — a deterministic per-faculty weighting of the six PoI
                 dimensions — so siloed perspectives genuinely DISAGREE about
                 which futures are bright (a spatial lens is not a narrative
-                lens). This un-flattens fork values; v1.0.0 contrastive alone
+                lens). This un-flattens fork values; v3.15 contrastive alone
                 left a 0.5/255 spread on real queries.
     SIMULATE    rollouts score per-profile, and ECONOMIC APOPTOSIS starves
                 branches that stay dim after enough visits: their compute flows
@@ -85,15 +85,15 @@ def short(s: str, n: int = 48) -> str:
 def load_faculties(root: Path):
     # base modalities/senses + the user's promoted faculties (grown.json), with one-time
     # migration of any legacy in-base promotions. Shares cambium's loader so the merge
-    # logic lives in one place (v1.0.0); registry_home falls back to the skill registry
-    # when the chain root is a bare per-task ledger (v1.0.0).
+    # logic lives in one place (v2.1); registry_home falls back to the skill registry
+    # when the chain root is a bare per-task ledger (v2.7.1).
     return load_corpus(registry_home(root))
 
 
 def frame(perspective: dict, query: str) -> str:
     """The stance contributed by adopting one perspective (a faculty-lens).
 
-    v1.0.0: the lens's OWN vocabulary rides along, so distinct perspectives
+    v3.22: the lens's OWN vocabulary rides along, so distinct perspectives
     compose distinct readings — the fractalization is textual, not just
     nominal (identical template readings were why fork values saturated)."""
     foc = ", ".join(sorted(set(tokens(query)) & perspective["tokens"])[:4]) or perspective["category"]
@@ -260,7 +260,7 @@ class ChronosynapticTree:
         self.forks = forks
         self.max_depth = max_depth
         self.c = c
-        # v1.0.0 contrastive valuation: absolute brightness SATURATES (the fourth
+        # v3.15 contrastive valuation: absolute brightness SATURATES (the fourth
         # self-audit measured every fork landing 179-185/255 — near-coin-flip
         # selection). Contrastive mode scores a perspective by the INFORMATION it
         # adds over its siblings: brightness is blended with the reading's
@@ -268,7 +268,7 @@ class ChronosynapticTree:
         # collapse favours surprise that survives verification, not eloquence.
         self.contrastive = contrastive
         self._sibling_tokens = {}   # depth -> accumulated token multiset of evaluated readings
-        # v1.0.0 UIC + apoptosis + early collapse
+        # v3.22 UIC + apoptosis + early collapse
         self.gravity = gravity            # symbolic-gravity weight in UIC (0 = plain UCT)
         self.apoptosis = apoptosis        # starve dim branches, reroute their compute
         self.apoptosis_visits = 3         # visits before a branch may be starved
@@ -287,7 +287,7 @@ class ChronosynapticTree:
         pool = [f for f in self.faculties if (f["kind"], f["id"]) not in exclude_ids]
         scored = sorted(((len(q & f["tokens"]) + jaccard(q, f["tokens"]), f) for f in pool),
                         key=lambda x: x[0], reverse=True)[:k]
-        # v1.0.0 Symbolic Gravity: each ranked lens's query-affinity, normalized
+        # v3.22 Symbolic Gravity: each ranked lens's query-affinity, normalized
         # to 0..1 within this pool — the UIC attention-multiplier. Stored in a
         # side map, never mutating the shared registry dicts.
         if scored:
@@ -299,7 +299,7 @@ class ChronosynapticTree:
     def _used(self, path):
         return {(p["kind"], p["id"]) for p in path}
 
-    # ---- v1.0.0 interaction profiles: dimensional fractalization ----
+    # ---- v3.22 interaction profiles: dimensional fractalization ----
     # Each faculty-lens weighs the six PoI dimensions in its own signature,
     # derived deterministically from kind/category/name (stable across runs, no
     # randomness): a structural sense prizes consistency and novelty where a
@@ -346,7 +346,7 @@ class ChronosynapticTree:
         if self.contrastive:
             # distinctiveness is a property of the READING, not of how often the
             # search revisits it: computed ONCE per unique path and cached.
-            # (v1.0.0 recomputed per visit, so every re-evaluation re-fed the
+            # (v3.15 recomputed per visit, so every re-evaluation re-fed the
             # sibling pool and eroded the value of exactly the nodes the search
             # liked — a bias against explored branches.)
             sig = tuple((p["kind"], p["id"]) for p in path)
@@ -379,7 +379,7 @@ class ChronosynapticTree:
 
     # ---- MCTS phases ----
     def _live_children(self, node):
-        """v1.0.0 economic apoptosis: a branch visited at least apoptosis_visits
+        """v3.22 economic apoptosis: a branch visited at least apoptosis_visits
         times that still shines below apoptosis_ratio of its brightest sibling
         (or below the absolute floor) is STARVED — excluded from selection so
         its remaining compute flows to bright branches. Delusional futures are
@@ -466,7 +466,7 @@ class ChronosynapticTree:
             value = self.simulate(node, query, context)
             self.backprop(node, value)
             self.iterations_run = i + 1
-            # v1.0.0 early wave-function collapse: once one branch's integrated
+            # v3.22 early wave-function collapse: once one branch's integrated
             # value crosses the PoI threshold with enough visits, the remaining
             # budget buys nothing — collapse now.
             if self.collapse_poi and root.children:
@@ -496,7 +496,7 @@ class ChronosynapticTree:
             [{"perspective": ch.perspective["name"], "kind": ch.perspective["kind"],
               "visits": ch.N, "value": round(ch.q() * 255, 1)} for ch in root.children],
             key=lambda d: d["visits"], reverse=True)
-        # v1.0.0 loser epitaphs: the collapse ring records WHY each losing fork
+        # v3.15 loser epitaphs: the collapse ring records WHY each losing fork
         # lost (one line each), so a later dream cycle can learn which
         # perspectives keep losing and why — the losers no longer just vanish.
         chosen_names = {p["name"] for p in leaf.path}
@@ -524,7 +524,7 @@ class ChronosynapticTree:
             "loser_epitaphs": epitaphs,
             "collapsed_from": len(root.children),
             "sealed_one_of": sum(1 for _ in root.children),
-            # v1.0.0 UIC telemetry: how the search spent and withheld attention
+            # v3.22 UIC telemetry: how the search spent and withheld attention
             "uic": {"gravity_weight": self.gravity,
                     "starved_branches": starved,
                     "iterations_run": self.iterations_run,
@@ -544,7 +544,7 @@ class ChronosynapticTree:
                 "synthesis": synthesis, "starved": starved, "flushed": flushed}, ring
 
     def flush_losers_to_dream_cache(self, root, leaf, query, cap=2):
-        """v1.0.0: discarded branches are not waste. The brightest losers are
+        """v3.22: discarded branches are not waste. The brightest losers are
         flushed into the Cambium Dream Cache (the emergent store — DORMANT
         proposals, never executed, human-activated only) as metaphor seeds for
         future growth. Capped at `cap` per collapse and junk-guarded so a
@@ -589,7 +589,7 @@ class ChronosynapticTree:
                 flushed.append(name)
             if flushed:
                 save_emergent(reg, data)
-                # v1.0.0 integrity perimeter: a registry mutation must be
+                # v3.14 integrity perimeter: a registry mutation must be
                 # epoch-resealed, or the chain reports an unsealed mutation.
                 try:
                     import epochs as _epochs
@@ -673,7 +673,7 @@ class ChronosynapticTree:
 # --------------------------------------------------------------------------- #
 
 def print_epoch_banner(ring, decision, extras=None):
-    """v1.0.0: the sealed collapse announced as a genesis-epoch block. Every
+    """v3.22: the sealed collapse announced as a genesis-epoch block. Every
     field is the REAL ring — prev hash, mined nonce, brightness — ceremony
     never invents a value the chain cannot verify."""
     b = (ring.get("poi") or {}).get("brightness")
@@ -699,7 +699,7 @@ def print_epoch_banner(ring, decision, extras=None):
 
 
 def cmd_think(args):
-    # v1.0.0 --budget deep: spend search where the gap is — depth 4, 64 iterations,
+    # v3.15 --budget deep: spend search where the gap is — depth 4, 64 iterations,
     # wider exploration (c=1.8), 6 forks. The router invokes this automatically
     # when dissonance is high; routine turns keep the cheap default.
     if getattr(args, "budget", "") == "deep":
@@ -844,7 +844,7 @@ def build_parser():
     pt.add_argument("--budget", choices=["default", "deep"], default="default",
                     help="deep: depth>=4, iterations>=64, forks>=6, wider exploration — for high-dissonance queries")
     pt.add_argument("--no-contrastive", action="store_true",
-                    help="disable v1.0.0 contrastive valuation (absolute brightness only)")
+                    help="disable v3.15 contrastive valuation (absolute brightness only)")
     pt.add_argument("--gravity", type=float, default=0.35,
                     help="UIC symbolic-gravity weight S(v) in selection (0 = plain UCT)")
     pt.add_argument("--no-apoptosis", action="store_true",

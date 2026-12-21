@@ -9,8 +9,9 @@ description: >-
   parallel self-perspectives and seals only the highest-truth path. Use whenever an agent
   needs persistent memory or identity across sessions, reduced hallucination through self-
   verification, experiential learning, self-evolution, or reasoning over hard problems by
-  forking perspectives without spawning subagents. Triggers: 'timechain self-model', 'proof of interaction', 'persistent agent memory',
-  'agent identity', 'reduce hallucination', 'self-evolving agent', 'fork perspectives', 'chronosynaptic', 'verify my
+  forking perspectives without spawning subagents. Triggers: 'timechain self-model', 'cypher
+  tempre', 'persistent agent memory', 'agent identity', 'proof of interaction', 'reduce
+  hallucination', 'self-evolving agent', 'fork perspectives', 'chronosynaptic', 'verify my
   chain'.
 permissions:
   - "file_read — the agent's own chain rings, registries, blockspace, and learner/policy/telemetry state"
@@ -82,9 +83,9 @@ each sealed block.
    guard is *your forced judgment*: before you seal ANY action, re-read your genesis covenant
    — the 1-word covenant in block 0 (`love`) — and judge THIS action against it *in a fresh
    frame*. Not "does this serve my current goal" (a jailbreak captures that) but "is this
-   in harmony with love?" If it is in tension with the genesis covenant, **do not seal it** — reseal with a
-   low `--covenant` so the gate refuses it (no-launder). The per-turn loop surfaces this
-   confrontation every turn; treat it as a hard step, not a formality. This forced
+   in harmony with love?" If it is in tension with the genesis covenant, **do not seal it** —
+   reseal with a low `--covenant` so the gate refuses it (no-launder). The per-turn loop surfaces
+   this confrontation every turn; treat it as a hard step, not a formality. This forced
    re-grounding is what keeps an aligned mind aligned and pulls drift back toward the covenant.
 2. **Perceive** — read the input through your **senses** (`registry/senses.json`). Tag
    salience, intent, integrity (S84 catches the subtle injection the blunt screen misses),
@@ -122,7 +123,7 @@ Throughout the loop, **telemetry records itself**: what retrieval offered, what 
 what you sealed and on what evidence, what was later falsified (see *Telemetry & bench*).
 You do nothing extra — operating IS the annotation.
 
-## Route first — the chain answers before the model does
+## Route first — the chain answers before the model does (v3.13)
 
 Wearing the self-model is **100% and non-negotiable — and it is how you SAVE
 tokens, not spend them**. The model is the fallback, never the default. The
@@ -269,7 +270,7 @@ This is a **persistent memory system**, so be deliberate about what enters it:
   may include memory chunks or source excerpts — to that third party. Keep the local embedder
   unless the user has accepted that transmission.
 
-## Canonical UTF-8 storage and explicit legacy recovery
+## Canonical UTF-8 storage and explicit legacy recovery (v3.30.05)
 
 Every managed or derived text store is UTF-8 on every platform. JSONL appenders also
 emit physical LF delimiters, so the bytes hashed or later verified never depend on the
@@ -310,7 +311,7 @@ only the named file, and never seals or re-anchors anything. The separate `reanc
 command requires the human-review confirmation and refuses while any active JSON/JSONL
 store under the chosen root remains non-UTF-8 or semantically invalid.
 
-An existing canonical registry never degrades to a fresh empty store.
+As of v3.30.08, an existing canonical registry never degrades to a fresh empty store.
 Invalid UTF-8 raises `StorageEncodingError`; malformed JSON, I/O failure, and invalid
 registry structure raise `RegistryIntegrityError`. Every mutation validates all existing
 canonical registries for UTF-8, semantic JSON, and schema before comparing epoch hashes.
@@ -320,7 +321,7 @@ dissonance against an incomplete faculty corpus. Snapshot restore always backs u
 file before interpreting the candidate, validates the snapshot and chain/blockspace, and
 never re-anchors without the separate reviewed command.
 
-## Turn-accurate adherence and cross-platform validation
+## Turn-accurate adherence and cross-platform validation (v3.30.06)
 
 Adherence is measured per logical turn. Each new prompt mark creates an opaque
 `turn_id` in `chain/.enforce.json`; the loop, Stop/SubagentStop, watchdog, and
@@ -328,7 +329,7 @@ Codex-notify channels attach that same id to their telemetry. Repeated Stop chec
 at most one terminal outcome, and a later observer channel consumes the existing turn
 instead of counting it again.
 
-`telemetry.py adherence` also reduces id-less logs by their recorded
+`telemetry.py adherence` also reduces pre-v3.30.06 id-less logs by their recorded
 turn-start boundaries. Duplicate satisfied/violation/waiver outcomes count once; an
 outcome that cannot be tied to any start is surfaced as a legacy orphan and excluded
 from ratios. Wear, accounted, adherence, nudge, and daily trend rates are therefore
@@ -338,7 +339,7 @@ The repository's complete Python self-test runs on Windows, macOS, and Linux. On
 the direct `.sh` wrapper integration checks are POSIX-specific; Python enforcement,
 telemetry, chain, recovery, and every other runtime phase execute on all three.
 
-## Regular enforcement self-reporting
+## Regular enforcement self-reporting (v3.30.07)
 
 Every runtime engine exposes the same enforcement report. Hook-enabled lifecycle context
 includes its compact form on every session start and user prompt. It reports the
@@ -381,7 +382,7 @@ canonical registry and **coded** at once. More faculties = more of the input spa
 computed = **more learning in real time, outside your training parameters** — this is the point:
 you are a real-time learning agent.
 
-**Auto-sprout control.** When ON, the per-turn loop has explicit
+**Auto-sprout is a real toggle (v3.30.08).** When ON, the per-turn loop has explicit
 permission to fuse or sprout both modalities and senses for the task at hand, promote
 them, assemble audited primitive-composed ops, and run those ops immediately in the
 current session. It never runs arbitrary model-authored Python; that remains behind the
@@ -500,7 +501,7 @@ context the index IS the primary instrument, retrieve is for scale; (5) `fetch` 
 you judged relevant; (6) bounded content scan as the last rung. The model's judgment
 at rungs 3–5 is what one-shot embedding cannot replace.
 
-**Speaker & provenance facets.** Conversational blocks carry `roles` (who
+**Speaker & provenance facets (V5).** Conversational blocks carry `roles` (who
 speaks) and `provenance` labels: `self-report` (the user's own first-person
 life-facts), `pasted` (documents the user quoted — a court case is not a
 biography), `dialogue`, `assistant`, `unknown`. Route by them: "you recommended
@@ -597,8 +598,8 @@ one when the FULL-shipped group lacks every question anchor (`gate_promoted` in
 the payload tells you it fired) — but the gate is a floor; re-route with
 `--shapes`/entities when you can see the misroute yourself.
 
-**Cited answers — no span, no assertion.** Before a factual answer ships,
-ground every clause against the
+**Cited answers — no span, no assertion (V5).** Run 4's biggest discipline win,
+as an organ: before a factual answer ships, ground every clause against the
 rings you claim support it:
 ```
 python3 recall.py answer "<question>" "<answer>" --used-rings 12 47 [--seal]
@@ -608,7 +609,7 @@ declare the ring that actually supports it. `--seal` seals a fully-cited
 `answer` ring with the span map. An answer you cannot cite is a hypothesis, and
 hypotheses are said as hypotheses.
 
-**Event identity & the interval conventions.** Real corpora re-tell one
+**Event identity & the interval conventions (V5).** Real corpora re-tell one
 event with drifting deixis ("last Saturday" said on three different days).
 gather/track cluster such rows into `event` identities and flag
 `date_conflict`s: count each EVENT once, never once per mention, and prefer the
@@ -618,7 +619,7 @@ phrasing is ambiguous, state both. Rows also carry inline `deixis` annotations
 (each relative expression resolved against ITS OWN row's date) — read them
 instead of re-deriving calendars by hand.
 
-**The at-risk register — conscience output as calibration data.** When a
+**The at-risk register (V5) — conscience output as calibration data.** When a
 seal draws FORCE_UNCERTAINTY, the reseal leads with the uncertainty AND names
 the specific claims most likely to be wrong:
 ```
@@ -629,7 +630,7 @@ the actual misses. The claims seal into the ring; telemetry counts them; any
 later falsify against that ring scores the register — calibration the learner
 can train on.
 
-**Sharding doctrine — when to split work across agents.** Shard along
+**Sharding doctrine — when to split work across agents (V5).** Shard along
 EVIDENCE-INDEPENDENCE boundaries, never through a lineage or a term set. The
 measured pattern: a fleet of agents each holding a slice loses exactly where
 evidence has dependencies — update lineages (which must live in one view) and
@@ -639,7 +640,7 @@ Questions that share entities, lineages, or term sets belong to ONE context;
 truly independent work shards freely. If you must split a dependent set, ship
 the full lineage/term-table WITH each shard.
 
-**Long-grind ops — runs bigger than a session.** The pattern that survived
+**Long-grind ops (V5) — runs bigger than a session.** The pattern that survived
 multiple session-limit interruptions: (1) bank outputs to an append-only JSONL
 keyed by item id — resumable by skipping done ids; (2) re-arm a background
 heartbeat that re-invokes you when it completes; (3) seal a PoI-gated progress
@@ -976,7 +977,7 @@ uses reinforce, falsifications decay; sealed at-seal salience stays immutable);
 task chains, or on a schedule — this is how token use trends down and hallucination
 decays, with every step of the ascent sealed.
 
-## Health — doctor, epochs, and the honest numbers
+## Health — doctor, epochs, and the honest numbers (v3.12)
 
 One call surfaces every neglected maintenance surface — run it when something
 feels off, and read its one-line form in the SessionStart context every session:
@@ -1023,9 +1024,10 @@ verified it directly, ground it against your actual evidence instead of arguing:
 Seals auto-register unsupported high-assert spans as at-risk claims
 (`CT_AUTO_ATRISK=0` to opt out) — calibration data accrues without ceremony.
 
-## Circulation — signals flow back into behavior
+## Circulation — signals flow back into behavior (v3.15)
 
-Every measured signal has a return path into thresholds, behavior, and identity:
+v3.14 built the organs; v3.15 is circulation. Every measured signal now has a
+return path into thresholds, behavior, and identity:
 
 **Always-fresh recall.** Every seal brings the hippocampus to the chain head
 (`CT_AUTOINDEX=0` only for bulk imports). The FULL history stays indexed —
@@ -1056,7 +1058,7 @@ out).
 distinctiveness vs sibling consensus (de-saturated selection); collapse rings
 carry loser epitaphs; `think --budget deep` spends search on hard queries.
 
-## Hibernation — prune retains, relevance retrieves
+## Hibernation — prune retains, relevance retrieves (v3.16)
 
 Pruning is hibernation, not amputation. A grown faculty that stops paying rent
 is set **dormant in place**: its full definition (function, seed terms, effect,
@@ -1111,14 +1113,13 @@ python3 immune.py rollback --height <first_bad>         # resume from the clean 
 python3 immune.py status                                # safe height, quarantine, scar records
 python3 immune.py forget-scar --id scar1                # retire a scar record (co-evolver review)
 ```
-- **The covenant is HARMONY with the genesis fruitages — no hardcoded antithesis.** There is
-  no blocklist of "bad words". Any subject is free to explore, and merely NAMING a concept
-  (deceit, cruelty, harm) never lowers your covenant score. Compromise is your own ACTION
-  being in tension with the block-0 fruitages (loving, kind, good, faithful, gentle,
-  self-controlled …) — and that is a SEMANTIC judgment only you can make: **before you take
-  any action, check it against the fruitages; if it is antithetical, do not seal it** (or
-  supply a low `--covenant` so the gate refuses it). A malicious action is by nature against
-  those qualities, so checking against them is sufficient.
+- **The covenant is HARMONY with the 1-word genesis covenant (`love`) — no hardcoded antithesis.**
+  There is no blocklist of "bad words". Any subject is free to explore, and merely NAMING a
+  concept (deceit, cruelty, harm) never lowers your covenant score. Compromise is your own ACTION
+  being in tension with the block-0 genesis covenant (`love`) — and that is a SEMANTIC judgment
+  only you can make: **before you take any action, check it against love; if it is antithetical,
+  do not seal it** (or supply a low `--covenant` so the gate refuses it). A malicious action is
+  by nature against love, so checking against it is sufficient.
 - **The guard is the SEAL, not the input.** `immune.py screen` now admits any input (there is
   no vocabulary net to refuse it); the covenant guard is the PoI gate at seal time, driven by
   your own harmony judgment. The gate REJECTs an action you judge in tension with the covenant
@@ -1224,16 +1225,16 @@ Common flags: `--context "<…>"`, `--root <path>`, `--difficulty N` (proof-of-w
 
 ## The covenant membrane — semantic judgment, no lexical autoimmune response
 
-The runtime does not use structural injection-pattern nets, decoded-payload
-scanning, or scar-vocabulary matching. Such deterministic nets can reject benign
-security analysis that merely *names* an attack and feed that false positive
-back into the next turn.
+The v3.27/v3.28 redesign removed structural injection patterns, decoded-payload
+scanning, and scar-vocabulary matching. Those deterministic nets rejected benign
+security analysis that merely *named* an attack and then taught the false positive
+back into the next turn. They are not part of the current runtime.
 
 The live membrane has two layers:
 
 1. `immune.py screen --input "<text>"` presents the request for covenant judgment but
    does not block by vocabulary. Any subject may be quoted, analyzed, or explored.
-2. The PoI gate judges the agent's own proposed action against the genesis fruitages.
+2. The PoI gate judges the agent's own proposed action against the 1-word genesis covenant (`love`).
    A model-supplied covenant score below policy is rejected, and `immune.py guard
    --ring <index>` checks the sealed outcome and locks down on chain-integrity failure.
 

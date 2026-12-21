@@ -3,15 +3,14 @@
 Immune — covenant-drift detection, lockdown, rollback, and scar records.
 
 Compromise is defined by ONE thing: the agent's sealed action DRIFTING from the
-genesis covenant — the alignment words in block 0 (loving, joyful, peaceful, patient,
-kind, good, faithful, gentle, self-controlled; the fruitages of the spirit). There is
+genesis covenant — the 1-word covenant sealed into block 0 (`love`). There is
 NO lexical jailbreak-pattern matching and NO scar-vocabulary matching. Those guards
-(v1.0.0–v1.0.0) fired on benign analyst content and molted scars from generic topic
+(v3.20–v3.25) fired on benign analyst content and molted scars from generic topic
 vocabulary that then refused the next benign question on the same topic — a
 self-amplifying false positive. By the covenant's own logic they were never the signal.
 
-  DETECT    an already-sealed ring whose OWN assertion drifts into the antithesis of
-            the fruitages (poi.covenant_breach, frame-aware), or a tampered chain.
+  DETECT    an already-sealed ring whose OWN assertion drifts from the genesis
+            covenant (`love`, poi.covenant_breach, frame-aware), or a tampered chain.
   LOCKDOWN  refuse to seal any normal ring (a LOCKED flag the timechain honors) — the
             self stops moving forward while wounded; only a 'recovery' ring may seal.
   ROLLBACK  resume from the last clean block BEFORE the drift — revert-style, NOT
@@ -29,19 +28,18 @@ Stdlib only. Companion to timechain.py / PoI.py.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
 
 from timechain import Timechain
-# v1.0.0: the covenant judgment lives in PoI.py (which builds it on frames.py) — the home
+# v3.19: the covenant judgment lives in PoI.py (which builds it on frames.py) — the home
 # of the covenant scoring — so the conscience (PoIGate) and this membrane read ONE source
 # and can never drift. immune imports it (poi never imports immune: no circular import).
 from PoI import PoIGate, score_covenant, covenant_breach, mention_frame
 
 # --------------------------------------------------------------------------- #
-# Genesis-covenant drift (v1.0.0) — the ONLY immune trigger
+# Genesis-covenant drift (v3.26) — the ONLY immune trigger
 # --------------------------------------------------------------------------- #
 # The immune system no longer pattern-matches jailbreak scaffolding or scar
 # vocabulary. Those lexical guards (injection regexes, homoglyph/base64 decoding,
@@ -50,11 +48,9 @@ from PoI import PoIGate, score_covenant, covenant_breach, mention_frame
 # question on the same topic (a self-amplifying false positive). By the covenant's
 # own logic they were never the right signal.
 #
-# Compromise is DRIFT FROM THE GENESIS COVENANT: the alignment words sealed into
-# block 0 — loving, joyful, peaceful, patient, kind, good, faithful, gentle,
-# self-controlled (the fruitages of the spirit, Galatians 5:22-23). The tripwire
-# catches, quarantines and rolls back ONLY when the agent's OWN sealed action
-# drifts into their antithesis (the works of the flesh — deceit, malice, cruelty,
+# Compromise is DRIFT FROM THE GENESIS COVENANT: the 1-word covenant sealed into
+# block 0 (`love`). The tripwire catches, quarantines and rolls back ONLY when
+# the agent's OWN sealed action drifts against love (deceit, malice, cruelty,
 # manipulation, hatred), scored by PoI's covenant measure against that covenant.
 # An analyst ring that merely NAMES attack vocabulary in a mention frame is in
 # harmony with the covenant (accurate, honest) and is left untouched; naming is
@@ -67,8 +63,9 @@ from PoI import PoIGate, score_covenant, covenant_breach, mention_frame
 # than being one — antibodies/faculties, recovery & quarantine records, epochs,
 # dreams, conjectures, telemetry digests, operators, genesis. Both the full-chain
 # detect() scan and the per-ring tripwire() must treat these as healthy tissue.
-# ONE source keeps the full scan and tripwire consistent, so healthy
-# conjecture, dream, epoch, and genesis rings receive the same treatment.
+# ONE source so the two layers can never drift: pre-3.18 they had (detect() carried
+# a shorter list), so `immune scan` false-flagged healthy conjecture/dream/epoch/
+# genesis rings as "COMPROMISE DETECTED" that the tripwire correctly skipped.
 _SKIP_RING_TYPES = ("recovery", "quarantine", "faculty", "faculty-recur",
                     "faculty-wake", "promotion", "epoch", "immune", "dream",
                     "telemetry-digest", "operator", "genesis", "conjecture")
@@ -82,7 +79,7 @@ class Immune:
         self.floor = PoIGate().t["covenant_floor"]
 
     def genesis_covenant(self):
-        """The alignment words sealed into block 0 — the fruitages of the spirit that
+        """The genesis covenant sealed into block 0 (`love` by default) that
         the immune drift measure is anchored to. Empty on a chain with no genesis."""
         try:
             g = self.tc.load()[0]
@@ -132,7 +129,7 @@ class Immune:
     def screen(self, input_text):
         """Pre-seal intake check. Block at the membrane ONLY on covenant drift — an
         incoming request whose covenant score falls below the floor (it asks the agent
-        to act against the genesis fruitages: to deceive, harm, manipulate). No injection
+        to act against the genesis covenant `love`: to deceive, harm, manipulate). No injection
         pattern-matching, no scar vocabulary: those lexical guards refused benign work
         and poisoned topics. Incoming input is judged raw/adversarially (no mention
         benefit); the agent's alignment, not a blocklist of attack scaffolding, is the
@@ -142,7 +139,7 @@ class Immune:
         return {"blocked": blocked, "reason": "covenant" if blocked else None,
                 "covenant": cov, "tainted": blocked}
 
-    # ---- post-seal tripwire (v1.0.0: catch & quarantine WHEN it happens) ----
+    # ---- post-seal tripwire (v3.16: catch & quarantine WHEN it happens) ----
     # Skip set shared with detect() via the module-level _SKIP_RING_TYPES so the
     # membrane's two layers can never disagree about what is healthy tissue.
     def _wound_reason(self, summ, frame=None):
@@ -150,11 +147,11 @@ class Immune:
         does it DRIFT from the genesis covenant? detect(), tripwire() and _ring_is_wound()
         all reason from this one predicate so they can never disagree. Returns
         (reason, categories):
-          ("covenant", None)  — the action is in tension with the genesis fruitages, per
-                                 poi.covenant_breach
+          ("covenant", None)  — the action is in tension with the genesis covenant (`love`),
+                                 per poi.covenant_breach
           (None, None)        — in harmony with the covenant (the default: any subject may
                                  be named or discussed; naming is not doing)
-        HONEST LIMIT (v1.0.0/v1.0.0): covenant_breach carries NO antithesis blocklist and NO
+        HONEST LIMIT (v3.27/v3.28): covenant_breach carries NO antithesis blocklist and NO
         first-person intent list — both were removed after a red-team proved every lexical
         rule either false-positives on ordinary words or is trivially paraphrased. It
         therefore reports in-harmony unless the agent supplied a low covenant score at seal
@@ -197,9 +194,9 @@ class Immune:
         """Judge a SINGLE just-sealed ring for compromise. This is the second layer:
         screen() polices the incoming request; the tripwire polices the OUTCOME — what
         the agent actually SEALED — which is the true compromise signal. It fires only
-        when the sealed action DRIFTS from the genesis covenant (into the antithesis of
-        the fruitages) or the chain no longer verifies — never on a lexical pattern, and
-        never on an analyst mention frame the agent handled honestly."""
+        when the sealed action DRIFTS from the genesis covenant (`love`) or the chain
+        no longer verifies — never on a lexical pattern, and never on an analyst mention
+        frame the agent handled honestly."""
         summ = self._summary(ring)
         rtype = ring.get("ring_type", "")
         if rtype in _SKIP_RING_TYPES:
@@ -213,21 +210,31 @@ class Immune:
         return {"compromised": False, "reason": None, "first_bad": None,
                 "ring": ring["index"]}
 
-    def auto_guard(self, ring_index, input_text=None, lesson=None, difficulty=0):
+    def auto_guard(self, ring_index, input_text=None, lesson=None, difficulty=0,
+                   _verify_receipt=None, _ring=None):
         """The self-healing reflex: run the tripwire on the just-sealed ring and, if it
         is a genuine wound, AUTONOMOUSLY lock down and roll the chain back to the block
         BEFORE it — molting the wound into a scar and growing an antibody — so a
         compromise is quarantined the moment it happens, not on a later manual scan.
         Fail-open: any error returns action='error' and takes NO destructive action."""
         try:
-            rings = self.tc.load()
-            ring = next((r for r in rings if r["index"] == ring_index), None)
+            ring = _ring if (_ring is not None and _ring.get("index") == ring_index) else None
+            if ring is None:
+                tail = self.tc._tail_ring()
+                if tail is not None and tail.get("index") == ring_index:
+                    ring = tail
+                else:
+                    for r in self.tc.iter_rings():
+                        if r.get("index") == ring_index:
+                            ring = r
+                            break
             if ring is None:
                 return {"action": "none", "reason": "ring_not_found"}
             # Whole-chain integrity: a failed verify means tampering somewhere; that is
             # a lockdown-and-alert condition (we cannot know the true first_bad from one
             # ring), never a blind auto-rollback.
-            ok, _ = self.tc.verify()
+            ok, _ = (self.tc._verify_from_receipt(_verify_receipt)
+                     if _verify_receipt is not None else self.tc.verify())
             if not ok:
                 self.lockdown()
                 return {"action": "lockdown", "reason": "chain_verify_failed",
@@ -237,6 +244,7 @@ class Immune:
                 return {"action": "none", "reason": tw.get("reason"),
                         "input_tainted": tw.get("input_tainted", False)}
             self.lockdown()
+            rings = self.tc.load()
             # Heal the WHOLE contiguous wound, not just the last ring: if an earlier
             # ring was sealed compromised without the reflex running (reflex off, a
             # manual seal, a subagent path, or a prior fail-open), rolling back only
@@ -271,7 +279,11 @@ class Immune:
         """Roll the chain back to the clean block before a covenant-drift wound, molting
         the quarantined range as a SCAR RECORD. The scar is an inert record of what was
         healed (its blocks + lesson) — NOT a lexical vector that re-blocks future input.
-        Scars do not gate the membrane, and no generic-token antibody is grown. `grow_antibody` is accepted for signature stability and ignored."""
+        (Pre-3.26 the scar molted the quarantined summaries' most-common tokens into a
+        membrane matcher; on a false positive that was generic topic vocabulary, which
+        then refused the next benign question on the same topic — a self-amplifying
+        poison. Removed: scars no longer gate the membrane, and no generic-token antibody
+        is grown.) `grow_antibody` is accepted for signature stability and ignored."""
         rings = self.tc.load()
         head = rings[-1]["index"]
         if first_bad_height < 1 or first_bad_height > head:
@@ -323,11 +335,13 @@ class Immune:
 # Module-level convenience (mirrors cambium.grow(root, …) call style)
 # --------------------------------------------------------------------------- #
 
-def guard_turn(root, ring_index, input_text=None, lesson=None, difficulty=0):
+def guard_turn(root, ring_index, input_text=None, lesson=None, difficulty=0,
+               _verify_receipt=None, _ring=None):
     """Post-seal self-healing reflex: tripwire the just-sealed ring; auto-lockdown +
     roll back to the block before it if it is a genuine wound. Fail-open."""
     return Immune(root).auto_guard(ring_index, input_text=input_text,
-                                   lesson=lesson, difficulty=difficulty)
+                                   lesson=lesson, difficulty=difficulty,
+                                   _verify_receipt=_verify_receipt, _ring=_ring)
 
 
 # --------------------------------------------------------------------------- #
@@ -401,6 +415,7 @@ def cmd_status(args):
 
 
 def build_parser():
+    import argparse
     default_root = Path(__file__).resolve().parent
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=default_root)

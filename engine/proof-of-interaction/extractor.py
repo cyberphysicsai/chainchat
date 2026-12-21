@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Extractor — the extractor learner (learner two of the learning design): the expensive
+Extractor — the extractor learner (learner two of the v3 design): the expensive
 labeler teaches its own cheap replacement, and the routing rate falls.
 
 THE ECONOMICS THIS IMPLEMENTS (indexer economics, one level up):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Learner — the decisions learner (learner three of the learning design): the hand-tuned
+Learner — the decisions learner (learner three of the v3 design): the hand-tuned
 retrieval weights become a logistic model fit on the chain's own telemetry, and
 the loop's thresholds become calibrated quantities — within covenant-set policy.
 
@@ -68,7 +68,7 @@ def features_of(parts, salience):
         float(parts.get("faculty") or 0.0),
         float(salience or 0) / 255.0,
         float(parts.get("noise_penalty") or 0.0),
-        float(parts.get("quantity") or 0.0),      # absent quantity feature -> 0
+        float(parts.get("quantity") or 0.0),      # absent in pre-v2.8 telemetry -> 0
     ]
 
 
@@ -252,11 +252,11 @@ def rollback_scorer(root, registry_root=None):
 def calibrate_appetite(root, registry_root=None, adopt=False):
     """Fit the dissonance -> blocks-actually-fetched curve from offer/fetch joins.
 
-    EPOCH-AWARE (v1.0.0): only offers recorded since the turn-auto-recall
+    EPOCH-AWARE (v3.23.1): only offers recorded since the turn-auto-recall
     fetch instrumentation exists are fit material. Before that epoch, the loop
     consumed recalled blocks without emitting fetch credit, so every earlier
     offer reads as zero consumption — censored data, not preference. Fitting
-    on it calibrated appetite to starvation twice (the v1.0.0 incident)."""
+    on it calibrated appetite to starvation twice (the v3.21 incident)."""
     watermark = None
     try:
         n_offers = 0                       # same counting space as join_offers' seq
@@ -287,7 +287,7 @@ def calibrate_appetite(root, registry_root=None, adopt=False):
     # Degeneracy guard: a curve that is zero in EVERY bucket says "this mind
     # never consumes memory" — that is censored instrumentation, not a real
     # preference, and adopting it force-starves retrieval chain-wide while
-    # every dashboard stays green (the v1.0.0 starvation incident, twice).
+    # every dashboard stays green (the v3.21 starvation incident, twice).
     degenerate = bool(buckets) and all(b["mean_fetched"] == 0.0 for b in buckets)
     report = {"offers": len(offers), "curve": buckets,
               "min_events": pol["min_events"],

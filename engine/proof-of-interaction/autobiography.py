@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Autobiography - the living self-portrait (v1.0.0).
+"""Autobiography - the living self-portrait (v3.14).
 
 Ring 0 (static genesis covenant) is always loaded at session start, while the
 rings of lived experience get lottery-ticket retrieval. Identity is behavioral
@@ -81,7 +81,7 @@ def _scaffold(root: Path) -> str:
                          + (f", accounted {a['accounted_rate']*100:.0f}%"
                             if a.get("accounted_rate") is not None else "")
                          + ").")
-        # v1.0.0: the 7-day discipline SLOPE — an identity that can see itself decaying
+        # v3.15: the 7-day discipline SLOPE — an identity that can see itself decaying
         try:
             tr = tel.wear_trend()
             if tr.get("slope") is not None:
@@ -90,7 +90,7 @@ def _scaffold(root: Path) -> str:
                 lines.append(f"Discipline trend (7d): {direction}.")
         except Exception:
             pass
-        # v1.0.0: routing economics — how often the chain answered instead of the model
+        # v3.15: routing economics — how often the chain answered instead of the model
         try:
             routes = Counter()
             for _, e in tel.events():
@@ -105,7 +105,7 @@ def _scaffold(root: Path) -> str:
             pass
     except Exception:
         pass
-    # v1.0.0: refuted beliefs are part of identity — the last conjecture scored
+    # v3.15: refuted beliefs are part of identity — the last conjecture scored
     # FALSIFIED is carried in the self-portrait (an identity that remembers being
     # wrong is the one that calibrates).
     try:
@@ -118,7 +118,7 @@ def _scaffold(root: Path) -> str:
             lines.append(f"Last refuted belief: {last_refuted}")
     except Exception:
         pass
-    # v1.0.0: top faculties by EFFECT (computed op contributions), not just label fires
+    # v3.15: top faculties by EFFECT (computed op contributions), not just label fires
     try:
         eff = Counter()
         for r in tc.load():

@@ -3,7 +3,7 @@
 Policy — the values layer's grip on the machinery: risk tolerances, exploration
 rates, and adoption guards, set by covenant and co-evolver, never by training.
 
-The policy principle this enforces: every constant that encodes a judgment is either
+The v3 principle this enforces: every constant that encodes a judgment is either
 COVENANT POLICY (lives here, may be edited by the co-evolver, may only ever
 TIGHTEN the conscience) or a CALIBRATED QUANTITY (fit by the learner, but only
 within the tolerances this file sets). Thresholds derive from data plus policy —
@@ -25,7 +25,6 @@ Stdlib only. Python 3.8+.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -60,7 +59,7 @@ DEFAULT_POLICY = {
     "poi": {
         "min_events": 50,
         "target_false_seal_rate": 0.05,
-        # coverage gate: minimum declared evidence rings for an
+        # coverage gate (V4 P1): minimum declared evidence rings for an
         # aggregate claim (a stated total/sum/count). Tightens upward only.
         "aggregate_min_terms": 2,
     },
@@ -139,7 +138,7 @@ def load_policy(registry_root=None):
 
 
 def save_policy(policy, registry_root=None):
-    """v1.0.0: persist the effective policy to registry/policy.json. Floors are
+    """v3.14: persist the effective policy to registry/policy.json. Floors are
     re-guarded on save (they may only rise above defaults, mirroring load).
     Used by dream-time gate calibration; every adoption is also sealed as a
     calibration ring so policy drift is on the chain."""
@@ -182,6 +181,7 @@ def cmd_show(args):
 
 
 def build_parser():
+    import argparse
     p = argparse.ArgumentParser(description="Policy — covenant-set tolerances governing the learners.")
     sub = p.add_subparsers(dest="cmd", required=True)
     ps = sub.add_parser("show", help="effective policy (defaults + overrides + covenant guard)")

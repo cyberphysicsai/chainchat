@@ -27,7 +27,7 @@ and feeds dissonance coverage):
     (coverage flooding lowers dissonance and silences growth/recall appetite);
   - imports land in the per-user grown.json — NEVER the shipped base — with
     origin "imported:<pack>@<version> by <author>", so they are distinguishable
-    from home-grown faculties forever (and upgrade-safe, the v1.0.0 guarantee).
+    from home-grown faculties forever (and upgrade-safe, the v2.1 guarantee).
 
 HONEST BOUNDARY: the lens transfers; the lived calibration does not. A recipient
 re-localizes an imported faculty through their own recurrence and telemetry.

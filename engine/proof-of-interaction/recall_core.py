@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""recall_core - the seal path (v1.0.0: physical split landed).
+"""recall_core - the seal path (v3.15: physical split landed).
 
 recall.py is now the ENGINE ONLY (Recall class, labeling, retrieval,
 evidence); the CLI lives in recall_cli.py. This facade remains the stable

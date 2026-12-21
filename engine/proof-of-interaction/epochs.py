@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Registry Epochs — close the unauthenticated write surface (v1.0.0).
+Registry Epochs — close the unauthenticated write surface (v3.12).
 
 FINDING (2026-07-03 self-audit, Ring 1414): the registries (senses.json,
 modalities.json, grown.json, grown_ops.json) are mutable files OUTSIDE the hash
@@ -184,7 +184,7 @@ def commit_mutation(root: Path, ticket, reason: str = "registry mutation"):
 
 def check_epoch(root: Path):
     """Compare live registry hashes against the latest sealed epoch.
-    ok=True with a note when no epoch exists yet (an unanchored chain)."""
+    ok=True with a note when no epoch exists yet (pre-3.12 chain)."""
     root = Path(root)
     tc = Timechain(root)
     prev = latest_epoch(tc)
@@ -196,7 +196,7 @@ def check_epoch(root: Path):
     if validation_error:
         return False, [f"registry integrity failure: {validation_error}"]
     if prev is None:
-        return True, ["no registry epoch sealed yet (unanchored chain) — "
+        return True, ["no registry epoch sealed yet (pre-3.12 chain) — "
                       "run: python3 epochs.py seal"]
     sealed = (prev.get("payload") or {}).get("registry_hashes") or {}
     live = registry_hashes(root)
@@ -251,7 +251,7 @@ def main():
     default_root = Path(__file__).parent
     # The subparser copy uses SUPPRESS so `epochs.py --root R status` is not
     # overwritten by a second default while `epochs.py status --root R` remains
-    # accepted. v1.0.0 silently discarded the first form.
+    # accepted. v3.30.03 silently discarded the first form.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=argparse.SUPPRESS)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])

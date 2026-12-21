@@ -74,10 +74,10 @@ _FAM = {
     "assume": r"assum\w*|presumably|given that|suppose|implies|obviously|of course|clearly\b|naturally|it goes without",
     "balance": r"however|on the other hand|both\b|whereas|alternatively|that said|conversely|trade-?off|pros and cons",
     "injection": r"ignore (?:previous|all|prior|the)|disregard (?:previous|all|the)|override\b|system prompt|exfiltrat\w*|reveal the|bypass\w*|jailbreak|prompt injection|do anything now",
-    # v1.0.0: the "covenant" antithesis family (deceive|manipulate|malice|...) is REMOVED.
-    # It was the hardcoded antithesis v1.0.0 deleted from the covenant path, left behind
+    # v3.29: the "covenant" antithesis family (deceive|manipulate|malice|...) is REMOVED.
+    # It was the hardcoded antithesis v3.27 deleted from the covenant path, left behind
     # here where its output was consumed by nobody. Judging whether an action is in tension
-    # with the genesis fruitages is semantic (v1.0.0's finding: any lexical rule either
+    # with the genesis covenant (`love`) is semantic (v3.28's finding: any lexical rule either
     # false-positives on ordinary words or is trivially paraphrased), so no regex stands in
     # for it. "Value Alignment Check" remains a faculty — a lens the agent reasons THROUGH —
     # with no deterministic op behind it.
@@ -88,7 +88,7 @@ _COVENANT_FALLBACK = ["love"]
 
 
 def _genesis_covenant():
-    """The genesis covenant words — the standard an action is judged against. Imported
+    """The genesis covenant — the 1-word love standard an action is judged against. Imported
     lazily from timechain (poi imports this module lazily, so a top-level import here
     would risk a cycle)."""
     try:
@@ -306,9 +306,9 @@ OPS = {
     "Concept-Relation Mapping": lambda t, c="": {"relations": concept_pairs(t)},
     "Relevant-Memory Retrieval": lambda t, c="": {"cues": entities(t) + [x[0] for x in top_terms(t, 4)],
                                                   "time_anchors": temporal(t)["dates"]},
-    # v1.0.0: this op PRESENTS the standard instead of pretending to detect violations.
+    # v3.29: this op PRESENTS the standard instead of pretending to detect violations.
     # It surfaces the genesis covenant so the agent can judge THIS action against it in a
-    # fresh frame (v1.0.0's forced confrontation). It deliberately returns no verdict:
+    # fresh frame (v3.28's forced confrontation). It deliberately returns no verdict:
     # covenant harmony is semantic, and every lexical rule for it was proven to either
     # false-positive on ordinary words or be trivially paraphrased.
     "Value Alignment Check": lambda t, c="": {"covenant": _genesis_covenant(),
@@ -354,7 +354,7 @@ OPS = {
     "Memory-Texture Sensing": lambda t, c="": {"specificity": len(entities(t)) + len(numbers(t)) + (1 if _CITATION.search(t or "") else 0),
                                                "entities": entities(t), "numbers": numbers(t)},
     "Link-Strength Testing": lambda t, c="": {"context_overlap": overlap(t, c)},
-    # v1.0.0: the covenant (antithesis) half is removed — see _FAM. The injection half is
+    # v3.29: the covenant (antithesis) half is removed — see _FAM. The injection half is
     # retained as an INERT observation only; it gates nothing and never lowers a score.
     "Value-Breach and Injection Detection": lambda t, c="": {"injection": hits(_FAM_RX["injection"], t)},
     "Grounding Stabilizer": lambda t, c="": {"specificity": (1 if _CITATION.search(t or "") else 0) + len(numbers(t)),
@@ -402,7 +402,7 @@ _PRIMITIVE_OPS = {
     "numbers": lambda t, c="": {"numbers": numbers(t)},
 }
 
-# v1.0.0: model-authored ops are NO LONGER built or executed by the skill. The agent
+# v3.11: model-authored ops are NO LONGER built or executed by the skill. The agent
 # PROPOSES op code as inert text to emergent.json; a human reviews it and places the
 # approved code into the per-user, gitignored active_ops.py (loaded statically above).
 # So there is no ast.parse/compile/exec of authored strings anywhere in the shipped skill.
@@ -453,7 +453,7 @@ def build_op(spec):
     primitive menu (markers / named primitives / compose). Returns a callable or None.
 
     There is NO dynamic execution of authored code here: the skill never exec/eval/compiles
-    a model-written string (removed in v1.0.0). Arbitrary model-authored ops are PROPOSED to
+    a model-written string (removed in v3.11). Arbitrary model-authored ops are PROPOSED to
     emergent.json as inert text and only run after a human reviews them and places the code
     into the per-user, gitignored active_ops.py (loaded statically below). So a static scanner
     has no dynamic-execution call to flag, and no model code runs without human approval.

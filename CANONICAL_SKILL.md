@@ -3,7 +3,7 @@
 ChainChat uses the maintained source at
 [cyberphysicsai/proof-of-interaction](https://github.com/cyberphysicsai/proof-of-interaction),
 not a separately edited cognitive engine. The packaged 69-file fallback exactly matches
-the official OpenClaw bundle at commit `3834ab95f5af7ce48dcc22ede120133393fcbc6f`.
+the official OpenClaw bundle at commit `85633888921b2e3781d9155cfa88fa2ee8288c89`.
 The updater selects that same official bundle from `skills/openclaw/proof-of-interaction`.
 ChainChat's adapter and mandatory host policy remain separate from those files.
 

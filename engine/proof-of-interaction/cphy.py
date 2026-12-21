@@ -776,7 +776,7 @@ def save_onchain_cfg(root, cfg):
 def ring_deposit_address(ring_hash: str, salt: str = "", rotation: int = 0) -> str:
     """Keyless deposit address for a ring. With no salt it is the legacy public
     form (first 160 bits of the ring hash). With a SECRET salt it is a ROTATING
-    one-shot slot (architect design, v1.0.0):
+    one-shot slot (architect design, v3.25):
 
         address = "0x" + sha256(salt || ring_hash || rotation)[:40]
 
@@ -1836,7 +1836,7 @@ def cmd_selftest(args):
     ok("one-way membrane: PoI.py never imports cphy (I1)",
        "import cphy" not in poi_src and "cphy" not in poi_src.lower())
     recall_src = (here / "recall.py").read_text(encoding="utf-8")
-    # v1.0.0 seam architecture: recall.py carries a NEUTRAL overlay seam
+    # v3.22 seam architecture: recall.py carries a NEUTRAL overlay seam
     # (import recall_overlay) so upstream syncs can't sever the economy;
     # the WeightMap wiring lives in local-only recall_overlay.py.
     overlay_p = Path(__file__).resolve().parent / "recall_overlay.py"

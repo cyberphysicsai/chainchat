@@ -2,7 +2,7 @@
   "id": "proof-of-interaction-enforcement",
   "name": "Proof of Interaction Enforcement",
   "description": "Native OpenClaw lifecycle plugin that routes turns through the Proof of Interaction Timechain enforcement spine.",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "activation": {
     "onStartup": true
   },
